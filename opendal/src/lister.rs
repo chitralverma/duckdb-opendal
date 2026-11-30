@@ -4,7 +4,7 @@
 //! `OdEntryList`. The C++ side reads entries by index and frees the list with
 //! `od_list_free`. OpenDAL's `list_with(path).recursive(..)` already collects
 //! into a `Vec<Entry>`, so a materialized list is the simplest correct FFI for
-//! `ls` / `du` / glob. (A streaming cursor can be added later if huge directory
+//! `ListFiles`. (A streaming cursor can be added later if huge directory
 //! listings need it.)
 
 use std::cell::UnsafeCell;
@@ -25,9 +25,9 @@ use crate::runtime::block_on;
 /// `Entry::path()`/`name()` are non-NUL-terminated `&str`, so NUL-terminated
 /// `CString`s are built and cached lazily (list-lifetime) on first access. The
 /// cache is an `UnsafeCell` (entry access takes `&self`); this is sound only
-/// because a list never escapes the function that created it — every `od_list`
-/// caller (`Glob`/`ListFiles`/`ls`/`du`) creates, consumes, and frees it in one
-/// scope, so the cache is never touched concurrently. Do not stash an
+/// because a list never escapes the function that created it — the `od_list`
+/// caller (`ListFiles`) creates, consumes, and frees it in one scope, so the
+/// cache is never touched concurrently. Do not stash an
 /// `OdEntryList` in shared/scan state without a thread-safe cache.
 /// C strings handed out for one entry: path, name, optional etag.
 type EntryStrings = (CString, CString, Option<CString>);

@@ -48,11 +48,6 @@ struct OpenDalTableInfo : public TableFunctionInfo {
 
 enum class EntryScanKind : uint8_t { STAT, LIST };
 
-// '*' '?' '[' switch opendal_ls from a directory listing to glob mode.
-static bool HasGlob(const std::string &path) {
-	return path.find_first_of("*?[") != std::string::npos;
-}
-
 struct EntryBindData : public TableFunctionData {
 	OpenDalFileSystem *fs;
 	EntryScanKind kind;
@@ -182,8 +177,8 @@ static unique_ptr<GlobalTableFunctionState> EntryInit(ClientContext &context, Ta
 		options.recursive = bind.recursive;
 		options.versions = bind.versions;
 		options.deleted = bind.deleted;
-		cursor = HasGlob(path) ? od_table_glob_open(op, path.c_str(), options, &err)
-		                       : od_table_list_open(op, path.c_str(), nullptr, options, &err);
+		cursor = od_has_glob(path.c_str()) ? od_table_glob_open(op, path.c_str(), options, &err)
+		                                   : od_table_list_open(op, path.c_str(), nullptr, options, &err);
 	}
 	if (!cursor) {
 		ThrowIfError(err, bind.kind == EntryScanKind::STAT ? "stat" : "list", bind.target);
@@ -208,9 +203,9 @@ static Value MetadataValue(const OdEntryMetadata &metadata) {
 		values.emplace_back(metadata.user_metadata_values[index]);
 	}
 	child_list_t<Value> children = {
-	    {"mode", Value(metadata.mode == 1   ? "file"
-	                   : metadata.mode == 2 ? "directory"
-	                                        : "unknown")},
+	    {"mode", Value(metadata.mode == OD_ENTRY_MODE_FILE  ? "file"
+	                   : metadata.mode == OD_ENTRY_MODE_DIR ? "directory"
+	                                                        : "unknown")},
 	    {"content_length", Value::UBIGINT(metadata.content_length)},
 	    {"cache_control", NullableString(metadata.cache_control)},
 	    {"content_disposition", NullableString(metadata.content_disposition)},

@@ -96,3 +96,32 @@ query I
 SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**/*.parquet');
 ----
 2
+
+# ── Brace alternatives and malformed patterns ───────────────────────────────
+# A pattern whose only wildcard is a brace must reach the glob, through both
+# glob() and a read_* function.
+statement ok
+COPY (SELECT range AS id FROM range(2)) TO '{OPENDAL_BASE}/glob/brace/a.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS id FROM range(3)) TO '{OPENDAL_BASE}/glob/brace/b.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS id FROM range(5)) TO '{OPENDAL_BASE}/glob/brace/c.parquet' (FORMAT parquet);
+
+query I
+SELECT string_agg(regexp_replace(file, '.*/', ''), ',' ORDER BY file)
+FROM glob('{OPENDAL_BASE}/glob/brace/{a,b}.parquet');
+----
+a.parquet,b.parquet
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/brace/{a,b}.parquet');
+----
+5
+
+# `**` must be a whole path component.
+statement error
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**.parquet');
+----
+`**` must occupy a whole glob path component

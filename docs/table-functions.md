@@ -26,9 +26,9 @@ SELECT * FROM opendal_ls('s3://warehouse/data/', recursive := true);
 SELECT * FROM opendal_ls('s3://warehouse/data/**/part-[0-9].parquet');
 ```
 
-A path containing `*`, `?` or `[` switches to glob matching. `*` and `?` stop at
-`/`; `**` crosses it. Globs always search recursively from the fixed prefix
-before the first wildcard.
+A path that contains a wildcard switches to glob mode: see
+[Glob patterns](#glob-patterns). In glob mode, the pattern sets the depth and
+`recursive` has no effect.
 
 Options: `recursive`, `start_after`, `versions`, `deleted`.
 
@@ -57,9 +57,9 @@ SELECT * FROM opendal_stat(
 SELECT directory, file_count, total_size FROM opendal_du('s3://warehouse/data/');
 ```
 
-Rolls sizes up per parent directory. Accepts a file, a directory or a glob;
-files and glob matches are grouped by their parent. Also takes `start_after`,
-`versions` and `deleted`.
+Rolls sizes up per parent directory. Accepts a file, a directory or a
+[glob](#glob-patterns); files and glob matches are grouped by their parent.
+Also takes `start_after`, `versions` and `deleted`.
 
 ## `opendal_copy`
 
@@ -78,8 +78,8 @@ SELECT * FROM opendal_copy('s3://warehouse/data/**/*.parquet', 'azblob://backup/
 ```
 
 Returns one row per copied object — `source`, `destination`, `bytes_copied`,
-`metadata` — as each copy commits. For a directory or glob source, each file
-keeps its path relative to the fixed part of the source.
+`metadata` — as each copy commits. For a directory or [glob](#glob-patterns)
+source, each file keeps its path relative to the fixed part of the source.
 
 Options: `if_not_exists`, `if_match`, `if_none_match`, `if_version_match`,
 `if_version_not_match` (conditions on the destination), `concurrent`,
@@ -150,6 +150,34 @@ FROM opendal_schemes();
 
 One row per service compiled into your build, including aliases such as `file`
 for `fs`. Needs no secret.
+
+## Glob patterns
+
+DuckDB's `read_*` functions, `glob()`, `opendal_ls`, `opendal_du` and
+`opendal_copy` expand a path that contains `*`, `[` or `{`. The fixed part of
+the path ends at the last `/` before the first wildcard. OpenDAL lists from
+there, and skips the directories that cannot match the rest of the pattern.
+
+| Pattern            | Matches                                                     |
+| ------------------ | ----------------------------------------------------------- |
+| `*`                | Zero or more characters in one path component               |
+| `**`               | Zero or more path components. It must be a whole component. |
+| `[ab]`, `[a-z]`    | One character in the set or range                           |
+| `[!a-z]`, `[^a-z]` | One character that is not in the set or range               |
+| `{a,b}`            | One of the alternatives, in one path component              |
+| A trailing `/`     | Directories only                                            |
+
+- Matching is case-sensitive.
+- A glob has no escape character, because the extension reads `\` as `/`. To
+  match a `*`, `[` or `{` in a name, put it in a set, such as `[*]`.
+- `?` is not available: a URL that contains `?` goes to
+  [another filesystem](coexistence.md#which-filesystem-serves-a-url).
+- These patterns fail: `**` in a longer component, such as `**.parquet`; `.` or
+  `..` as a component; an unclosed `[` or `{`; a reversed range, such as
+  `[z-a]`.
+- `read_*` functions, `glob()`, `opendal_du` and `opendal_copy` use files only.
+  `opendal_ls` also returns the matching directories when the pattern ends with
+  `**`, and only directories when it ends with `/`.
 
 ## Entry metadata
 

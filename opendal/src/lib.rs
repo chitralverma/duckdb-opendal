@@ -99,20 +99,16 @@ pub unsafe extern "C" fn od_url_resolve(
     })
 }
 
-/// Match an OpenDAL-relative path against the extension's full-path glob syntax.
+/// Return 1 if `path` contains a glob wildcard, else 0.
 ///
 /// # Safety
-/// `pattern` and `path` must be valid C strings.
+/// `path` must be a valid C string.
 #[no_mangle]
-pub unsafe extern "C" fn od_glob_match(pattern: *const c_char, path: *const c_char) -> u8 {
-    catch_unwind(|| {
-        let pattern = crate::ffi::cstr(pattern)?;
-        let path = crate::ffi::cstr(path)?;
-        Some(crate::table::glob_matches(pattern.as_bytes(), path.as_bytes()) as u8)
-    })
-    .ok()
-    .flatten()
-    .unwrap_or(0)
+pub unsafe extern "C" fn od_has_glob(path: *const c_char) -> u8 {
+    catch_unwind(|| crate::ffi::cstr(path).map(|path| crate::table::has_glob(path) as u8))
+        .ok()
+        .flatten()
+        .unwrap_or(0)
 }
 
 /// Build a public URL from resolved scheme/authority and operation path.
