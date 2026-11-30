@@ -582,7 +582,8 @@ mod tests {
     fn fs_operator_with_cache() {
         let root = tempfile::tempdir().unwrap();
         // Section presence enables the cache; no `enable` key is required.
-        let op = cached_operator(root.path(), &[("cache.memory_size", "16 MiB")], None).unwrap();
+        let options = [("cache.memory_size", "16 MiB"), ("cache.ttl", "1h")];
+        let op = cached_operator(root.path(), &options, None).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(op) }, 1);
         // Spans two 256 KiB chunks; ranged reads cross chunk boundaries.
         let payload: Vec<u8> = (0..iec(600, Prefix::Kibi))
@@ -1086,7 +1087,8 @@ mod tests {
             let (code, message) =
                 build_operator("memory://", &[(key, "retry")], &[], None).unwrap_err();
             assert!(code == OdErrorCode::InvalidInput, "{key}: {message}");
-            assert!(message.contains("is not supported"), "{message}");
+            let quoted = format!("config key '{}' is not supported", key.to_ascii_lowercase());
+            assert!(message.contains(&quoted), "{message}");
         }
     }
 
