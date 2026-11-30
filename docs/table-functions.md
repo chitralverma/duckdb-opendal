@@ -169,10 +169,11 @@ there. Without `start_after`, `versions` or `deleted`, a pattern such as
 | A trailing `/`     | Directories only                                            |
 
 - Matching is case-sensitive.
-- A `\` in a URL becomes `/`, so it cannot escape a wildcard. To match a `*`,
-  `[` or `{` in a name, put it in a set, such as `[*]`.
+- A percent-encoded character is literal. To match a `*`, `[` or `{` in a name,
+  write `%2A`, `%5B` or `%7B`.
 - A URL cannot contain `?`: it goes to
-  [another filesystem](coexistence.md#which-filesystem-serves-a-url).
+  [another filesystem](coexistence.md#which-filesystem-serves-a-url). To match
+  a `?` in a name, write `%3F`.
 - These patterns fail: `**` in a longer component, such as `**.parquet`; `.` or
   `..` as a component; an unclosed `[` or `{`; a reversed range, such as
   `[z-a]`.
