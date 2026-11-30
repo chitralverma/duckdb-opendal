@@ -262,6 +262,9 @@ file on `minio` or `azblob` also makes such a copy, and it has no `chunk_size`
 option. See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 
+`io_timeout` also bounds the wait for the next entry of a listing. A glob that
+lists many directories before its next match can need a larger value.
+
 ### `hedge_config`
 
 Hedging cuts the wait for a slow answer. If a stat or a read has no answer
