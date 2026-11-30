@@ -127,6 +127,11 @@ mod tests {
         );
         assert_eq!(glob("s3://b/r%5B1%5D.parquet"), None);
         assert_eq!(glob("memory://[::1]/a.parquet"), None);
+        let url = CString::new("s3://b/*.parquet").unwrap();
+        assert!(matches!(
+            unsafe { resolve(url.as_ptr(), false) },
+            Ok((_, _, _, None))
+        ));
     }
 
     #[test]

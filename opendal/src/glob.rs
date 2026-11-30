@@ -1,6 +1,3 @@
-//! Glob rules shared by the URL resolver, `Glob` and the table functions.
-
-/// Bytes that start a glob in a URL path. A URL cannot hold a raw `?`.
 pub(crate) const GLOB_WILDCARDS: [u8; 4] = *b"*?[{";
 
 fn first_wildcard(pattern: &str) -> Option<usize> {
@@ -16,7 +13,7 @@ pub(crate) fn has_glob(pattern: &str) -> bool {
     first_wildcard(pattern).is_some()
 }
 
-/// Percent-decode `encoded_path` with a `\\` before each decoded ASCII character,
+/// Percent-decode `encoded_path` with a `\` before each decoded ASCII character,
 /// so that the glob reads it as a literal.
 pub(crate) fn glob_pattern(encoded_path: &str) -> String {
     let mut pieces = encoded_path.split('%');
@@ -56,8 +53,6 @@ fn unescape(pattern: &str) -> String {
     literal
 }
 
-/// Split `pattern` at the last `/` before its first wildcard into the literal
-/// list root and the glob.
 pub(crate) fn split_glob(pattern: &str) -> Option<(String, &str)> {
     let wildcard = first_wildcard(pattern)?;
     let root = pattern[..wildcard].rfind('/').map_or(0, |slash| slash + 1);

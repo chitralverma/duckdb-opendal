@@ -301,6 +301,34 @@ mod tests {
     }
 
     #[test]
+    fn url_resolve_accepts_a_null_glob_output() {
+        let url = CString::new("memory:///a/*.parquet").unwrap();
+        let (mut scheme, mut authority, mut path) = (
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        let mut err = OdError::ok();
+        let status = unsafe {
+            od_url_resolve(
+                url.as_ptr(),
+                &mut scheme,
+                &mut authority,
+                &mut path,
+                std::ptr::null_mut(),
+                &mut err,
+            )
+        };
+        assert_eq!(status, 0);
+        assert_eq!(unsafe { CStr::from_ptr(path) }.to_str(), Ok("a/*.parquet"));
+        unsafe {
+            od_string_free(scheme);
+            od_string_free(authority);
+            od_string_free(path);
+        }
+    }
+
+    #[test]
     fn memory_operator_write_stat_read() {
         // Build a memory operator, write via the async API on the runtime, then
         // exercise the FFI stat + reader paths end to end.

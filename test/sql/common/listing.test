@@ -49,6 +49,12 @@ FROM opendal_stat('{OPENDAL_BASE}/listing/single.parquet');
 ----
 single.parquet	true
 
+# opendal_ls of a file path returns the file.
+query T
+SELECT name FROM opendal_ls('{OPENDAL_BASE}/listing/single.parquet');
+----
+single.parquet
+
 # opendal_ls in glob mode matches full paths and returns file entries.
 query I
 SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/**/*.parquet')

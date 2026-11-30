@@ -147,6 +147,8 @@ private:
 
 	// Rebuild a full "scheme://authority/path" URL from resolved parts.
 	static std::string BuildUrl(const std::string &scheme, const std::string &authority, const std::string &entry_path);
+	// Percent-encode one path component as BuildUrl does.
+	static std::string EncodeName(const std::string &name);
 
 	// Get (creating + caching if needed) an operator handle for a (scheme,
 	// authority) pair. `url` is the full request URL (used for SCOPE-matched

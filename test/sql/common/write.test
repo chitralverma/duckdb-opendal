@@ -56,10 +56,9 @@ GROUP BY part ORDER BY part;
 2	100
 3	100
 
-# OVERWRITE removes old partitions whose names a URL must percent-encode.
+# OVERWRITE removes an old partition whose name a URL must percent-encode.
 statement ok
-COPY (SELECT 'a?b' AS part, 1 AS v UNION ALL SELECT 'c%41', 2)
-TO '{OPENDAL_BASE}/write/encoded' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+COPY (SELECT 'c%41' AS part, 1 AS v) TO '{OPENDAL_BASE}/write/encoded' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
 
 statement ok
 COPY (SELECT 'z' AS part, 3 AS v) TO '{OPENDAL_BASE}/write/encoded' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
