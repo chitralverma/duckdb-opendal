@@ -65,6 +65,10 @@ const URL_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::CONT
 
 /// Resolve a public URL into registered scheme, authority, and operation path.
 ///
+/// `out_glob` gets the path as a glob pattern, with a `\` before each
+/// percent-decoded glob syntax character, or null when the URL path has no
+/// wildcard.
+///
 /// # Safety
 /// `url` must be a valid C string; `out`/`err` must be null or writable.
 #[no_mangle]
@@ -73,21 +77,28 @@ pub unsafe extern "C" fn od_url_resolve(
     out_scheme: *mut *mut c_char,
     out_authority: *mut *mut c_char,
     out_path: *mut *mut c_char,
+    out_glob: *mut *mut c_char,
     err: *mut OdError,
 ) -> i32 {
     crate::ffi::ffi_guard!(err, -1, "od_url_resolve", {
-        if out_scheme.is_null() || out_authority.is_null() || out_path.is_null() {
+        if out_scheme.is_null()
+            || out_authority.is_null()
+            || out_path.is_null()
+            || out_glob.is_null()
+        {
             crate::error::set_error(err, OdErrorCode::InvalidInput, "null resolved-url output");
             return -1;
         }
         *out_scheme = std::ptr::null_mut();
         *out_authority = std::ptr::null_mut();
         *out_path = std::ptr::null_mut();
+        *out_glob = std::ptr::null_mut();
         match crate::uri::resolve(url) {
-            Ok((scheme, authority, path)) => {
+            Ok((scheme, authority, path, glob)) => {
                 *out_scheme = scheme.into_raw();
                 *out_authority = authority.into_raw();
                 *out_path = path.into_raw();
+                *out_glob = glob.map_or(std::ptr::null_mut(), CString::into_raw);
                 crate::error::set_ok(err);
                 0
             }
@@ -97,18 +108,6 @@ pub unsafe extern "C" fn od_url_resolve(
             }
         }
     })
-}
-
-/// Return 1 if `path` contains a glob wildcard, else 0.
-///
-/// # Safety
-/// `path` must be a valid C string.
-#[no_mangle]
-pub unsafe extern "C" fn od_has_glob(path: *const c_char) -> u8 {
-    catch_unwind(|| crate::ffi::cstr(path).map(|path| crate::table::has_glob(path) as u8))
-        .ok()
-        .flatten()
-        .unwrap_or(0)
 }
 
 /// Build a public URL from resolved scheme/authority and operation path.

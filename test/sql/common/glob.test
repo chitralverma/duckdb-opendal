@@ -129,6 +129,17 @@ SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet'
 ----
 4
 
+query I
+SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+1
+
+# After the first wildcard, a percent-encoded character stays literal.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/*/r%5B1%5D.parquet');
+----
+4
+
 # `**` must be a whole path component.
 statement error
 SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**.parquet');

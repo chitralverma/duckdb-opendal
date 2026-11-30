@@ -190,12 +190,13 @@ idx_t OpenDalFileSystem::ResetOperators() {
 }
 
 bool OpenDalFileSystem::ParseUrl(const std::string &url, std::string &out_scheme, std::string &out_authority,
-                                 std::string &out_path) {
+                                 std::string &out_path, std::string *out_glob) {
 	OdError err = {};
 	char *scheme = nullptr;
 	char *authority = nullptr;
 	char *path = nullptr;
-	if (od_url_resolve(url.c_str(), &scheme, &authority, &path, &err) != 0) {
+	char *glob = nullptr;
+	if (od_url_resolve(url.c_str(), &scheme, &authority, &path, &glob, &err) != 0) {
 		ClearError(err);
 		return false;
 	}
@@ -203,9 +204,13 @@ bool OpenDalFileSystem::ParseUrl(const std::string &url, std::string &out_scheme
 	std::unique_ptr<char, void (*)(char *)> scheme_guard(scheme, od_string_free);
 	std::unique_ptr<char, void (*)(char *)> authority_guard(authority, od_string_free);
 	std::unique_ptr<char, void (*)(char *)> path_guard(path, od_string_free);
+	std::unique_ptr<char, void (*)(char *)> glob_guard(glob, od_string_free);
 	out_scheme = scheme_guard.get();
 	out_authority = authority_guard.get();
 	out_path = path_guard.get();
+	if (out_glob) {
+		*out_glob = glob ? glob : "";
+	}
 	return true;
 }
 
@@ -222,8 +227,8 @@ std::string OpenDalFileSystem::BuildUrl(const std::string &scheme, const std::st
 }
 
 bool OpenDalFileSystem::ParsePublic(const std::string &url, std::string &out_scheme, std::string &out_authority,
-                                    std::string &out_path) {
-	return ParseUrl(url, out_scheme, out_authority, out_path);
+                                    std::string &out_path, std::string *out_glob) {
+	return ParseUrl(url, out_scheme, out_authority, out_path, out_glob);
 }
 
 // Merge a SCOPE-matched secret: `config.` keys into `config`, `<section>.` keys
@@ -912,12 +917,12 @@ bool OpenDalFileSystem::SupportsListFilesExtended() const {
 
 vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *opener) {
 	vector<OpenFileInfo> results;
-	std::string scheme, auth, rel;
-	if (!ParseUrl(path, scheme, auth, rel)) {
+	std::string scheme, auth, rel, glob;
+	if (!ParseUrl(path, scheme, auth, rel, &glob)) {
 		return results;
 	}
 
-	if (!od_has_glob(path.c_str()) || !od_has_glob(rel.c_str())) {
+	if (glob.empty()) {
 		// No wildcards — return the path iff it exists as a file. If we have no
 		// opener context to resolve a SCOPE-matched secret (DuckDB sometimes
 		// globs a literal path during binding with a null opener), be optimistic
@@ -938,7 +943,7 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 
 	OdOperator *op = OperatorFor(scheme, auth, path, opener);
 	OdError err = {};
-	OdTableCursor *cursor = od_table_glob_open(op, rel.c_str(), OdListOptions {}, &err);
+	OdTableCursor *cursor = od_table_glob_open(op, glob.c_str(), OdListOptions {}, &err);
 	if (!cursor) {
 		if (err.code == OdErrorCode::NotFound) {
 			ClearError(err);

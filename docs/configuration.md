@@ -163,6 +163,9 @@ FROM opendal_stat('memory:///reports/q1%202026.parquet');   -- same object
 FROM opendal_stat('memory:///reports/q1%2F2026.parquet');   -- rejected
 ```
 
+In a [glob](table-functions.md#glob-patterns), a percent-encoded character is
+literal.
+
 Leading and trailing whitespace in a path is trimmed.
 
 ## Units

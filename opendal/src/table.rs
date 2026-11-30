@@ -625,23 +625,40 @@ pub unsafe extern "C" fn od_table_cursor_free(cursor: *mut OdTableCursor) {
     free_handle(cursor);
 }
 
-fn first_wildcard(path: &str) -> Option<usize> {
-    path.bytes()
-        .position(|value| matches!(value, b'*' | b'?' | b'[' | b'{'))
+fn first_wildcard(pattern: &str) -> Option<usize> {
+    let mut escaped = false;
+    pattern.bytes().position(|byte| {
+        let wildcard = !escaped && matches!(byte, b'*' | b'?' | b'[' | b'{');
+        escaped = !escaped && byte == b'\\';
+        wildcard
+    })
 }
 
-pub(crate) fn has_glob(path: &str) -> bool {
-    first_wildcard(path).is_some()
+pub(crate) fn has_glob(pattern: &str) -> bool {
+    first_wildcard(pattern).is_some()
 }
 
-fn split_glob(pattern: &str) -> Option<(&str, &str)> {
+fn unescape(pattern: &str) -> String {
+    let mut chars = pattern.chars();
+    let mut literal = String::with_capacity(pattern.len());
+    while let Some(ch) = chars.next() {
+        literal.push(match ch {
+            '\\' => chars.next().unwrap_or(ch),
+            _ => ch,
+        });
+    }
+    literal
+}
+
+fn split_glob(pattern: &str) -> Option<(String, &str)> {
     let wildcard = first_wildcard(pattern)?;
     let root = pattern[..wildcard].rfind('/').map_or(0, |slash| slash + 1);
-    Some(pattern.split_at(root))
+    let (root, glob) = pattern.split_at(root);
+    Some((unescape(root), glob))
 }
 
 fn keeps_directories(glob: &str) -> bool {
-    glob.ends_with('/') || glob.ends_with("**")
+    glob.ends_with('/') || glob.rsplit('/').next() == Some("**")
 }
 
 fn parent(path: &str) -> &str {
@@ -654,12 +671,14 @@ fn parent(path: &str) -> &str {
 ///
 /// - `op` must be a valid, non-null [`OdOperator`] handle.
 /// - `target` must be a valid, non-null, NUL-terminated UTF-8 C string.
+/// - `glob` must be null or the glob pattern of `target` from `od_url_resolve`.
 /// - `err` must point to a writable [`OdError`].
 /// - The returned cursor must be freed with [`od_du_cursor_free`].
 #[no_mangle]
 pub unsafe extern "C" fn od_table_du_open(
     op: *const OdOperator,
     target: *const c_char,
+    glob: *const c_char,
     raw_options: OdListOptions,
     err: *mut OdError,
 ) -> *mut OdDuCursor {
@@ -679,6 +698,13 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
+        let glob = match optional_cstr(glob, "glob") {
+            Ok(glob) => glob,
+            Err(message) => {
+                set_error(err, OdErrorCode::InvalidInput, message);
+                return std::ptr::null_mut();
+            }
+        };
         let odop = &*op;
         let options = match list_options(raw_options) {
             Ok(options) => options,
@@ -687,9 +713,10 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
-        let entries: Result<Vec<_>, _> = if let Some((root, glob)) = split_glob(target) {
+        let split = glob.as_deref().and_then(split_glob);
+        let entries: Result<Vec<_>, _> = if let Some((root, glob)) = split {
             block_on(odop.op.list_options(
-                root,
+                &root,
                 ListOptions {
                     glob: Some(glob.to_owned()),
                     ..options
@@ -960,12 +987,15 @@ unsafe fn copy_one(
 ///   handles.
 /// - `source` and `destination` must be valid, non-null, NUL-terminated UTF-8
 ///   C strings.
+/// - `source_glob` must be null or the glob pattern of `source` from
+///   `od_url_resolve`.
 /// - `err` must point to a writable [`OdError`].
 /// - The returned cursor must be freed with [`od_copy_cursor_free`].
 #[no_mangle]
 pub unsafe extern "C" fn od_table_copy_open(
     source_op: *const OdOperator,
     source: *const c_char,
+    source_glob: *const c_char,
     destination_op: *const OdOperator,
     destination: *const c_char,
     raw_options: OdCopyOptions,
@@ -999,6 +1029,13 @@ pub unsafe extern "C" fn od_table_copy_open(
                     OdErrorCode::InvalidInput,
                     "destination is null or not UTF-8",
                 );
+                return std::ptr::null_mut();
+            }
+        };
+        let source_glob = match optional_cstr(source_glob, "source glob") {
+            Ok(source_glob) => source_glob,
+            Err(message) => {
+                set_error(err, OdErrorCode::InvalidInput, message);
                 return std::ptr::null_mut();
             }
         };
@@ -1105,7 +1142,7 @@ pub unsafe extern "C" fn od_table_copy_open(
         // Plan (source, destination, size) pairs. Directory/glob copies keep the
         // path relative to the static base; hint/version are single-file only.
         let mut pairs: Vec<(String, String, u64)> = Vec::new();
-        if let Some((base, glob)) = split_glob(source) {
+        if let Some((base, glob)) = source_glob.as_deref().and_then(split_glob) {
             if options.source_content_length_hint.is_some() || options.source_version.is_some() {
                 set_error(
                     err,
@@ -1115,7 +1152,7 @@ pub unsafe extern "C" fn od_table_copy_open(
                 return std::ptr::null_mut();
             }
             let entries = match block_on(source_op.op.list_options(
-                base,
+                &base,
                 ListOptions {
                     glob: Some(glob.to_owned()),
                     ..Default::default()
@@ -1132,7 +1169,7 @@ pub unsafe extern "C" fn od_table_copy_open(
                 if !metadata.is_file() {
                     continue;
                 }
-                let dest = join_dest(destination, strip_base(base, &path));
+                let dest = join_dest(destination, strip_base(&base, &path));
                 pairs.push((path, dest, metadata.content_length()));
             }
         } else {
@@ -1303,10 +1340,16 @@ mod tests {
 
     #[test]
     fn splits_glob_at_last_slash_before_first_wildcard() {
-        assert_eq!(split_glob("a/b/[0-9]*/c"), Some(("a/b/", "[0-9]*/c")));
-        assert_eq!(split_glob("a/{x,y}/c"), Some(("a/", "{x,y}/c")));
-        assert_eq!(split_glob("*.parquet"), Some(("", "*.parquet")));
-        assert_eq!(split_glob("a/b.parquet"), None);
+        let split = |pattern| split_glob(pattern).map(|(root, glob)| (root, glob.to_owned()));
+        let parts = |root: &str, glob: &str| Some((root.to_owned(), glob.to_owned()));
+        assert_eq!(split("a/b/[0-9]*/c"), parts("a/b/", "[0-9]*/c"));
+        assert_eq!(split("a/{x,y}/c"), parts("a/", "{x,y}/c"));
+        assert_eq!(split("*.parquet"), parts("", "*.parquet"));
+        assert_eq!(
+            split(r"r\[1\]/*/\*.parquet"),
+            parts("r[1]/", r"*/\*.parquet")
+        );
+        assert_eq!(split(r"a/r\[1\].parquet"), None);
     }
 
     #[test]
