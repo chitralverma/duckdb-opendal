@@ -205,9 +205,9 @@ pub unsafe extern "C" fn od_operator_root(op: *const OdOperator) -> *const c_cha
 /// Reject the option keys that `OperatorRegistry::load` turns into layers and contexts.
 fn registry_key_error(key: &str) -> Option<String> {
     let reason = if key == "layers" || key.starts_with("layer.") {
-        "set layers with io_config, retry_config, timeout_config and cache_config"
+        "use retry_config, timeout_config, io_config or cache_config"
     } else if key.starts_with("context.") {
-        "the extension does not set OpenDAL contexts"
+        "config takes service settings only"
     } else {
         return None;
     };

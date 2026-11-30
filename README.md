@@ -25,7 +25,7 @@ LOAD opendal;
 - **Unified Virtual Filesystem**: Serve files from multiple storage services directly within DuckDB queries — see [the service guides](docs/services/README.md) for the ones supported today, with more services coming soon.
 - **Table Functions**: Inspect and manage storage from SQL — list, stat, measure and copy objects, and check what a URL resolves to. See [the table-function reference](docs/table-functions.md).
 - **Scoped Secrets**: Configure credentials, custom endpoints, and regions with bucket/path specificity using DuckDB's native secret manager.
-- **Configurable Layers**: Tuning of retry behavior, timeout ceilings, concurrent request limits, and data caching per secret or globally.
+- **Tuning**: Retry behavior, timeout ceilings, concurrent request limits, and data caching per secret or globally.
 - **Built-in Data Caching**: In-memory and on-disk caching of the byte ranges queries actually read, without any query changes. See [Caching](docs/caching.md).
 - **Coexistence**: Use `opendal` next to `httpfs`, `azure` and DuckDB core. See [Coexistence](docs/coexistence.md).
 

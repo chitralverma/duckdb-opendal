@@ -59,11 +59,10 @@ Things that hold for all of them:
   `SCOPE`; the most specific match wins.
 - **`config` is passed straight to OpenDAL.** Each guide shows the keys you
   normally need in its example, and links to the OpenDAL configuration
-  reference for that service, which lists all keys. The OpenDAL keys `layers`,
-  `layer.*` and `context.*` are rejected. Set layers with the tuning sections
-  below.
+  reference for that service, which lists all keys.
 - **Tuning is service-independent.** `io_config`, `retry_config`,
-  `timeout_config` and `cache_config` work the same everywhere — see
+  `timeout_config` and `cache_config` work the same everywhere, and are the
+  only way to set concurrency, retries, timeouts and caching — see
   [configuration](../configuration.md).
 - **Not every service does everything.** `http`/`https` are read-only, for
   example. `FROM opendal_info('<url>');` reports a service's capabilities, and
