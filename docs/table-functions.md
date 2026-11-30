@@ -159,14 +159,14 @@ the path ends at the last `/` before the first wildcard. OpenDAL lists from
 there. Without `start_after`, `versions` or `deleted`, a pattern such as
 `year=*/month=11/*.parquet` lists only the directories that can match.
 
-| Pattern            | Matches                                                     |
-| ------------------ | ----------------------------------------------------------- |
-| `*`                | Zero or more characters in one path component               |
-| `**`               | Zero or more path components. It must be a whole component. |
-| `[ab]`, `[a-z]`    | One character in the set or range                           |
-| `[!a-z]`, `[^a-z]` | One character that is not in the set or range               |
-| `{a,b}`            | One of the alternatives, in one path component              |
-| A trailing `/`     | Directories only                                            |
+| Pattern            | Matches                                                                                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `*`                | Zero or more characters in one path component                                                                   |
+| `**`               | Zero or more path components. It must be a whole component.                                                     |
+| `[ab]`, `[a-z]`    | One character in the set or range                                                                               |
+| `[!a-z]`, `[^a-z]` | One character that is not in the set or range                                                                   |
+| `{a,b}`            | One of the alternatives, in one path component. Unlike shell brace expansion, it matches only names that exist. |
+| A trailing `/`     | Directories only                                                                                                |
 
 - Matching is case-sensitive.
 - A percent-encoded character is literal. To match a `*`, `[` or `{` in a name,
@@ -180,6 +180,8 @@ there. Without `start_after`, `versions` or `deleted`, a pattern such as
 - `read_*` functions, `glob()`, `opendal_du` and `opendal_copy` use files only.
   `opendal_ls` also returns the matching directories when the pattern ends with
   `**`, and only directories when it ends with `/`.
+- [Differences from DuckDB's filesystems](coexistence.md#differences-from-duckdbs-filesystems)
+  compares this syntax with DuckDB's.
 
 ## Entry metadata
 
