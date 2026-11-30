@@ -120,8 +120,8 @@ pub unsafe extern "C" fn od_operator_new(
                 err,
                 OdErrorCode::InvalidInput,
                 format!(
-                    "config key '{key}' is reserved: configure layers with io_config, \
-                     retry_config, timeout_config and cache_config"
+                    "config key '{key}' is not supported: OpenDAL reads it as a layer or \
+                     context option"
                 ),
             );
             return std::ptr::null_mut();

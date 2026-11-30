@@ -9,7 +9,7 @@ changing your queries.
 | Setup            | none, on by default              | `cache_config`                  | `LOAD` + wrap                         |
 | Lives in         | RAM (buffer pool)                | RAM and/or disk                 | disk (default)                        |
 | Survives restart | no                               | with `disk_path`                | yes                                   |
-| Applies to       | `s3`, `gcs`, `http(s)` URLs      | all `opendal` schemes           | any filesystem, by name               |
+| Applies to       | `s3`, `gcs`, `http(s)` URLs      | `opendal` schemes but `memory`  | any filesystem, by name               |
 | Best for         | most workloads on those schemes  | Azure and `fs`, or a disk cache | large, repeatedly scanned remote data |
 
 Start with the first if your data is on S3, GCS or HTTP. Use the second for the
@@ -46,7 +46,8 @@ GROUP BY path;
 ## 2. The OpenDAL data cache
 
 The extension can cache object data itself, in memory and optionally on disk,
-for every scheme. Configure it globally or per secret with `cache_config`.
+for every scheme but `memory`. Configure it globally or per secret with
+`cache_config`.
 
 ```sql
 -- Everything, in memory:
@@ -74,9 +75,13 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   evicts by capacity and is reused after a restart.
 - Cached ranges are tied to the object's version, strong ETag, or modification
   time and size, so a changed object is not served from stale chunks. An
-  object with none of these, or with only a `null` version, is read uncached.
-  That metadata is trusted for `ttl` (1 minute by default) before it is checked
-  again; writes, renames and deletes through `opendal` take effect immediately.
+  object with none of these, or with only a `null` version, is read uncached;
+  `memory://` objects have none. When only modification time and size identify
+  an object, an overwrite with the same size and modification time keeps the
+  old chunks.
+- Object metadata is trusted for `ttl` (1 minute by default) before it is
+  checked again; writes, renames and deletes through `opendal` take effect
+  immediately.
 - Each distinct service configuration (endpoint, bucket, credentials, options)
   gets its own cache, and its own subdirectory under `disk_path`, so identical
   paths in different places never collide.
