@@ -916,8 +916,7 @@ bool OpenDalFileSystem::SupportsListFilesExtended() const {
 	return true;
 }
 
-// Glob: expand a wildcard pattern into matching file URLs. Supports '*' and '?'
-// within a path segment and '**' for recursive descent.
+// Glob: expand a wildcard pattern into the matching file URLs.
 vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *opener) {
 	vector<OpenFileInfo> results;
 	std::string scheme, auth, rel;
@@ -925,8 +924,7 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 		return results;
 	}
 
-	bool has_glob = path.find_first_of("*?[") != std::string::npos;
-	if (!has_glob) {
+	if (!od_has_glob(rel.c_str())) {
 		// No wildcards — return the path iff it exists as a file. If we have no
 		// opener context to resolve a SCOPE-matched secret (DuckDB sometimes
 		// globs a literal path during binding with a null opener), be optimistic
@@ -946,27 +944,9 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 	}
 
 	OdOperator *op = OperatorFor(scheme, auth, path, opener);
-
-	// Split `rel` into a static directory prefix (up to the last '/' before the
-	// first wildcard) and the pattern portion.
-	auto star = rel.find_first_of("*?[");
-	auto slash_before = rel.rfind('/', star);
-	std::string static_dir = (slash_before == std::string::npos) ? "" : rel.substr(0, slash_before);
-	std::string pattern = rel;
-	while (!pattern.empty() && pattern.front() == '/') {
-		pattern.erase(pattern.begin());
-	}
-	std::string remaining = (slash_before == std::string::npos) ? rel : rel.substr(slash_before + 1);
-	bool recursive = remaining.find('/') != std::string::npos || remaining.find("**") != std::string::npos;
-
-	std::string list_dir = static_dir;
-	if (list_dir.empty() || list_dir.back() != '/') {
-		list_dir += "/";
-	}
-
 	OdError err = {};
-	OdEntryList *list = od_list(op, list_dir.c_str(), recursive ? 1 : 0, &err);
-	if (!list) {
+	OdTableCursor *cursor = od_table_glob_open(op, rel.c_str(), OdListOptions {}, &err);
+	if (!cursor) {
 		if (err.code == OdErrorCode::NotFound) {
 			ClearError(err);
 			return results;
@@ -974,27 +954,30 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 		ThrowIfError(err, "opendal: glob: " + path);
 	}
 	ClearError(err);
-	std::unique_ptr<OdEntryList, void (*)(OdEntryList *)> list_guard(list, od_list_free);
+	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor_guard(cursor, od_table_cursor_free);
 
-	size_t n = od_list_len(list);
-	for (size_t i = 0; i < n; i++) {
-		OdEntry ent = {};
-		OdError lerr = {};
-		if (!od_list_entry(list, i, &ent, &lerr)) {
-			ThrowIfError(lerr, "opendal: glob entry: " + path);
+	while (true) {
+		OdEntryRow row = {};
+		auto next = od_table_cursor_next(cursor, &row, &err);
+		if (next < 0) {
+			ThrowIfError(err, "opendal: glob entry: " + path);
+		}
+		ClearError(err);
+		if (next == 0) {
+			break;
+		}
+		auto &metadata = row.metadata;
+		if (metadata.mode == OD_ENTRY_MODE_DIR) {
 			continue;
 		}
-		if (ent.is_dir) {
-			continue;
-		}
-		std::string epath = ent.path ? std::string(ent.path) : std::string();
+		std::string epath = row.path;
 		while (!epath.empty() && epath.front() == '/') {
 			epath.erase(epath.begin());
 		}
-		if (od_glob_match(pattern.c_str(), epath.c_str()) != 0) {
-			results.emplace_back(BuildUrl(scheme, auth, epath));
-			FillExtendedInfo(results.back(), ToFileMetadata(ent.content_length, ent.last_modified_ms, false, ent.etag));
-		}
+		results.emplace_back(BuildUrl(scheme, auth, epath));
+		auto last_modified_ms = metadata.has_last_modified ? metadata.last_modified_ms : -1;
+		FillExtendedInfo(results.back(),
+		                 ToFileMetadata(metadata.content_length, last_modified_ms, false, metadata.etag));
 	}
 	std::sort(results.begin(), results.end(),
 	          [](const OpenFileInfo &a, const OpenFileInfo &b) { return a.path < b.path; });
