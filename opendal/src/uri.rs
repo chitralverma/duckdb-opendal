@@ -131,6 +131,10 @@ mod tests {
             )
         );
         assert_eq!(
+            parsed("memory:///a\\b%5Cc"),
+            ("memory".to_string(), "".to_string(), "a/b\\c".to_string())
+        );
+        assert_eq!(
             parsed("memory:///registry/path"),
             (
                 "memory".to_string(),

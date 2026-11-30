@@ -149,6 +149,31 @@ SELECT count(*) FROM read_parquet(getvariable('literal_files'));
 ----
 4
 
+# A set that starts with `^` is negated.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree/part=[^0]/*.parquet');
+----
+40
+
+# Matching is case-sensitive.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/tree/PART=*/*.parquet');
+----
+0
+
+# glob() returns files only, so a pattern that matches only directories
+# returns nothing.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/tree/*/');
+----
+0
+
+# A directory without a wildcard reads every file below it.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree');
+----
+60
+
 # `**` must be a whole path component.
 statement error
 SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**.parquet');
