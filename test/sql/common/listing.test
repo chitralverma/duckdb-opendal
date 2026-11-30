@@ -25,6 +25,12 @@ SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/') WHERE metadata.m
 ----
 3
 
+# A path with an empty component lists the same directory, without its own entry.
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing//tree/');
+----
+3
+
 # opendal_ls (recursive) sees the leaf parquet files (one per partition).
 query I
 SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/', recursive := true) WHERE metadata.mode = 'file';

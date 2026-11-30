@@ -5,12 +5,14 @@ use std::ffi::{c_char, CString};
 use futures::TryStreamExt;
 use human_units::iec::Prefix;
 use opendal::options::{CopyOptions, ListOptions, ReaderOptions, StatOptions, WriteOptions};
+use opendal::raw::normalize_path;
 use opendal::{Entry, EntryMode, Lister, Metadata};
 
 use crate::capability::require;
 use crate::config::iec;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
+use crate::glob::{keeps_directories, split_glob};
 use crate::operator::OdOperator;
 use crate::runtime::block_on;
 
@@ -495,7 +497,7 @@ pub unsafe extern "C" fn od_table_list_open(
                 Box::into_raw(Box::new(OdTableCursor {
                     source: CursorSource::List(lister),
                     skip_directories,
-                    self_path: Some(path.trim_matches('/').to_owned()),
+                    self_path: Some(normalize_path(path).trim_matches('/').to_owned()),
                     current: None,
                 }))
             }
@@ -623,42 +625,6 @@ pub unsafe extern "C" fn od_table_cursor_next(
 #[no_mangle]
 pub unsafe extern "C" fn od_table_cursor_free(cursor: *mut OdTableCursor) {
     free_handle(cursor);
-}
-
-fn first_wildcard(pattern: &str) -> Option<usize> {
-    let mut escaped = false;
-    pattern.bytes().position(|byte| {
-        let wildcard = !escaped && matches!(byte, b'*' | b'?' | b'[' | b'{');
-        escaped = !escaped && byte == b'\\';
-        wildcard
-    })
-}
-
-pub(crate) fn has_glob(pattern: &str) -> bool {
-    first_wildcard(pattern).is_some()
-}
-
-fn unescape(pattern: &str) -> String {
-    let mut chars = pattern.chars();
-    let mut literal = String::with_capacity(pattern.len());
-    while let Some(ch) = chars.next() {
-        literal.push(match ch {
-            '\\' => chars.next().unwrap_or(ch),
-            _ => ch,
-        });
-    }
-    literal
-}
-
-fn split_glob(pattern: &str) -> Option<(String, &str)> {
-    let wildcard = first_wildcard(pattern)?;
-    let root = pattern[..wildcard].rfind('/').map_or(0, |slash| slash + 1);
-    let (root, glob) = pattern.split_at(root);
-    Some((unescape(root), glob))
-}
-
-fn keeps_directories(glob: &str) -> bool {
-    glob.ends_with('/') || glob.rsplit('/').next() == Some("**")
 }
 
 fn parent(path: &str) -> &str {
@@ -877,7 +843,7 @@ fn abort_writer(writer: &mut opendal::Writer, primary: opendal::Error) -> openda
 }
 
 fn strip_base<'a>(base: &str, path: &'a str) -> &'a str {
-    path.strip_prefix(opendal::raw::normalize_path(base).as_str())
+    path.strip_prefix(normalize_path(base).as_str())
         .unwrap_or(path)
 }
 
@@ -1337,21 +1303,7 @@ pub unsafe extern "C" fn od_copy_cursor_free(cursor: *mut OdCopyCursor) {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_options, split_glob, strip_base, OdCopyOptions};
-
-    #[test]
-    fn splits_glob_at_last_slash_before_first_wildcard() {
-        let split = |pattern| split_glob(pattern).map(|(root, glob)| (root, glob.to_owned()));
-        let parts = |root: &str, glob: &str| Some((root.to_owned(), glob.to_owned()));
-        assert_eq!(split("a/b/[0-9]*/c"), parts("a/b/", "[0-9]*/c"));
-        assert_eq!(split("a/{x,y}/c"), parts("a/", "{x,y}/c"));
-        assert_eq!(split("*.parquet"), parts("", "*.parquet"));
-        assert_eq!(
-            split(r"r\[1\]/*/\*.parquet"),
-            parts("r[1]/", r"*/\*.parquet")
-        );
-        assert_eq!(split(r"a/r\[1\].parquet"), None);
-    }
+    use super::{copy_options, strip_base, OdCopyOptions};
 
     #[test]
     fn strips_the_normalized_base() {

@@ -15,6 +15,7 @@ mod capability;
 mod config;
 mod error;
 mod ffi;
+mod glob;
 mod mutate;
 mod operator;
 mod reader;
@@ -54,22 +55,33 @@ pub use writer::{
 use std::ffi::{c_char, CString};
 use std::panic::catch_unwind;
 
-const URL_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
-    .add(b' ')
-    .add(b'"')
-    .add(b'#')
-    .add(b'%')
-    .add(b'?')
-    .add(b'*')
-    .add(b'[')
-    .add(b'{')
-    .add(b'\\');
+const fn add_bytes(
+    mut set: percent_encoding::AsciiSet,
+    bytes: &[u8],
+) -> percent_encoding::AsciiSet {
+    let mut index = 0;
+    while index < bytes.len() {
+        set = set.add(bytes[index]);
+        index += 1;
+    }
+    set
+}
+
+const URL_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &add_bytes(
+    percent_encoding::CONTROLS
+        .add(b' ')
+        .add(b'"')
+        .add(b'#')
+        .add(b'%')
+        .add(b'\\'),
+    &crate::glob::GLOB_WILDCARDS,
+);
 
 /// Resolve a public URL into registered scheme, authority, and operation path.
 ///
-/// `out_glob` gets the path as a glob pattern, with a `\` before each
-/// percent-decoded glob syntax character, or null when the URL path has no
-/// wildcard.
+/// When `out_glob` is not null, it gets the path as a glob pattern, with a `\`
+/// before each percent-decoded ASCII character, or null when the URL path has
+/// no wildcard.
 ///
 /// # Safety
 /// `url` must be a valid C string; `out`/`err` must be null or writable.
@@ -83,24 +95,25 @@ pub unsafe extern "C" fn od_url_resolve(
     err: *mut OdError,
 ) -> i32 {
     crate::ffi::ffi_guard!(err, -1, "od_url_resolve", {
-        if out_scheme.is_null()
-            || out_authority.is_null()
-            || out_path.is_null()
-            || out_glob.is_null()
-        {
+        if out_scheme.is_null() || out_authority.is_null() || out_path.is_null() {
             crate::error::set_error(err, OdErrorCode::InvalidInput, "null resolved-url output");
             return -1;
         }
         *out_scheme = std::ptr::null_mut();
         *out_authority = std::ptr::null_mut();
         *out_path = std::ptr::null_mut();
-        *out_glob = std::ptr::null_mut();
-        match crate::uri::resolve(url) {
+        let want_glob = !out_glob.is_null();
+        if want_glob {
+            *out_glob = std::ptr::null_mut();
+        }
+        match crate::uri::resolve(url, want_glob) {
             Ok((scheme, authority, path, glob)) => {
                 *out_scheme = scheme.into_raw();
                 *out_authority = authority.into_raw();
                 *out_path = path.into_raw();
-                *out_glob = glob.map_or(std::ptr::null_mut(), CString::into_raw);
+                if let Some(glob) = glob {
+                    *out_glob = glob.into_raw();
+                }
                 crate::error::set_ok(err);
                 0
             }
@@ -110,6 +123,10 @@ pub unsafe extern "C" fn od_url_resolve(
             }
         }
     })
+}
+
+fn encode_name(name: &str) -> String {
+    percent_encoding::utf8_percent_encode(name, URL_PATH_ENCODE_SET).to_string()
 }
 
 /// Build a public URL from resolved scheme/authority and operation path.
@@ -130,14 +147,29 @@ pub unsafe extern "C" fn od_url_build(
         let path = crate::ffi::cstr(path)?;
         let encoded = path
             .split('/')
-            .map(|segment| {
-                percent_encoding::utf8_percent_encode(segment, URL_PATH_ENCODE_SET).to_string()
-            })
+            .map(encode_name)
             .collect::<Vec<_>>()
             .join("/");
         CString::new(format!("{scheme}://{authority}/{encoded}"))
             .ok()
             .map(CString::into_raw)
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Percent-encode one path component the way [`od_url_build`] does.
+///
+/// # Safety
+///
+/// `name` must be a valid, non-null, NUL-terminated C string. The returned
+/// pointer must be freed with [`od_string_free`].
+#[no_mangle]
+pub unsafe extern "C" fn od_url_encode_name(name: *const c_char) -> *mut c_char {
+    catch_unwind(|| {
+        let name = crate::ffi::cstr(name)?;
+        CString::new(encode_name(name)).ok().map(CString::into_raw)
     })
     .ok()
     .flatten()
