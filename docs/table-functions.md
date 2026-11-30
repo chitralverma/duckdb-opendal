@@ -156,8 +156,8 @@ for `fs`. Needs no secret.
 DuckDB's `read_*` functions, `glob()`, `opendal_ls`, `opendal_du` and
 `opendal_copy` expand a path that contains `*`, `[` or `{`. The fixed part of
 the path ends at the last `/` before the first wildcard. OpenDAL lists from
-there. Without `start_after`, `versions` or `deleted`, it skips the directories
-that cannot match the rest of the pattern.
+there. Without `start_after`, `versions` or `deleted`, a pattern such as
+`year=*/month=11/*.parquet` lists only the directories that can match.
 
 | Pattern            | Matches                                                     |
 | ------------------ | ----------------------------------------------------------- |
