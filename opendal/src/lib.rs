@@ -61,7 +61,11 @@ const URL_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::CONT
     .add(b'"')
     .add(b'#')
     .add(b'%')
-    .add(b'?');
+    .add(b'?')
+    .add(b'*')
+    .add(b'[')
+    .add(b'{')
+    .add(b'\\');
 
 /// Resolve a public URL into registered scheme, authority, and operation path.
 ///
