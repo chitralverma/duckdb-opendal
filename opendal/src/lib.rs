@@ -1055,6 +1055,42 @@ mod tests {
     }
 
     #[test]
+    fn service_config_rejects_registry_keys() {
+        init();
+        let uri = CString::new("memory://").unwrap();
+        for key in [
+            "layers",
+            "Layers",
+            "layer.retry.max_times",
+            "context.http.timeout",
+        ] {
+            let key = CString::new(key).unwrap();
+            let value = CString::new("retry").unwrap();
+            let keys = [key.as_ptr()];
+            let values = [value.as_ptr()];
+            let mut err = OdError::ok();
+            let op = unsafe {
+                od_operator_new(
+                    uri.as_ptr(),
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    1,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    &mut err,
+                )
+            };
+            assert!(op.is_null(), "accepted {key:?}");
+            assert_eq!(err.code as i32, OdErrorCode::InvalidInput as i32);
+            let message = unsafe { CStr::from_ptr(err.message) }.to_str().unwrap();
+            assert!(message.contains("is reserved"), "{message}");
+            unsafe { od_string_free(err.message) };
+        }
+    }
+
+    #[test]
     fn scheme_membership_reads_registry() {
         init(); // populate the registry
         let sup = |s: &str| {

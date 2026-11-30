@@ -72,10 +72,11 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   adjacent chunks in one request.
 - Memory only, until you set `disk_path`; that adds a persistent tier that
   evicts by capacity and is reused after a restart.
-- Cached ranges are tied to the object's version, ETag or modification time, so
-  a changed object is never served from stale chunks. That metadata is trusted
-  for `ttl` (1 minute by default) before it is checked again; writes, renames
-  and deletes through `opendal` take effect immediately.
+- Cached ranges are tied to the object's version, strong ETag, or modification
+  time and size, so a changed object is not served from stale chunks. An
+  object with none of these, or with only a `null` version, is read uncached.
+  That metadata is trusted for `ttl` (1 minute by default) before it is checked
+  again; writes, renames and deletes through `opendal` take effect immediately.
 - Each distinct service configuration (endpoint, bucket, credentials, options)
   gets its own cache, and its own subdirectory under `disk_path`, so identical
   paths in different places never collide.
