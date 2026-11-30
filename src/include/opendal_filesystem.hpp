@@ -113,8 +113,8 @@ public:
 	// ── Helpers exposed for table functions (ls/stat/du) ────────────────────
 	// Parse a URL into scheme + authority + OpenDAL-relative path, and the glob
 	// pattern ("" without a wildcard). Returns false if the URL has no supported scheme.
-	bool ParsePublic(const std::string &url, std::string &out_scheme, std::string &out_authority,
-	                 std::string &out_path, std::string *out_glob = nullptr);
+	bool ParsePublic(const std::string &url, std::string &out_scheme, std::string &out_authority, std::string &out_path,
+	                 std::string *out_glob = nullptr);
 	// Rebuild a URL from scheme + authority + OpenDAL entry path.
 	static std::string BuildUrlPublic(const std::string &scheme, const std::string &authority,
 	                                  const std::string &entry_path) {
