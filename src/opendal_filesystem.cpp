@@ -196,7 +196,7 @@ bool OpenDalFileSystem::ParseUrl(const std::string &url, std::string &out_scheme
 	char *authority = nullptr;
 	char *path = nullptr;
 	char *glob = nullptr;
-	if (od_url_resolve(url.c_str(), &scheme, &authority, &path, &glob, &err) != 0) {
+	if (od_url_resolve(url.c_str(), &scheme, &authority, &path, out_glob ? &glob : nullptr, &err) != 0) {
 		ClearError(err);
 		return false;
 	}
@@ -515,6 +515,41 @@ static void FillExtendedInfo(OpenFileInfo &info, const FileMetadata &metadata) {
 	}
 	if (!metadata.version_tag.empty()) {
 		options.emplace("etag", Value(metadata.version_tag));
+	}
+}
+
+static FileMetadata ToFileMetadata(const OdEntryMetadata &metadata) {
+	auto last_modified_ms = metadata.has_last_modified ? metadata.last_modified_ms : -1;
+	return ToFileMetadata(metadata.content_length, last_modified_ms, metadata.mode == OD_ENTRY_MODE_DIR, metadata.etag);
+}
+
+// Read every row of a listing cursor. Returns false if the listing reports NotFound.
+static bool ReadRows(OdTableCursor *cursor, OdError &err, const std::string &context,
+                     const std::function<void(const OdEntryRow &row)> &on_row) {
+	if (!cursor) {
+		if (err.code == OdErrorCode::NotFound) {
+			ClearError(err);
+			return false;
+		}
+		ThrowIfError(err, context);
+	}
+	ClearError(err);
+	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor_guard(cursor, od_table_cursor_free);
+	while (true) {
+		OdEntryRow row = {};
+		auto next = od_table_cursor_next(cursor, &row, &err);
+		if (next < 0 && err.code == OdErrorCode::NotFound) {
+			ClearError(err);
+			return false;
+		}
+		if (next < 0) {
+			ThrowIfError(err, context);
+		}
+		ClearError(err);
+		if (next == 0) {
+			return true;
+		}
+		on_row(row);
 	}
 }
 
@@ -867,44 +902,30 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 	}
 
 	OdError err = {};
-	OdTableCursor *cursor = od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, &err);
-	if (!cursor) {
-		if (err.code == OdErrorCode::NotFound) {
-			ClearError(err);
-			return false;
-		}
-		ThrowIfError(err, "opendal: list: " + directory);
+	vector<OpenFileInfo> entries;
+	auto found = ReadRows(od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, &err), err,
+	                      "opendal: list: " + directory, [&](const OdEntryRow &row) {
+		                      std::string name = row.name;
+		                      if (!name.empty() && name.back() == '/') {
+			                      name.pop_back();
+		                      }
+		                      if (name.empty()) {
+			                      return;
+		                      }
+		                      auto encoded = od_url_encode_name(name.c_str());
+		                      if (!encoded) {
+			                      throw IOException("opendal: list: failed to encode entry name in " + directory);
+		                      }
+		                      entries.emplace_back(std::string(encoded));
+		                      od_string_free(encoded);
+		                      FillExtendedInfo(entries.back(), ToFileMetadata(row.metadata));
+	                      });
+	if (!found) {
+		return false;
 	}
-	ClearError(err);
-	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor_guard(cursor, od_table_cursor_free);
-
-	while (true) {
-		OdEntryRow row = {};
-		auto next = od_table_cursor_next(cursor, &row, &err);
-		if (next < 0) {
-			if (err.code == OdErrorCode::NotFound) {
-				ClearError(err);
-				return false;
-			}
-			ThrowIfError(err, "opendal: list entry: " + directory);
-		}
-		ClearError(err);
-		if (next == 0) {
-			break;
-		}
-		std::string name = row.name;
-		if (!name.empty() && name.back() == '/') {
-			name.pop_back();
-		}
-		if (name.empty()) {
-			continue;
-		}
-		auto &metadata = row.metadata;
-		auto last_modified_ms = metadata.has_last_modified ? metadata.last_modified_ms : -1;
-		OpenFileInfo info(name);
-		FillExtendedInfo(info, ToFileMetadata(metadata.content_length, last_modified_ms,
-		                                      metadata.mode == OD_ENTRY_MODE_DIR, metadata.etag));
-		callback(info);
+	// A callback can use this filesystem, so call it only after the lister releases its concurrency permit.
+	for (auto &entry : entries) {
+		callback(entry);
 	}
 	return true;
 }
@@ -941,39 +962,20 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 
 	OdOperator *op = OperatorFor(scheme, auth, path, opener);
 	OdError err = {};
-	OdTableCursor *cursor = od_table_glob_open(op, glob.c_str(), OdListOptions {}, &err);
-	if (!cursor) {
-		if (err.code == OdErrorCode::NotFound) {
-			ClearError(err);
-			return results;
-		}
-		ThrowIfError(err, "opendal: glob: " + path);
-	}
-	ClearError(err);
-	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor_guard(cursor, od_table_cursor_free);
-
-	while (true) {
-		OdEntryRow row = {};
-		auto next = od_table_cursor_next(cursor, &row, &err);
-		if (next < 0) {
-			ThrowIfError(err, "opendal: glob entry: " + path);
-		}
-		ClearError(err);
-		if (next == 0) {
-			break;
-		}
-		auto &metadata = row.metadata;
-		if (metadata.mode == OD_ENTRY_MODE_DIR) {
-			continue;
-		}
-		std::string epath = row.path;
-		while (!epath.empty() && epath.front() == '/') {
-			epath.erase(epath.begin());
-		}
-		results.emplace_back(BuildUrl(scheme, auth, epath));
-		auto last_modified_ms = metadata.has_last_modified ? metadata.last_modified_ms : -1;
-		FillExtendedInfo(results.back(),
-		                 ToFileMetadata(metadata.content_length, last_modified_ms, false, metadata.etag));
+	auto found = ReadRows(od_table_glob_open(op, glob.c_str(), OdListOptions {}, &err), err, "opendal: glob: " + path,
+	                      [&](const OdEntryRow &row) {
+		                      if (row.metadata.mode == OD_ENTRY_MODE_DIR) {
+			                      return;
+		                      }
+		                      std::string epath = row.path;
+		                      while (!epath.empty() && epath.front() == '/') {
+			                      epath.erase(epath.begin());
+		                      }
+		                      results.emplace_back(BuildUrl(scheme, auth, epath));
+		                      FillExtendedInfo(results.back(), ToFileMetadata(row.metadata));
+	                      });
+	if (!found) {
+		return {};
 	}
 	std::sort(results.begin(), results.end(),
 	          [](const OpenFileInfo &a, const OpenFileInfo &b) { return a.path < b.path; });
