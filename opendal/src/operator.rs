@@ -110,6 +110,15 @@ pub unsafe extern "C" fn od_operator_new(
                 return std::ptr::null_mut();
             }
         };
+        if let Some(message) = parsed
+            .options()
+            .keys()
+            .filter_map(|key| registry_key_error(key))
+            .min()
+        {
+            set_error(err, OdErrorCode::InvalidInput, message);
+            return std::ptr::null_mut();
+        }
         let scheme = parsed.scheme().to_owned();
 
         match Operator::from_uri(parsed) {
@@ -191,6 +200,18 @@ pub unsafe extern "C" fn od_operator_root(op: *const OdOperator) -> *const c_cha
         }
     }))
     .unwrap_or(std::ptr::null())
+}
+
+/// Reject the option keys that `OperatorRegistry::load` turns into layers and contexts.
+fn registry_key_error(key: &str) -> Option<String> {
+    let reason = if key == "layers" || key.starts_with("layer.") {
+        "use retry_config, timeout_config, io_config or cache_config"
+    } else if key.starts_with("context.") {
+        "config takes service settings only"
+    } else {
+        return None;
+    };
+    Some(format!("config key '{key}' is not supported: {reason}"))
 }
 
 /// Collect `len` parallel (key, value) C-string pairs into owned Rust strings.

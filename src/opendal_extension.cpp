@@ -163,9 +163,9 @@ static void LoadInternal(ExtensionLoader &loader) {
 	auto map_type = LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR);
 	db.config.AddExtensionOption("opendal_io_config", "Global OpenDAL reader/writer options.", map_type, Value(),
 	                             SetIoConfig, SetScope::GLOBAL);
-	db.config.AddExtensionOption("opendal_retry_config", "Global OpenDAL retry-layer options.", map_type, Value(),
+	db.config.AddExtensionOption("opendal_retry_config", "Global OpenDAL retry options.", map_type, Value(),
 	                             SetRetryConfig, SetScope::GLOBAL);
-	db.config.AddExtensionOption("opendal_timeout_config", "Global OpenDAL timeout-layer options.", map_type, Value(),
+	db.config.AddExtensionOption("opendal_timeout_config", "Global OpenDAL timeout options.", map_type, Value(),
 	                             SetTimeoutConfig, SetScope::GLOBAL);
 	db.config.AddExtensionOption("opendal_cache_config", "Global OpenDAL data-cache options.", map_type, Value(),
 	                             SetCacheConfig, SetScope::GLOBAL);

@@ -579,9 +579,11 @@ mod tests {
     }
 
     #[test]
-    fn memory_operator_with_cache() {
+    fn fs_operator_with_cache() {
+        let root = tempfile::tempdir().unwrap();
         // Section presence enables the cache; no `enable` key is required.
-        let op = cached_operator(&[("cache.memory_size", "16 MiB")], None).unwrap();
+        let options = [("cache.memory_size", "16 MiB"), ("cache.ttl", "1h")];
+        let op = cached_operator(root.path(), &options, None).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(op) }, 1);
         // Spans two 256 KiB chunks; ranged reads cross chunk boundaries.
         let payload: Vec<u8> = (0..iec(600, Prefix::Kibi))
@@ -600,43 +602,49 @@ mod tests {
                 payload[offset..][..len]
             );
         }
+        // Within `ttl`, cached ranges are read without the source.
+        std::fs::remove_file(root.path().join("cached.bin")).unwrap();
+        assert_eq!(read_range(op, "cached.bin", 0, 8), payload[..8]);
         // Writes through the operator invalidate cached chunks.
         crate::runtime::block_on(unsafe { &(*op).op }.write("cached.bin", vec![9u8; 16])).unwrap();
         assert_eq!(read_range(op, "cached.bin", 0, 16), vec![9u8; 16]);
         unsafe { od_operator_free(op) };
 
-        let plain = cached_operator(&[], None).unwrap();
+        let plain = cached_operator(root.path(), &[], None).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(plain) }, 0);
         unsafe { od_operator_free(plain) };
     }
 
-    fn cached_operator(
+    fn build_operator(
+        uri: &str,
+        config: &[(&str, &str)],
         options: &[(&str, &str)],
         namespace: Option<&str>,
-    ) -> Result<*mut OdOperator, String> {
+    ) -> Result<*mut OdOperator, (OdErrorCode, String)> {
         init(); // install the executor the cache layer runs fills on
-        let scheme = CString::new("memory").unwrap();
-        let keys: Vec<CString> = options
-            .iter()
-            .map(|(k, _)| CString::new(*k).unwrap())
-            .collect();
-        let vals: Vec<CString> = options
-            .iter()
-            .map(|(_, v)| CString::new(*v).unwrap())
-            .collect();
-        let key_ptrs: Vec<*const c_char> = keys.iter().map(|c| c.as_ptr()).collect();
-        let val_ptrs: Vec<*const c_char> = vals.iter().map(|c| c.as_ptr()).collect();
+        let c_strings = |pairs: &[(&str, &str)]| -> (Vec<CString>, Vec<CString>) {
+            pairs
+                .iter()
+                .map(|(k, v)| (CString::new(*k).unwrap(), CString::new(*v).unwrap()))
+                .unzip()
+        };
+        let pointers = |strings: &[CString]| strings.iter().map(|s| s.as_ptr()).collect::<Vec<_>>();
+        let uri = CString::new(uri).unwrap();
+        let (keys, vals) = c_strings(config);
+        let (option_keys, option_vals) = c_strings(options);
+        let (key_ptrs, val_ptrs) = (pointers(&keys), pointers(&vals));
+        let (option_key_ptrs, option_val_ptrs) = (pointers(&option_keys), pointers(&option_vals));
         let namespace = namespace.map(|n| CString::new(n).unwrap());
         let mut err = OdError::ok();
         let op = unsafe {
             od_operator_new(
-                scheme.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
+                uri.as_ptr(),
                 key_ptrs.as_ptr(),
                 val_ptrs.as_ptr(),
                 key_ptrs.len(),
+                option_key_ptrs.as_ptr(),
+                option_val_ptrs.as_ptr(),
+                option_key_ptrs.len(),
                 namespace.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
                 &mut err,
             )
@@ -646,9 +654,21 @@ mod tests {
                 .to_string_lossy()
                 .into_owned();
             unsafe { od_string_free(err.message) };
-            return Err(message);
+            return Err((err.code, message));
         }
         Ok(op)
+    }
+
+    /// An `fs` operator: unlike `memory`, it reports the modification time the
+    /// cache needs to identify an object.
+    fn cached_operator(
+        root: &std::path::Path,
+        options: &[(&str, &str)],
+        namespace: Option<&str>,
+    ) -> Result<*mut OdOperator, String> {
+        let root = root.to_str().unwrap();
+        build_operator("fs://", &[("root", root)], options, namespace)
+            .map_err(|(_, message)| message)
     }
 
     fn read_range(op: *mut OdOperator, path: &str, offset: usize, len: usize) -> Vec<u8> {
@@ -711,7 +731,8 @@ mod tests {
     }
 
     #[test]
-    fn memory_operator_with_disk_cache() {
+    fn fs_operator_with_disk_cache() {
+        let root = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let disk_path = dir.path().to_str().unwrap().to_string();
         let options = [
@@ -719,14 +740,14 @@ mod tests {
             ("cache.disk_path", disk_path.as_str()),
             ("cache.disk_size", "128 MiB"),
         ];
-        let op = cached_operator(&options, Some("ns")).unwrap();
+        let op = cached_operator(root.path(), &options, Some("ns")).unwrap();
         crate::runtime::block_on(unsafe { &(*op).op }.write("disk.bin", vec![7u8; 4096])).unwrap();
         for _ in 0..3 {
             assert_eq!(read_range(op, "disk.bin", 0, 4096), vec![7u8; 4096]);
         }
         // A rebuilt operator with the same configuration shares the open cache;
         // opening the directory a second time would fail its lock.
-        let again = cached_operator(&options, Some("ns")).unwrap();
+        let again = cached_operator(root.path(), &options, Some("ns")).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(again) }, 1);
         unsafe { od_operator_free(again) };
 
@@ -735,7 +756,7 @@ mod tests {
         std::fs::create_dir(&other).unwrap();
         let lock = std::fs::File::create(other.join("LOCK")).unwrap();
         lock.lock().unwrap();
-        let locked = cached_operator(&options, Some("other")).unwrap();
+        let locked = cached_operator(root.path(), &options, Some("other")).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(locked) }, 0);
         let warning = unsafe { CStr::from_ptr(crate::od_operator_warning(locked)) };
         assert!(warning.to_str().unwrap().contains("in use"), "{warning:?}");
@@ -744,7 +765,7 @@ mod tests {
 
         unsafe { od_operator_free(op) };
         // Closing the last operator releases the directory for the next one.
-        let reopened = cached_operator(&options, Some("ns")).unwrap();
+        let reopened = cached_operator(root.path(), &options, Some("ns")).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(reopened) }, 1);
         unsafe { od_operator_free(reopened) };
         assert!(dir.path().join("ns").join("LOCK").exists());
@@ -752,6 +773,7 @@ mod tests {
 
     #[test]
     fn cache_options_are_validated() {
+        let root = tempfile::tempdir().unwrap();
         for (key, value) in [
             ("cache.chunk_size", "32 KiB"),
             ("cache.chunk_size", "8 MiB"),
@@ -762,7 +784,7 @@ mod tests {
             ("cache.ttl", "soon"),
         ] {
             assert!(
-                cached_operator(&[(key, value)], None).is_err(),
+                cached_operator(root.path(), &[(key, value)], None).is_err(),
                 "accepted {key}={value}"
             );
         }
@@ -770,7 +792,7 @@ mod tests {
             ("cache.chunk_size", "32 KiB", "between 64 KiB and 4 MiB"),
             ("cache.disk_size", "64 MiB", "at least 128 MiB"),
         ] {
-            let err = cached_operator(&[(key, value)], None).unwrap_err();
+            let err = cached_operator(root.path(), &[(key, value)], None).unwrap_err();
             assert!(err.contains(message), "{key}={value}: {err}");
         }
     }
@@ -1052,6 +1074,22 @@ mod tests {
         assert!(op.is_null());
         assert_eq!(err.code as i32, OdErrorCode::InvalidInput as i32);
         unsafe { od_string_free(err.message) };
+    }
+
+    #[test]
+    fn service_config_rejects_registry_keys() {
+        for key in [
+            "layers",
+            "Layers",
+            "layer.retry.max_times",
+            "context.http.proxy",
+        ] {
+            let (code, message) =
+                build_operator("memory://", &[(key, "retry")], &[], None).unwrap_err();
+            assert!(code == OdErrorCode::InvalidInput, "{key}: {message}");
+            let quoted = format!("config key '{}' is not supported", key.to_ascii_lowercase());
+            assert!(message.contains(&quoted), "{message}");
+        }
     }
 
     #[test]

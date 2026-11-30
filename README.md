@@ -25,8 +25,8 @@ LOAD opendal;
 - **Unified Virtual Filesystem**: Serve files from multiple storage services directly within DuckDB queries — see [the service guides](docs/services/README.md) for the ones supported today, with more services coming soon.
 - **Table Functions**: Inspect and manage storage from SQL — list, stat, measure and copy objects, and check what a URL resolves to. See [the table-function reference](docs/table-functions.md).
 - **Scoped Secrets**: Configure credentials, custom endpoints, and regions with bucket/path specificity using DuckDB's native secret manager.
-- **Configurable Layers**: Tuning of retry behavior, timeout ceilings, concurrent request limits, and data caching per secret or globally.
-- **Built-in Data Caching**: In-memory and on-disk caching of the byte ranges queries actually read, for every service, without any query changes. See [Caching](docs/caching.md).
+- **Tuning**: Retry behavior, timeout ceilings, concurrent request limits, and data caching per secret or globally.
+- **Built-in Data Caching**: In-memory and on-disk caching of the byte ranges queries actually read, without any query changes. See [Caching](docs/caching.md).
 - **Coexistence**: Use `opendal` next to `httpfs`, `azure` and DuckDB core. See [Coexistence](docs/coexistence.md).
 
 ---
@@ -119,10 +119,11 @@ installed version with `SELECT opendal_version();`.
 
 Each release pins a DuckDB version and an Apache OpenDAL release or revision:
 
-| Extension | DuckDB | OpenDAL   | Services                                                         |
-| --------- | ------ | --------- | ---------------------------------------------------------------- |
-| 0.2.0     | v2.0.x | `fce9cde` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `s3` |
-| 0.1.0     | v1.5.x | `3180510` | `fs`, `memory`, `s3`                                             |
+| Extension           | DuckDB | OpenDAL   | Services                                                                        |
+| ------------------- | ------ | --------- | ------------------------------------------------------------------------------- |
+| unreleased (`main`) | v2.0.x | `883d1da` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `minio`, `r2`, `s3` |
+| 0.2.0               | v2.0.x | `fce9cde` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `s3`                |
+| 0.1.0               | v1.5.x | `3180510` | `fs`, `memory`, `s3`                                                            |
 
 `v2.0.x` = any patch on the DuckDB v2.0 line. The row lists what that release
 shipped; for the services in *your* build run `FROM opendal_schemes();`.

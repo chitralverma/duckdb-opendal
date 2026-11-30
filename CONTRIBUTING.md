@@ -35,7 +35,7 @@ duckdb/, extension-ci-tools/   submodules on the v2.0 line (v2.0-cyanoptera)
 
 ## Prerequisites
 
-- **Rust** (stable, MSRV 1.91+)
+- **Rust** (stable, MSRV 1.95+)
 - **CMake** 3.22+
 - **Compiler**: GCC/Clang (Linux/macOS) or MSVC (Windows)
 - **Ninja** or Make
