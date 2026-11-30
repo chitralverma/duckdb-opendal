@@ -887,7 +887,6 @@ void OpenDalFileSystem::Seek(FileHandle &handle, idx_t location) {
 	handle.Cast<OpenDalFileHandle>().position = (int64_t)location;
 }
 
-// List immediate children of a directory. Callback receives (name, is_dir).
 bool OpenDalFileSystem::ListFilesExtended(const string &directory,
                                           const std::function<void(OpenFileInfo &info)> &callback,
                                           optional_ptr<FileOpener> opener) {
@@ -903,29 +902,21 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 	}
 
 	OdError err = {};
-	vector<OpenFileInfo> entries;
-	auto found = ReadRows(od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, &err), err,
-	                      "opendal: list: " + directory, [&](const OdEntryRow &row) {
-		                      std::string name = row.name;
-		                      if (!name.empty() && name.back() == '/') {
-			                      name.pop_back();
-		                      }
-		                      // A URL cannot address an empty or `.` component, so a caller would list the same
-		                      // directory again.
-		                      if (name.empty() || name == ".") {
-			                      return;
-		                      }
-		                      entries.emplace_back(EncodeName(name));
-		                      FillExtendedInfo(entries.back(), ToFileMetadata(row.metadata));
-	                      });
-	if (!found) {
-		return false;
-	}
-	// A callback can use this filesystem, so call it only after the lister releases its concurrency permit.
-	for (auto &entry : entries) {
-		callback(entry);
-	}
-	return true;
+	return ReadRows(od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, &err), err,
+	                "opendal: list: " + directory, [&](const OdEntryRow &row) {
+		                std::string name = row.name;
+		                if (!name.empty() && name.back() == '/') {
+			                name.pop_back();
+		                }
+		                // A URL cannot address an empty or `.` component, so a caller would list the same
+		                // directory again.
+		                if (name.empty() || name == ".") {
+			                return;
+		                }
+		                OpenFileInfo info(EncodeName(name));
+		                FillExtendedInfo(info, ToFileMetadata(row.metadata));
+		                callback(info);
+	                });
 }
 
 bool OpenDalFileSystem::SupportsListFilesExtended() const {
