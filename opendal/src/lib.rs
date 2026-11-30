@@ -15,7 +15,6 @@ mod capability;
 mod config;
 mod error;
 mod ffi;
-mod lister;
 mod mutate;
 mod operator;
 mod reader;
@@ -31,7 +30,6 @@ pub use capability::{
     od_operator_supports, OdCapability, OdCapabilityList,
 };
 pub use error::{OdError, OdErrorCode};
-pub use lister::{od_list, od_list_entry, od_list_free, od_list_len, OdEntry, OdEntryList};
 pub use mutate::{od_copy, od_create_dir, od_remove, od_rename};
 pub use operator::{
     od_operator_cached, od_operator_free, od_operator_new, od_operator_root,
@@ -336,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_list_and_exists() {
+    fn memory_exists_and_dir_exists() {
         let scheme = CString::new("memory").unwrap();
         let mut err = OdError::ok();
         let op = unsafe {
@@ -380,34 +378,6 @@ mod tests {
             0
         );
 
-        // list a/ recursively
-        let dir = CString::new("a/").unwrap();
-        let mut lerr = OdError::ok();
-        let list = unsafe { od_list(op, dir.as_ptr(), 1, &mut lerr) };
-        assert!(!list.is_null());
-        let n = unsafe { od_list_len(list) };
-        // Expect our two files (dir markers may or may not appear depending on service).
-        let mut files = 0;
-        for i in 0..n {
-            let mut ent = OdEntry {
-                path: std::ptr::null(),
-                name: std::ptr::null(),
-                etag: std::ptr::null(),
-                content_length: 0,
-                last_modified_ms: 0,
-                is_dir: 0,
-            };
-            let mut err = OdError::ok();
-            assert_eq!(unsafe { od_list_entry(list, i, &mut ent, &mut err) }, 1);
-            if ent.is_dir == 0 {
-                files += 1;
-                let name = unsafe { CStr::from_ptr(ent.name) }.to_str().unwrap();
-                assert!(name == "one.txt" || name == "two.txt");
-            }
-        }
-        assert_eq!(files, 2);
-
-        unsafe { od_list_free(list) };
         unsafe { od_operator_free(op) };
     }
 

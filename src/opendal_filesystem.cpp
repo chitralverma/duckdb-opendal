@@ -861,8 +861,8 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 	}
 
 	OdError err = {};
-	OdEntryList *list = od_list(op, dir.c_str(), /*recursive=*/0, &err);
-	if (!list) {
+	OdTableCursor *cursor = od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, &err);
+	if (!cursor) {
 		if (err.code == OdErrorCode::NotFound) {
 			ClearError(err);
 			return false;
@@ -870,42 +870,34 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 		ThrowIfError(err, "opendal: list: " + directory);
 	}
 	ClearError(err);
-	std::unique_ptr<OdEntryList, void (*)(OdEntryList *)> list_guard(list, od_list_free);
+	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor_guard(cursor, od_table_cursor_free);
 
-	std::string self_path = dir;
-	if (!self_path.empty() && self_path.back() == '/') {
-		self_path.pop_back();
-	}
-	while (!self_path.empty() && self_path.front() == '/') {
-		self_path.erase(self_path.begin());
-	}
-	size_t n = od_list_len(list);
-	for (size_t i = 0; i < n; i++) {
-		OdEntry ent = {};
-		OdError lerr = {};
-		if (!od_list_entry(list, i, &ent, &lerr)) {
-			ThrowIfError(lerr, "opendal: list entry: " + directory);
-			continue;
+	while (true) {
+		OdEntryRow row = {};
+		auto next = od_table_cursor_next(cursor, &row, &err);
+		if (next < 0) {
+			if (err.code == OdErrorCode::NotFound) {
+				ClearError(err);
+				return false;
+			}
+			ThrowIfError(err, "opendal: list entry: " + directory);
 		}
-		std::string epath = ent.path ? std::string(ent.path) : std::string();
-		if (!epath.empty() && epath.back() == '/') {
-			epath.pop_back();
+		ClearError(err);
+		if (next == 0) {
+			break;
 		}
-		while (!epath.empty() && epath.front() == '/') {
-			epath.erase(epath.begin());
-		}
-		if (epath == self_path) {
-			continue; // the listed directory's own entry
-		}
-		std::string name = ent.name ? std::string(ent.name) : std::string();
+		std::string name = row.name;
 		if (!name.empty() && name.back() == '/') {
 			name.pop_back();
 		}
 		if (name.empty()) {
 			continue;
 		}
+		auto &metadata = row.metadata;
+		auto last_modified_ms = metadata.has_last_modified ? metadata.last_modified_ms : -1;
 		OpenFileInfo info(name);
-		FillExtendedInfo(info, ToFileMetadata(ent.content_length, ent.last_modified_ms, ent.is_dir != 0, ent.etag));
+		FillExtendedInfo(info, ToFileMetadata(metadata.content_length, last_modified_ms,
+		                                      metadata.mode == OD_ENTRY_MODE_DIR, metadata.etag));
 		callback(info);
 	}
 	return true;
