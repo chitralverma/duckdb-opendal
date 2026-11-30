@@ -302,6 +302,38 @@ SELECT proxy_count('HEAD');
 ----
 0
 
+# A `**` glob lists the tree with one request. A `*` component lists each
+# directory that can match. No later write adds a partition to this tree.
+statement ok
+COPY (SELECT range % 8 AS part, range AS v FROM range(64))
+TO 's3://warehouse/counted/walk' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+statement ok
+SELECT proxy_reset();
+
+query I
+SELECT count(*) FROM glob('s3://warehouse/counted/walk/**/*.parquet');
+----
+8
+
+query I
+SELECT proxy_count('GET');
+----
+1
+
+statement ok
+SELECT proxy_reset();
+
+query I
+SELECT count(*) FROM glob('s3://warehouse/counted/walk/*/*.parquet');
+----
+8
+
+query I
+SELECT proxy_count('GET');
+----
+9
+
 # OVERWRITE removes the 8 existing objects with one batched DeleteObjects
 # (a POST), not 8 individual DELETE requests.
 statement ok
