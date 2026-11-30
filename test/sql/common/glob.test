@@ -120,6 +120,15 @@ SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/brace/{a,b}.parquet');
 ----
 5
 
+# A percent-encoded wildcard keeps a path without wildcards literal.
+statement ok
+COPY (SELECT range AS id FROM range(4)) TO '{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+4
+
 # `**` must be a whole path component.
 statement error
 SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**.parquet');

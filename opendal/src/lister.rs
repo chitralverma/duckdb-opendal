@@ -4,8 +4,7 @@
 //! `OdEntryList`. The C++ side reads entries by index and frees the list with
 //! `od_list_free`. OpenDAL's `list_with(path).recursive(..)` already collects
 //! into a `Vec<Entry>`, so a materialized list is the simplest correct FFI for
-//! `ListFiles`. (A streaming cursor can be added later if huge directory
-//! listings need it.)
+//! `ListFiles`.
 
 use std::cell::UnsafeCell;
 use std::collections::HashMap;

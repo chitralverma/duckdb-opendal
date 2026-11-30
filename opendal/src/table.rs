@@ -421,7 +421,7 @@ pub unsafe extern "C" fn od_table_stat_open(
 /// - `op` must be a valid, non-null [`OdOperator`] handle.
 /// - `path` must be a valid, non-null, NUL-terminated UTF-8 C string.
 /// - `glob` must be null or a valid, NUL-terminated UTF-8 C string: a
-///   [`ListOptions::glob`] pattern relative to `path`.
+///   [`ListOptions::glob`] pattern.
 /// - `err` must point to a writable [`OdError`].
 /// - The returned cursor must be freed with [`od_table_cursor_free`].
 #[no_mangle]
@@ -634,8 +634,6 @@ pub(crate) fn has_glob(path: &str) -> bool {
     first_wildcard(path).is_some()
 }
 
-/// Split a pattern at the last `/` before its first wildcard into the
-/// directory to list and the [`ListOptions::glob`] relative to it.
 fn split_glob(pattern: &str) -> Option<(&str, &str)> {
     let wildcard = first_wildcard(pattern)?;
     let root = pattern[..wildcard].rfind('/').map_or(0, |slash| slash + 1);
@@ -1301,7 +1299,15 @@ pub unsafe extern "C" fn od_copy_cursor_free(cursor: *mut OdCopyCursor) {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_options, OdCopyOptions};
+    use super::{copy_options, split_glob, OdCopyOptions};
+
+    #[test]
+    fn splits_glob_at_last_slash_before_first_wildcard() {
+        assert_eq!(split_glob("a/b/[0-9]*/c"), Some(("a/b/", "[0-9]*/c")));
+        assert_eq!(split_glob("a/{x,y}/c"), Some(("a/", "{x,y}/c")));
+        assert_eq!(split_glob("*.parquet"), Some(("", "*.parquet")));
+        assert_eq!(split_glob("a/b.parquet"), None);
+    }
 
     #[test]
     fn accepts_zero_content_length_hint() {
