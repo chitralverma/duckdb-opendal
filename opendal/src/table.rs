@@ -877,7 +877,8 @@ fn abort_writer(writer: &mut opendal::Writer, primary: opendal::Error) -> openda
 }
 
 fn strip_base<'a>(base: &str, path: &'a str) -> &'a str {
-    path.strip_prefix(base).unwrap_or(path)
+    path.strip_prefix(opendal::raw::normalize_path(base).as_str())
+        .unwrap_or(path)
 }
 
 fn join_dest(prefix: &str, rel: &str) -> String {
@@ -1336,7 +1337,7 @@ pub unsafe extern "C" fn od_copy_cursor_free(cursor: *mut OdCopyCursor) {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_options, split_glob, OdCopyOptions};
+    use super::{copy_options, split_glob, strip_base, OdCopyOptions};
 
     #[test]
     fn splits_glob_at_last_slash_before_first_wildcard() {
@@ -1350,6 +1351,14 @@ mod tests {
             parts("r[1]/", r"*/\*.parquet")
         );
         assert_eq!(split(r"a/r\[1\].parquet"), None);
+    }
+
+    #[test]
+    fn strips_the_normalized_base() {
+        for base in ["a/b/", "a//b/", "/a/b/", "./a/b/"] {
+            assert_eq!(strip_base(base, "a/b/c/d.parquet"), "c/d.parquet");
+        }
+        assert_eq!(strip_base("", "a/b.parquet"), "a/b.parquet");
     }
 
     #[test]
