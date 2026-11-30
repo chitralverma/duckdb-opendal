@@ -130,6 +130,77 @@ SELECT 'vault', count(*) FROM read_parquet('s3://vault/only.parquet');
 vault	42
 warehouse	100
 
+# ── List options in list mode and in glob mode ────────────────────────────────
+statement ok
+COPY (SELECT 1 AS id) TO 's3://warehouse/svc/after/a.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT 1 AS id) TO 's3://warehouse/svc/after/b.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT 1 AS id) TO 's3://warehouse/svc/after/c.parquet' (FORMAT parquet);
+
+query T
+SELECT string_agg(name, ',' ORDER BY name)
+FROM opendal_ls('s3://warehouse/svc/after/', start_after := 'svc/after/a.parquet');
+----
+b.parquet,c.parquet
+
+query T
+SELECT string_agg(name, ',' ORDER BY name)
+FROM opendal_ls('s3://warehouse/svc/after/*.parquet', start_after := 'svc/after/a.parquet');
+----
+b.parquet,c.parquet
+
+query I
+SELECT sum(file_count)
+FROM opendal_du('s3://warehouse/svc/after/*.parquet', start_after := 'svc/after/a.parquet');
+----
+2
+
+# The versioned bucket keeps the removed part=1 file as a noncurrent version
+# under a delete marker.
+statement ok
+CREATE SECRET s3_versioned (
+    TYPE s3, SCOPE 's3://versioned',
+    config MAP{'access_key_id':'{OPENDAL_S3_ACCESS_KEY_ID}','secret_access_key':'{OPENDAL_S3_SECRET_ACCESS_KEY}','region':'{OPENDAL_S3_REGION}','endpoint':'{OPENDAL_S3_ENDPOINT}','enable_virtual_host_style':'false'}
+);
+
+statement ok
+COPY (SELECT 1 AS id, 1 AS part) TO 's3://versioned/svc/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+statement ok
+COPY (SELECT 2 AS id, 2 AS part) TO 's3://versioned/svc/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+query TTIII
+WITH entries AS (
+    SELECT 'list' AS mode, 'none' AS option, * FROM opendal_ls('s3://versioned/svc/tree/', recursive := true)
+    UNION ALL
+    SELECT 'list', 'versions', * FROM opendal_ls('s3://versioned/svc/tree/', recursive := true, versions := true)
+    UNION ALL
+    SELECT 'list', 'deleted', * FROM opendal_ls('s3://versioned/svc/tree/', recursive := true, deleted := true)
+    UNION ALL
+    SELECT 'glob', 'none', * FROM opendal_ls('s3://versioned/svc/tree/*/*.parquet')
+    UNION ALL
+    SELECT 'glob', 'versions', * FROM opendal_ls('s3://versioned/svc/tree/*/*.parquet', versions := true)
+    UNION ALL
+    SELECT 'glob', 'deleted', * FROM opendal_ls('s3://versioned/svc/tree/*/*.parquet', deleted := true)
+)
+SELECT mode, option,
+    bool_or(path LIKE '%/part=1/%.parquet' AND NOT metadata.is_current AND NOT metadata.is_deleted) AS noncurrent,
+    bool_or(path LIKE '%/part=1/%.parquet' AND metadata.is_deleted) AS delete_marker,
+    bool_or(path LIKE '%/part=2/%.parquet' AND metadata.is_current AND NOT metadata.is_deleted) AS current
+FROM entries
+GROUP BY ALL
+ORDER BY ALL;
+----
+glob	deleted	false	true	true
+glob	none	false	false	true
+glob	versions	true	false	true
+list	deleted	false	true	true
+list	none	false	false	true
+list	versions	true	false	true
+
 # ── Cross-service copy: s3 -> fs drives two independently-scoped operators ────
 # opendal_copy across differing operators uses a bounded Reader->Writer transfer
 # (not the same-operator Copier), resolving each URL's secret separately.
