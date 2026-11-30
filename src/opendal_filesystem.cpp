@@ -226,6 +226,14 @@ std::string OpenDalFileSystem::BuildUrl(const std::string &scheme, const std::st
 	return result;
 }
 
+std::string OpenDalFileSystem::EncodeName(const std::string &name) {
+	std::unique_ptr<char, void (*)(char *)> encoded(od_url_encode_name(name.c_str()), od_string_free);
+	if (!encoded) {
+		throw IOException("opendal: url_encode_name: failed to encode '" + name + "'");
+	}
+	return encoded.get();
+}
+
 bool OpenDalFileSystem::ParsePublic(const std::string &url, std::string &out_scheme, std::string &out_authority,
                                     std::string &out_path, std::string *out_glob) {
 	return ParseUrl(url, out_scheme, out_authority, out_path, out_glob);
@@ -517,7 +525,6 @@ static FileMetadata ToFileMetadata(const OdEntryMetadata &metadata) {
 	return ToFileMetadata(metadata.content_length, last_modified_ms, metadata.mode == OD_ENTRY_MODE_DIR, metadata.etag);
 }
 
-// Read every row of a listing cursor. Returns false if the listing reports NotFound.
 static bool ReadRows(OdTableCursor *cursor, OdError &err, const std::string &context,
                      const std::function<void(const OdEntryRow &row)> &on_row) {
 	if (!cursor) {
@@ -903,15 +910,12 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 		                      if (!name.empty() && name.back() == '/') {
 			                      name.pop_back();
 		                      }
-		                      if (name.empty()) {
+		                      // A URL cannot address an empty or `.` component, so a caller would list the same
+		                      // directory again.
+		                      if (name.empty() || name == ".") {
 			                      return;
 		                      }
-		                      auto encoded = od_url_encode_name(name.c_str());
-		                      if (!encoded) {
-			                      throw IOException("opendal: list: failed to encode entry name in " + directory);
-		                      }
-		                      entries.emplace_back(std::string(encoded));
-		                      od_string_free(encoded);
+		                      entries.emplace_back(EncodeName(name));
 		                      FillExtendedInfo(entries.back(), ToFileMetadata(row.metadata));
 	                      });
 	if (!found) {

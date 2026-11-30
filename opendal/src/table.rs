@@ -590,18 +590,20 @@ pub unsafe extern "C" fn od_table_cursor_next(
             };
             match row {
                 Ok(row) => {
-                    if cursor.self_path.as_ref().is_some_and(|self_path| {
-                        row.path
-                            .to_bytes()
-                            .iter()
-                            .copied()
-                            .eq(self_path.as_bytes().iter().copied())
-                            || row
-                                .path
+                    if row.mode == OD_ENTRY_MODE_DIR
+                        && cursor.self_path.as_ref().is_some_and(|self_path| {
+                            row.path
                                 .to_bytes()
-                                .strip_suffix(b"/")
-                                .is_some_and(|path| path == self_path.as_bytes())
-                    }) {
+                                .iter()
+                                .copied()
+                                .eq(self_path.as_bytes().iter().copied())
+                                || row
+                                    .path
+                                    .to_bytes()
+                                    .strip_suffix(b"/")
+                                    .is_some_and(|path| path == self_path.as_bytes())
+                        })
+                    {
                         continue;
                     }
                     cursor.current = Some(row);
