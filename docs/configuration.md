@@ -163,7 +163,9 @@ FROM opendal_stat('memory:///reports/q1%2F2026.parquet');   -- rejected
 ```
 
 In a [glob](table-functions.md#glob-patterns), a percent-encoded character is
-literal.
+literal. URLs that the extension returns, such as `glob()` results, encode each
+character that the URL would otherwise read as syntax, so they read back as the
+same object.
 
 Leading and trailing whitespace in a path is trimmed.
 
