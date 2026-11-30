@@ -2,8 +2,9 @@
 
 DuckDB core, its core extensions and community extensions can serve URL schemes
 that `opendal` also serves. This page lists the schemes from DuckDB core and its
-core extensions, explains which filesystem serves a URL, and shows how to choose
-`opendal`. The same rules apply to community extensions.
+core extensions, explains which filesystem serves a URL, shows how to choose
+`opendal`, and lists how `opendal` differs from DuckDB's filesystems. The same
+rules apply to community extensions.
 
 ## Terms
 
@@ -14,7 +15,9 @@ core extensions, explains which filesystem serves a URL, and shows how to choose
 | Counterpart    | A filesystem from DuckDB core, a core extension or a community extension that serves the same storage service as an `opendal` service. Its schemes can differ. |
 
 The **Notes** section of each [service guide](services/README.md) names the
-counterpart from DuckDB core or a core extension, and the differences from it.
+counterpart from DuckDB core or a core extension, and the differences that only
+that service has. [Differences from DuckDB's filesystems](#differences-from-duckdbs-filesystems)
+lists the differences that every service has.
 
 ## Claimed schemes
 
@@ -171,6 +174,17 @@ These differences apply to every `opendal` service and every function: DuckDB's
 [service guides](services/README.md) list the differences that only one service
 has.
 
-| Topic    | DuckDB (`httpfs` and the local filesystem)               | `opendal`                                                                                                                                                      |
-| -------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Timeouts | `http_timeout` limits each wait for data on a connection | [`timeout_config`](configuration.md#timeout_config) limits each whole call, such as one read chunk or one uploaded part, so its `io_timeout` default is longer |
+| Topic                                              | DuckDB (`httpfs` and the local filesystem)                         | `opendal`                                                                                                                                                               |
+| -------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `%` in a path                                      | Part of the name                                                   | Starts an escape that is [decoded once](configuration.md#urls). Write a literal `%` as `%25`                                                                            |
+| Returned URLs, such as `glob()` results            | Raw names                                                          | Percent-encoded, so each one reads back as the same object                                                                                                              |
+| A literal wildcard character in a glob             | Put it in a set, such as `[*]`                                     | Percent-encode it, such as `%2A`, or put it in a set. This includes `{`                                                                                                 |
+| `{a,b}`                                            | Literal characters                                                 | One of the [alternatives](table-functions.md#glob-patterns)                                                                                                             |
+| `[^a]`                                             | `^` is a literal character                                         | Negation, the same as `[!a]`                                                                                                                                            |
+| `**.parquet`                                       | Same as `*.parquet`                                                | Fails: `**` must be a whole component                                                                                                                                   |
+| More than one `**`                                 | Fails on the local filesystem                                      | Allowed                                                                                                                                                                 |
+| An unclosed `[` or `{`, or a range such as `[z-a]` | No match                                                           | Fails                                                                                                                                                                   |
+| A pattern that ends with `/`                       | The local filesystem returns the directories                       | Matches directories only, so `glob()` and `read_*` return nothing                                                                                                       |
+| A pattern that matches nothing                     | The local filesystem then reads the pattern as a literal path      | No result. Percent-encode the wildcards of a literal name                                                                                                               |
+| `?` in a path                                      | A wildcard on the local filesystem. `httpfs` starts a query string | The URL goes to [another filesystem](#which-filesystem-serves-a-url). Write `%3F`                                                                                       |
+| Timeouts                                           | `http_timeout` limits each wait for data on a connection           | [`timeout_config`](configuration.md#timeout_config) limits each whole call, such as one read chunk, one uploaded part or one step of a glob, so its defaults are longer |

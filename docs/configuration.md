@@ -166,7 +166,8 @@ FROM opendal_stat('memory:///reports/q1%2F2026.parquet');   -- rejected
 [Glob patterns](table-functions.md#glob-patterns) describes percent-encoding in
 a glob. URLs that the extension returns, such as `glob()` results, encode each
 character that the URL would otherwise read as syntax, so they read back as the
-same object.
+same object. DuckDB's own filesystems do not decode paths; see
+[the differences](coexistence.md#differences-from-duckdbs-filesystems).
 
 Leading and trailing whitespace in a path is trimmed.
 
