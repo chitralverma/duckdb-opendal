@@ -60,8 +60,9 @@ also take the key `enabled`: `true`, `false`, `1` or `0`. These rules apply to
 a section after the secret merges over the
 [global setting](#global-defaults):
 
-- A section runs when it sets a key. `enabled = true` alone turns it on with
-  its defaults.
+- Without `enabled`, any key turns the section on. For example,
+  `cache_config MAP{'memory_size': '1 GiB'}` turns the cache on.
+- `enabled = true` alone turns the section on with its defaults.
 - `enabled = false` turns the section off. Its other keys are still checked, so
   a bad value is still an error.
 - `io_config` has no `enabled` key.
@@ -84,7 +85,7 @@ SELECT scheme, secret_name, usable, message FROM opendal_info('s3://warehouse/ho
 
 ## Global defaults
 
-The four cross-service sections have matching global settings:
+The four cross-service sections have matching global settings. For example:
 
 ```sql
 SET GLOBAL opendal_io_config      = MAP{'read.concurrent':'4','read.chunk_size':'8 MiB'};
@@ -94,11 +95,12 @@ SET GLOBAL opendal_cache_config   = MAP{'memory_size':'256 MiB','ttl':'5m'};
 ```
 
 These settings are global only: `SET SESSION` rejects them. Clear a global with
-`RESET opendal_cache_config`.
+`RESET`, for example `RESET opendal_cache_config`.
 
 Secrets merge **over** the globals key by key, so a secret only has to state
 what it changes. This includes `enabled`, so a secret can turn off a global
-section for its scope:
+section for its scope. For example, this secret turns off the global cache for
+one prefix:
 
 ```sql
 SET GLOBAL opendal_cache_config = MAP{'memory_size': '256 MiB'};
@@ -115,14 +117,16 @@ the result for a URL.
 There is no global `config`: service keys mean different things per service.
 
 Changing a setting or secret affects operations started afterwards; files
-already open keep the configuration they were opened with. Each distinct
-configuration gets its own connection to the service, built on first use and
-kept. A `memory` store lives inside its connection, so `memory://` URLs see a
-different store after a change, and the old one again when you change back.
+already open keep the configuration they were opened with. The extension keeps
+one connection to the service for each distinct configuration.
 
-`PRAGMA opendal_reset_operators` drops the kept connections, so the next use
-builds them again. Use it, for example, after credentials change outside DuckDB.
-It also empties the `memory` service.
+The `memory` service keeps separate data for each configuration. After you
+change a setting or the matching secret, `memory://` URLs do not show the data
+written before the change. Change it back, and that data is there again.
+
+`PRAGMA opendal_reset_operators` closes the kept connections, so the next use
+opens them again. Use it, for example, after credentials change outside DuckDB.
+It also deletes all data in the `memory` service.
 
 The extension runs OpenDAL on its own thread pool. Its size follows DuckDB's
 `async_threads` setting when that is set in the configuration the database was

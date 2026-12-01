@@ -116,15 +116,20 @@ The first thing to run when a URL misbehaves:
 | `message`      | Why it is not usable — including a hint about the missing secret — or why the cache did not start |
 | `sections`     | The option sections in effect, when usable (see below)                                            |
 
-`sections` maps each option section that runs for the URL (`retry`, `timeout`,
-`io`, `cache`) to its keys and values, after the secret merges over the global
-settings. `io` is always in the map. Another section that is off is not. A key
-that is not in the map keeps its built-in default.
+`sections` shows the options in effect for the URL, after the secret merges
+over the global settings. It maps each section name, such as `retry` or `cache`,
+to that section's keys and values, such as `{max_times=5}`. `io` is always in
+the map. A section that is off is not. A key that is not in the map keeps its
+built-in default, if it has one.
 
-The entries go from the service outwards: each one wraps the entries before it.
-For example, a `timeout` after `retry` limits all retry attempts together. The
-`read.*` and `write.*` keys of `io` are outside this order: they split each file
-read or write into requests, and each request then passes through all entries.
+The sections are in a fixed order, the same for every service. From the service
+outwards, each section wraps the sections before it. So `timeout`, which comes
+after `retry`, limits all retry attempts together. The `read.*` and `write.*`
+keys of `io` are outside this order: they split each file read or write into
+requests, and each request then passes through all sections.
+
+For example, on an `s3` URL with `opendal_retry_config` set to
+`MAP{'max_times': '5'}`:
 
 ```sql
 SELECT sections FROM opendal_info('s3://warehouse/data/');
