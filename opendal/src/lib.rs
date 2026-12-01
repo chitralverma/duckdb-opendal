@@ -34,9 +34,11 @@ pub use error::{OdError, OdErrorCode};
 pub use lister::{od_list, od_list_entry, od_list_free, od_list_len, OdEntry, OdEntryList};
 pub use mutate::{od_copy, od_create_dir, od_remove, od_rename};
 pub use operator::{
-    od_operator_cached, od_operator_free, od_operator_new, od_operator_root, od_operator_warning,
-    od_scheme_supported, od_schemes, od_schemes_entry, od_schemes_free, od_schemes_len, OdOperator,
-    OdSchemeList,
+    od_operator_cached, od_operator_free, od_operator_new, od_operator_root,
+    od_operator_sections_entry, od_operator_sections_len, od_operator_sections_option,
+    od_operator_warning, od_scheme_supported, od_schemes, od_schemes_entry, od_schemes_free,
+    od_schemes_len, od_sections_entry, od_sections_len, OdAppliedSection, OdOperator, OdOption,
+    OdSchemeList, OdSection,
 };
 pub use reader::{od_reader_free, od_reader_open, od_reader_read, OdReader};
 pub use stat::{od_dir_exists, od_exists, od_stat, OdMetadata};
@@ -581,7 +583,6 @@ mod tests {
     #[test]
     fn fs_operator_with_cache() {
         let root = tempfile::tempdir().unwrap();
-        // Section presence enables the cache; no `enable` key is required.
         let options = [("cache.memory_size", "16 MiB"), ("cache.ttl", "1h")];
         let op = cached_operator(root.path(), &options, None).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(op) }, 1);
@@ -613,6 +614,122 @@ mod tests {
         let plain = cached_operator(root.path(), &[], None).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(plain) }, 0);
         unsafe { od_operator_free(plain) };
+    }
+
+    #[test]
+    fn exports_the_section_list() {
+        let sections: Vec<(String, String)> = (0..od_sections_len())
+            .map(|index| {
+                let mut section = OdSection {
+                    name: std::ptr::null(),
+                    description: std::ptr::null(),
+                };
+                assert_eq!(unsafe { od_sections_entry(index, &mut section) }, 1);
+                let text = |p| unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+                (text(section.name), text(section.description))
+            })
+            .collect();
+        let names: Vec<&str> = sections.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["io", "retry", "timeout", "cache"]);
+        assert!(sections
+            .iter()
+            .all(|(_, description)| !description.is_empty()));
+        let mut section = OdSection {
+            name: std::ptr::null(),
+            description: std::ptr::null(),
+        };
+        assert_eq!(
+            unsafe { od_sections_entry(sections.len(), &mut section) },
+            0
+        );
+    }
+
+    #[test]
+    fn operator_lists_applied_sections_with_effective_options() {
+        let op = build_operator(
+            "s3://my-bucket",
+            &[
+                ("endpoint", "http://127.0.0.1:1"),
+                ("region", "us-east-1"),
+                ("access_key_id", "x"),
+                ("secret_access_key", "y"),
+            ],
+            &[
+                ("timeout.io_timeout", "15000ms"),
+                ("retry.max_times", "5"),
+                ("io.concurrent_limit", "8"),
+                ("cache.memory_size", "16777216"),
+            ],
+            None,
+        )
+        .map_err(|(_, message)| message)
+        .unwrap();
+        let text = |p| unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+        let sections: Vec<(String, Vec<(String, String)>)> =
+            (0..unsafe { od_operator_sections_len(op) })
+                .map(|index| {
+                    let mut section = OdAppliedSection {
+                        name: std::ptr::null(),
+                        options_len: 0,
+                    };
+                    assert_eq!(
+                        unsafe { od_operator_sections_entry(op, index, &mut section) },
+                        1
+                    );
+                    let options = (0..section.options_len)
+                        .map(|option| {
+                            let mut entry = OdOption {
+                                key: std::ptr::null(),
+                                value: std::ptr::null(),
+                            };
+                            assert_eq!(
+                                unsafe {
+                                    od_operator_sections_option(op, index, option, &mut entry)
+                                },
+                                1
+                            );
+                            (text(entry.key), text(entry.value))
+                        })
+                        .collect();
+                    (text(section.name), options)
+                })
+                .collect();
+        let expected: Vec<(&str, Vec<(&str, &str)>)> = vec![
+            ("retry", vec![("max_times", "5")]),
+            ("timeout", vec![("io_timeout", "15s")]),
+            (
+                "io",
+                vec![
+                    ("read.concurrent", "4"),
+                    ("read.chunk_size", "8 MiB"),
+                    ("write.concurrent", "4"),
+                    ("concurrent_limit", "8"),
+                ],
+            ),
+            (
+                "cache",
+                vec![
+                    ("memory_size", "16 MiB"),
+                    ("chunk_size", "256 KiB"),
+                    ("ttl", "1m"),
+                    ("shards", "4"),
+                ],
+            ),
+        ];
+        let expected: Vec<(String, Vec<(String, String)>)> = expected
+            .into_iter()
+            .map(|(name, options)| {
+                (
+                    name.to_string(),
+                    options
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(sections, expected);
+        unsafe { od_operator_free(op) };
     }
 
     fn build_operator(

@@ -1,4 +1,5 @@
 #include "opendal_filesystem.hpp"
+#include "opendal_sections.hpp"
 
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/types/timestamp.hpp"
@@ -29,9 +30,6 @@ static std::mutex g_override_mu;
 static std::unordered_set<std::string> g_override_schemes;
 static thread_local std::string t_last_scheme;
 
-static std::mutex g_config_mu;
-static std::map<std::string, std::map<std::string, std::string>> g_global_config;
-
 static bool SchemeIsOverridden(const std::string &scheme) {
 	std::lock_guard<std::mutex> lk(g_override_mu);
 	return g_override_schemes.find(scheme) != g_override_schemes.end();
@@ -57,20 +55,25 @@ void OpenDalFileSystem::SetOverrideSchemes(const std::string &csv) {
 	g_override_schemes = std::move(set);
 }
 
-void OpenDalFileSystem::SetGlobalConfig(const std::string &section, std::map<std::string, std::string> values) {
-	std::lock_guard<std::mutex> lk(g_config_mu);
-	g_global_config[section] = std::move(values);
-}
-
-static std::map<std::string, std::string> GlobalConfigSnapshot() {
-	std::lock_guard<std::mutex> lk(g_config_mu);
-	std::map<std::string, std::string> result;
-	for (auto &section : g_global_config) {
-		for (auto &entry : section.second) {
-			result[section.first + "." + entry.first] = entry.second;
+static std::map<std::string, std::string> GlobalOptions(optional_ptr<DatabaseInstance> db) {
+	std::map<std::string, std::string> options;
+	if (!db) {
+		return options;
+	}
+	for (auto &section : OpenDalSections()) {
+		Value value;
+		db->TryGetCurrentSetting(Identifier(section.Setting()), value);
+		if (value.IsNull()) {
+			continue;
+		}
+		for (auto &entry : ListValue::GetChildren(value)) {
+			auto &kv = StructValue::GetChildren(entry);
+			if (kv.size() == 2) {
+				options[section.OptionPrefix() + kv[0].ToString()] = kv[1].ToString();
+			}
 		}
 	}
-	return result;
+	return options;
 }
 
 // ─── Error helper ────────────────────────────────────────────────────────────
@@ -348,7 +351,7 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 	std::string uri = scheme + "://" + authority;
 
 	std::map<std::string, std::string> config;
-	std::map<std::string, std::string> options = GlobalConfigSnapshot();
+	std::map<std::string, std::string> options = GlobalOptions(db);
 
 	// Merge a SCOPE-matched secret's config (if any). These override any config
 	// OpenDAL parsed from the URI.

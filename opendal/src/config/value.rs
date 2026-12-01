@@ -1,3 +1,4 @@
+use std::fmt::{self, Display, Formatter};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -69,6 +70,19 @@ impl ByteSize {
     }
 }
 
+// Not `Byte`'s display: it zero-pads raw byte counts of 10 or more digits.
+impl Display for ByteSize {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut value = self.0;
+        let mut prefix = 0;
+        while value != 0 && value.is_multiple_of(1024) && prefix + 1 < Prefix::ALL.len() {
+            value /= 1024;
+            prefix += 1;
+        }
+        write!(f, "{value} {}B", Prefix::ALL[prefix])
+    }
+}
+
 /// `value` in IEC units, e.g. `iec(8, Prefix::Mebi)` is 8 MiB.
 pub(crate) const fn iec(value: u64, prefix: Prefix) -> usize {
     Byte::with_iec_prefix(value, prefix).0 as usize
@@ -133,6 +147,12 @@ impl HumanDuration {
 
     pub(crate) fn is_zero(self) -> bool {
         self.0.is_zero()
+    }
+}
+
+impl Display for HumanDuration {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        human_units::Duration(self.0).fmt(f)
     }
 }
 
@@ -224,5 +244,18 @@ mod tests {
                 .get(),
             Duration::from_secs(120)
         );
+    }
+
+    #[test]
+    fn formats_sizes_exactly() {
+        for (bytes, text) in [
+            (0, "0 B"),
+            (1000, "1000 B"),
+            (iec(256, Prefix::Kibi), "256 KiB"),
+            (iec(8, Prefix::Mebi), "8 MiB"),
+            (3_000_000_000, "3000000000 B"),
+        ] {
+            assert_eq!(ByteSize::from_bytes(bytes).to_string(), text);
+        }
     }
 }

@@ -4,6 +4,12 @@ use opendal::layers::TimeoutLayer;
 use opendal::Operator;
 
 use super::value::{unknown, HumanDuration};
+use super::{Options, Section};
+
+pub(super) const SECTION: Section = Section {
+    name: c"timeout",
+    description: c"Global OpenDAL timeout options.",
+};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TimeoutConfig {
@@ -14,10 +20,7 @@ pub(crate) struct TimeoutConfig {
 }
 
 impl TimeoutConfig {
-    pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Option<Self>, String> {
-        if values.is_empty() {
-            return Ok(None);
-        }
+    pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
         let mut config = Self::default();
         for (key, value) in values {
             let parsed = HumanDuration::parse("timeout", &key, &value)?;
@@ -32,16 +35,18 @@ impl TimeoutConfig {
                 _ => return Err(unknown("timeout", &key)),
             }
         }
-        Ok(Some(config))
+        Ok(config)
     }
 
-    pub(crate) fn apply(&self, op: Operator) -> Operator {
+    pub(crate) fn apply(&self, op: Operator, options: &mut Options) -> Operator {
         let mut layer = TimeoutLayer::new();
         if let Some(value) = self.operation_timeout {
             layer = layer.with_timeout(value.get());
+            options.set("operation_timeout", value);
         }
         if let Some(value) = self.io_timeout {
             layer = layer.with_io_timeout(value.get());
+            options.set("io_timeout", value);
         }
         op.layer(layer)
     }

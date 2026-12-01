@@ -6,6 +6,12 @@ use opendal::layers::ConcurrentLimitLayer;
 use opendal::Operator;
 
 use super::value::{iec, positive_usize, unknown, ByteSize};
+use super::{Options, Section};
+
+pub(super) const SECTION: Section = Section {
+    name: c"io",
+    description: c"Global OpenDAL reader/writer options.",
+};
 
 /// Default remote read chunk, and the fixed R2 write part.
 const REMOTE_CHUNK: ByteSize = ByteSize::from_bytes(iec(8, Prefix::Mebi));
@@ -97,9 +103,16 @@ impl IoConfig {
         self
     }
 
-    pub(crate) fn apply_layer(&self, op: Operator) -> Operator {
+    pub(crate) fn apply(&self, op: Operator, options: &mut Options) -> Operator {
+        options.set_some("read.concurrent", self.read.concurrent);
+        options.set_some("read.chunk_size", self.read.chunk_size);
+        options.set_some("write.concurrent", self.write.concurrent);
+        options.set_some("write.chunk_size", self.write.chunk_size);
         match self.concurrent_limit {
-            Some(limit) => op.layer(ConcurrentLimitLayer::new(limit.get())),
+            Some(limit) => {
+                options.set("concurrent_limit", limit);
+                op.layer(ConcurrentLimitLayer::new(limit.get()))
+            }
             None => op,
         }
     }

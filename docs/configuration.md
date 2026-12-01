@@ -55,8 +55,14 @@ CREATE SECRET warehouse_tuned (
 );
 ```
 
-Omit a section and its behaviour is simply not applied — there is no `enable`
-key anywhere. All values are strings.
+All values are strings. `retry_config`, `timeout_config` and `cache_config`
+also take the key `enabled`: `true`, `false`, `1` or `0`.
+
+- A section runs when it sets a key. `enabled = true` alone turns it on with
+  its defaults.
+- `enabled = false` turns the section off. Its other keys are still checked, so
+  a bad value is still an error.
+- `io_config` has no `enabled` key.
 
 ### Which secret wins
 
@@ -85,8 +91,24 @@ SET GLOBAL opendal_timeout_config = MAP{'operation_timeout':'1m','io_timeout':'1
 SET GLOBAL opendal_cache_config   = MAP{'memory_size':'256 MiB','ttl':'5m'};
 ```
 
+These settings are global only: `SET SESSION` rejects them. Clear a global with
+`RESET opendal_cache_config`.
+
 Secrets merge **over** the globals key by key, so a secret only has to state
-what it changes. Clear a global with `RESET opendal_cache_config`.
+what it changes. This includes `enabled`, so a secret can turn off a global
+section for its scope:
+
+```sql
+SET GLOBAL opendal_cache_config = MAP{'memory_size': '256 MiB'};
+CREATE SECRET raw_uncached (
+    TYPE s3, SCOPE 's3://warehouse/raw',
+    config MAP{...},
+    cache_config MAP{'enabled': 'false'}
+);
+```
+
+The `sections` column of [`opendal_info`](table-functions.md#opendal_info) shows
+the result for a URL.
 
 There is no global `config`: service keys mean different things per service.
 

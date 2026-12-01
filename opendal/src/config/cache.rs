@@ -17,6 +17,12 @@ use opendal_service_foyer::{Foyer, FoyerKey, FoyerValue};
 use crate::runtime::block_on;
 
 use super::value::{iec, non_empty_path, positive_usize, unknown, ByteSize, HumanDuration};
+use super::{Options, Section};
+
+pub(super) const SECTION: Section = Section {
+    name: c"cache",
+    description: c"Global OpenDAL data-cache options.",
+};
 
 /// The smallest chunk for which a cache fill still reads 4 MiB per request.
 const DEFAULT_CHUNK: usize = iec(256, Prefix::Kibi);
@@ -65,10 +71,7 @@ impl Drop for DiskCache {
 }
 
 impl CacheConfig {
-    pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Option<Self>, String> {
-        if values.is_empty() {
-            return Ok(None);
-        }
+    pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
         let mut config = Self {
             memory_size: ByteSize::from_bytes(iec(256, Prefix::Mebi)),
             disk_path: None,
@@ -111,14 +114,23 @@ impl CacheConfig {
                 Byte(MIN_DISK_SIZE as u64)
             ));
         }
-        Ok(Some(config))
+        Ok(config)
     }
 
     pub(crate) fn apply(
         &self,
         op: Operator,
         namespace: Option<&str>,
+        options: &mut Options,
     ) -> Result<(Operator, CacheGuard), String> {
+        options.set("memory_size", self.memory_size);
+        if let Some(path) = &self.disk_path {
+            options.set("disk_path", path.display());
+            options.set("disk_size", self.disk_size);
+        }
+        options.set("chunk_size", self.chunk_size);
+        options.set("ttl", self.ttl);
+        options.set("shards", self.shards);
         let (layer, disk) = match &self.disk_path {
             Some(path) => {
                 let disk = self.disk_cache(path.join(namespace.unwrap_or("default")))?;

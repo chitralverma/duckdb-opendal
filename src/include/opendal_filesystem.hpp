@@ -97,7 +97,6 @@ public:
 	// filesystems. `csv` is a comma-separated list (e.g. "s3,gcs"); empty
 	// disables all overrides. Thread-safe; process-global.
 	static void SetOverrideSchemes(const std::string &csv);
-	static void SetGlobalConfig(const std::string &section, std::map<std::string, std::string> values);
 	// Drop cached operators so the next access rebuilds from current settings.
 	idx_t ResetOperators();
 	bool IsManuallySetForPath(const std::string &path) {

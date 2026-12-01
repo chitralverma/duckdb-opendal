@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::ffi::CStr;
+use std::fmt::Display;
 
 use opendal::Operator;
 
@@ -12,18 +14,100 @@ pub(crate) use cache::CacheGuard;
 pub(crate) use io::IoConfig;
 pub(crate) use value::iec;
 
+use value::boolean;
+
+/// An option section: the `<name>_config` secret parameter, the
+/// `opendal_<name>_config` setting and the `<name>.` option prefix.
+#[derive(Clone, Copy)]
+pub(crate) struct Section {
+    pub(crate) name: &'static CStr,
+    pub(crate) description: &'static CStr,
+}
+
+impl Section {
+    fn key(self) -> &'static str {
+        self.name.to_str().unwrap_or_default()
+    }
+}
+
+pub(crate) const SECTIONS: [Section; 4] = [
+    io::SECTION,
+    retry::SECTION,
+    timeout::SECTION,
+    cache::SECTION,
+];
+
+/// A section that its `enabled` key turns on or off.
+struct Toggle<T> {
+    enabled: Option<bool>,
+    configured: bool,
+    config: T,
+}
+
+impl<T> Toggle<T> {
+    fn parse(
+        section: Section,
+        mut values: BTreeMap<String, String>,
+        parse: impl FnOnce(BTreeMap<String, String>) -> Result<T, String>,
+    ) -> Result<Self, String> {
+        let enabled = values
+            .remove("enabled")
+            .map(|value| boolean(section.key(), "enabled", &value))
+            .transpose()?;
+        let configured = !values.is_empty();
+        let config = parse(values)?;
+        Ok(Self {
+            enabled,
+            configured,
+            config,
+        })
+    }
+
+    /// The config, if the section runs: as `enabled` says, else when it sets a key.
+    fn active(&self) -> Option<&T> {
+        self.enabled
+            .unwrap_or(self.configured)
+            .then_some(&self.config)
+    }
+}
+
+/// The effective options of an applied section, as `opendal_info` shows them.
+#[derive(Default)]
+pub(crate) struct Options(pub(crate) Vec<(String, String)>);
+
+impl Options {
+    fn set(&mut self, key: &str, value: impl Display) {
+        self.0.push((key.to_string(), value.to_string()));
+    }
+
+    fn set_some(&mut self, key: &str, value: Option<impl Display>) {
+        if let Some(value) = value {
+            self.set(key, value);
+        }
+    }
+}
+
+pub(crate) struct AppliedSection {
+    pub(crate) name: &'static CStr,
+    pub(crate) options: Options,
+}
+
 pub(crate) struct OperatorConfig {
-    pub(crate) io: IoConfig,
-    retry: Option<retry::RetryConfig>,
-    timeout: Option<timeout::TimeoutConfig>,
-    cache: Option<cache::CacheConfig>,
+    io: IoConfig,
+    retry: Toggle<retry::RetryConfig>,
+    timeout: Toggle<timeout::TimeoutConfig>,
+    cache: Toggle<cache::CacheConfig>,
     cache_namespace: Option<String>,
 }
 
 pub(crate) struct AppliedConfig {
     pub(crate) op: Operator,
+    /// Reader and writer tuning, with the service defaults filled in.
+    pub(crate) io: IoConfig,
     /// Set when reads go through the data cache.
     pub(crate) cache: Option<CacheGuard>,
+    /// The applied sections, from inner to outer.
+    pub(crate) sections: Vec<AppliedSection>,
     pub(crate) warning: Option<String>,
 }
 
@@ -32,48 +116,85 @@ impl OperatorConfig {
         values: Vec<(String, String)>,
         cache_namespace: Option<String>,
     ) -> Result<Self, String> {
-        let mut sections: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut sections: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();
         for (key, value) in values {
-            let Some((section, key)) = key.split_once('.') else {
+            let Some((name, key)) = key.split_once('.') else {
                 return Err(format!("unknown OpenDAL option '{key}'"));
             };
-            if !matches!(section, "io" | "retry" | "timeout" | "cache") {
-                return Err(format!("unknown OpenDAL option '{section}.{key}'"));
-            }
+            let Some(section) = SECTIONS.iter().find(|section| section.key() == name) else {
+                return Err(format!("unknown OpenDAL option '{name}.{key}'"));
+            };
             sections
-                .entry(section.to_string())
+                .entry(section.key())
                 .or_default()
                 .insert(key.to_string(), value);
         }
+        let mut take = |section: Section| sections.remove(section.key()).unwrap_or_default();
 
         Ok(Self {
-            io: IoConfig::parse(sections.remove("io").unwrap_or_default())?,
-            retry: retry::RetryConfig::parse(sections.remove("retry").unwrap_or_default())?,
-            timeout: timeout::TimeoutConfig::parse(sections.remove("timeout").unwrap_or_default())?,
-            cache: cache::CacheConfig::parse(sections.remove("cache").unwrap_or_default())?,
+            io: IoConfig::parse(take(io::SECTION))?,
+            retry: Toggle::parse(
+                retry::SECTION,
+                take(retry::SECTION),
+                retry::RetryConfig::parse,
+            )?,
+            timeout: Toggle::parse(
+                timeout::SECTION,
+                take(timeout::SECTION),
+                timeout::TimeoutConfig::parse,
+            )?,
+            cache: Toggle::parse(
+                cache::SECTION,
+                take(cache::SECTION),
+                cache::CacheConfig::parse,
+            )?,
             cache_namespace,
         })
     }
 
-    pub(crate) fn apply_layers(&self, mut op: Operator) -> AppliedConfig {
-        if let Some(config) = &self.retry {
-            op = config.apply(op);
+    pub(crate) fn apply_layers(&self, mut op: Operator, scheme: &str) -> AppliedConfig {
+        let mut sections = Vec::new();
+        let mut applied = |section: Section, options: Options| {
+            sections.push(AppliedSection {
+                name: section.name,
+                options,
+            })
+        };
+        if let Some(config) = self.retry.active() {
+            let mut options = Options::default();
+            op = config.apply(op, &mut options);
+            applied(retry::SECTION, options);
         }
-        if let Some(config) = &self.timeout {
-            op = config.apply(op);
+        if let Some(config) = self.timeout.active() {
+            let mut options = Options::default();
+            op = config.apply(op, &mut options);
+            applied(timeout::SECTION, options);
         }
-        op = self.io.apply_layer(op);
-        let (cache, warning) = match &self.cache {
-            Some(config) => match config.apply(op.clone(), self.cache_namespace.as_deref()) {
-                Ok((layered, guard)) => {
-                    op = layered;
-                    (Some(guard), None)
+        let io = self.io.with_service_defaults(scheme);
+        let mut options = Options::default();
+        op = io.apply(op, &mut options);
+        applied(io::SECTION, options);
+        let (cache, warning) = match self.cache.active() {
+            Some(config) => {
+                let mut options = Options::default();
+                match config.apply(op.clone(), self.cache_namespace.as_deref(), &mut options) {
+                    Ok((layered, guard)) => {
+                        op = layered;
+                        applied(cache::SECTION, options);
+                        (Some(guard), None)
+                    }
+                    Err(error) => (None, Some(format!("OpenDAL cache disabled: {error}"))),
                 }
-                Err(error) => (None, Some(format!("OpenDAL cache disabled: {error}"))),
-            },
+            }
             None => (None, None),
         };
-        AppliedConfig { op, cache, warning }
+        AppliedConfig {
+            op,
+            io,
+            cache,
+            sections,
+            warning,
+        }
     }
 }
 
@@ -87,6 +208,17 @@ mod tests {
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect()
+    }
+
+    fn applied(options: &[(&str, &str)]) -> Result<Vec<String>, String> {
+        let config = OperatorConfig::parse(values(options), None)?;
+        let op = Operator::new(opendal::services::Memory::default()).unwrap();
+        Ok(config
+            .apply_layers(op, "memory")
+            .sections
+            .iter()
+            .map(|section| section.name.to_str().unwrap().to_string())
+            .collect())
     }
 
     #[test]
@@ -105,9 +237,77 @@ mod tests {
         .unwrap();
         assert_eq!(config.io.read.concurrent.map(|value| value.get()), Some(2));
         assert_eq!(config.io.read_chunk(), Some(iec(8, Prefix::Mebi)));
-        assert!(config.retry.is_some());
-        assert!(config.timeout.is_some());
-        assert!(config.cache.is_some());
+        assert!(config.retry.active().is_some());
+        assert!(config.timeout.active().is_some());
+        assert!(config.cache.active().is_some());
+    }
+
+    #[test]
+    fn every_listed_section_is_parsed() {
+        for section in SECTIONS {
+            let key = format!("{}.no_such_key", section.key());
+            let error = match OperatorConfig::parse(values(&[(&key, "1")]), None) {
+                Ok(_) => panic!("ignored {key}"),
+                Err(error) => error,
+            };
+            assert_eq!(error, format!("unknown OpenDAL option '{key}'"));
+        }
+    }
+
+    #[test]
+    fn enabled_turns_each_toggled_section_on_or_off() {
+        for (section, key, value) in [
+            ("retry", "max_times", "3"),
+            ("timeout", "io_timeout", "5s"),
+            ("cache", "ttl", "5m"),
+        ] {
+            let key = format!("{section}.{key}");
+            let enabled = format!("{section}.enabled");
+            let listed =
+                |options: &[(&str, &str)]| applied(options).unwrap().contains(&section.to_string());
+            assert!(!listed(&[]), "{section} unset");
+            assert!(listed(&[(&key, value)]), "{section} with a key");
+            assert!(listed(&[(&enabled, "true")]), "{section} enabled alone");
+            assert!(listed(&[(&enabled, "1")]), "{section} enabled=1");
+            assert!(
+                !listed(&[(&enabled, "false"), (&key, value)]),
+                "{section} disabled with a key"
+            );
+            assert!(
+                !listed(&[(&enabled, "0"), (&key, value)]),
+                "{section} enabled=0"
+            );
+            assert!(
+                applied(&[(&enabled, "false"), (&key, "bad")]).is_err(),
+                "{section} disabled skips validation"
+            );
+            assert!(
+                applied(&[(&enabled, "yes")]).is_err(),
+                "{section} accepted enabled=yes"
+            );
+        }
+    }
+
+    #[test]
+    fn a_skipped_cache_is_not_listed() {
+        let config =
+            OperatorConfig::parse(values(&[("cache.disk_path", "/dev/null/odfs")]), None).unwrap();
+        let op = Operator::new(opendal::services::Memory::default()).unwrap();
+        let applied = config.apply_layers(op, "memory");
+        assert!(applied.warning.is_some());
+        assert!(applied
+            .sections
+            .iter()
+            .all(|section| section.name != cache::SECTION.name));
+    }
+
+    #[test]
+    fn io_has_no_enabled_key() {
+        let error = match OperatorConfig::parse(values(&[("io.enabled", "false")]), None) {
+            Ok(_) => panic!("accepted io.enabled"),
+            Err(error) => error,
+        };
+        assert_eq!(error, "unknown OpenDAL option 'io.enabled'");
     }
 
     #[test]

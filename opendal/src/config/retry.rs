@@ -4,6 +4,12 @@ use opendal::layers::RetryLayer;
 use opendal::Operator;
 
 use super::value::{boolean, float, unknown, usize_value, HumanDuration};
+use super::{Options, Section};
+
+pub(super) const SECTION: Section = Section {
+    name: c"retry",
+    description: c"Global OpenDAL retry options.",
+};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RetryConfig {
@@ -20,10 +26,7 @@ pub(crate) struct RetryConfig {
 }
 
 impl RetryConfig {
-    pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Option<Self>, String> {
-        if values.is_empty() {
-            return Ok(None);
-        }
+    pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
         let mut config = Self::default();
         for (key, value) in values {
             match key.as_str() {
@@ -50,25 +53,30 @@ impl RetryConfig {
         if matches!((config.min_delay, config.max_delay), (Some(min), Some(max)) if min > max) {
             return Err("retry.min_delay must not exceed retry.max_delay".to_string());
         }
-        Ok(Some(config))
+        Ok(config)
     }
 
-    pub(crate) fn apply(&self, op: Operator) -> Operator {
+    pub(crate) fn apply(&self, op: Operator, options: &mut Options) -> Operator {
         let mut layer = RetryLayer::new();
         if let Some(value) = self.max_times {
             layer = layer.with_max_times(value);
+            options.set("max_times", value);
         }
         if let Some(value) = self.factor {
             layer = layer.with_factor(value);
+            options.set("factor", value);
         }
         if self.jitter {
             layer = layer.with_jitter();
+            options.set("jitter", true);
         }
         if let Some(value) = self.min_delay {
             layer = layer.with_min_delay(value.get());
+            options.set("min_delay", value);
         }
         if let Some(value) = self.max_delay {
             layer = layer.with_max_delay(value.get());
+            options.set("max_delay", value);
         }
         op.layer(layer)
     }

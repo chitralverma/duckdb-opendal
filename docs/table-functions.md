@@ -114,6 +114,19 @@ The first thing to run when a URL misbehaves:
 | `root`         | The resolved root, when usable                                   |
 | `capabilities` | What the service supports (read, write, copy, versioning, …)     |
 | `message`      | Why it is not usable — including a hint about the missing secret |
+| `sections`     | The option sections in effect, when usable (see below)           |
+
+`sections` maps each option section that runs for the URL (`retry`, `timeout`,
+`io`, `cache`) to its keys and values, after the secret merges over the global
+settings. A section that is off is not in the map. A key that is not in the map
+keeps its built-in default. The entries go from the service outwards: each one
+wraps the entries before it. For example, a `timeout` after `retry` limits all
+retry attempts together.
+
+```sql
+SELECT sections FROM opendal_info('s3://warehouse/data/');
+-- {retry={max_times=5}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}}
+```
 
 ## `opendal_schemes`
 
