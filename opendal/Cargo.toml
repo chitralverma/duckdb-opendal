@@ -52,8 +52,6 @@ features = [
   "layers-timeout",
   "layers-concurrent-limit",
   "layers-cache",
-  # Request signing needs a crypto provider. `default-features = false` drops
-  # OpenDAL's default one, and the first signed request then fails.
   "reqsign-rustcrypto",
 ]
 git = "https://github.com/apache/opendal.git"
