@@ -193,36 +193,39 @@ selective reads.
 
 ### `retry_config`
 
-| Key         | Meaning                          |
-| ----------- | -------------------------------- |
-| `max_times` | Maximum attempts after a failure |
-| `factor`    | Backoff multiplier               |
-| `jitter`    | Randomise backoff (`true`)       |
-| `min_delay` | Shortest backoff                 |
-| `max_delay` | Longest backoff                  |
+| Key         | Meaning                                          |
+| ----------- | ------------------------------------------------ |
+| `enabled`   | Turn retries on or off (see [Secrets](#secrets)) |
+| `max_times` | Maximum attempts after a failure                 |
+| `factor`    | Backoff multiplier                               |
+| `jitter`    | Randomise backoff (`true`)                       |
+| `min_delay` | Shortest backoff                                 |
+| `max_delay` | Longest backoff                                  |
 
 Retries cover transient failures (throttling, connection resets). Permanent
 errors such as "not found" or "access denied" fail immediately.
 
 ### `timeout_config`
 
-| Key                 | Meaning                                     |
-| ------------------- | ------------------------------------------- |
-| `operation_timeout` | Budget for a whole operation                |
-| `io_timeout`        | Budget for a single chunk of data in flight |
+| Key                 | Meaning                                           |
+| ------------------- | ------------------------------------------------- |
+| `enabled`           | Turn timeouts on or off (see [Secrets](#secrets)) |
+| `operation_timeout` | Budget for a whole operation                      |
+| `io_timeout`        | Budget for a single chunk of data in flight       |
 
 ### `cache_config`
 
 See [caching](caching.md) for the full guide.
 
-| Key           | Default   | Meaning                                                            |
-| ------------- | --------- | ------------------------------------------------------------------ |
-| `memory_size` | `256 MiB` | In-memory cache size                                               |
-| `disk_path`   | unset     | Local directory that enables the persistent on-disk tier           |
-| `disk_size`   | `1 GiB`   | On-disk cache size, at least `128 MiB`                             |
-| `chunk_size`  | `256 KiB` | Size of the cached ranges of each object, `64 KiB` to `4 MiB`      |
-| `ttl`         | `1m`      | How long object metadata is trusted before it is checked again     |
-| `shards`      | `4`       | In-memory shards; `memory_size` must hold one chunk per shard      |
+| Key           | Default   | Meaning                                                        |
+| ------------- | --------- | -------------------------------------------------------------- |
+| `enabled`     | unset     | Turn the cache on or off (see [Secrets](#secrets))             |
+| `memory_size` | `256 MiB` | In-memory cache size                                           |
+| `disk_path`   | unset     | Local directory that enables the persistent on-disk tier       |
+| `disk_size`   | `1 GiB`   | On-disk cache size, at least `128 MiB`                         |
+| `chunk_size`  | `256 KiB` | Size of the cached ranges of each object, `64 KiB` to `4 MiB`  |
+| `ttl`         | `1m`      | How long object metadata is trusted before it is checked again |
+| `shards`      | `4`       | In-memory shards; `memory_size` must hold one chunk per shard  |
 
 Smaller chunks waste less on scattered reads; larger ones mean fewer cache
 entries for long scans. Disk blocks and admission by object size are managed

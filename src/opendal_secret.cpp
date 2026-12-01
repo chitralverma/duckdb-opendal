@@ -15,15 +15,12 @@ namespace duckdb {
 static void CopyMap(CreateSecretInput &input, KeyValueSecret &secret, const std::string &name,
                     const std::string &prefix) {
 	auto it = input.options.find(name);
-	if (it == input.options.end() || it->second.IsNull()) {
+	if (it == input.options.end()) {
 		return;
 	}
-	for (auto &entry : ListValue::GetChildren(it->second)) {
-		auto &kv = StructValue::GetChildren(entry);
-		if (kv.size() == 2) {
-			secret.secret_map[Identifier(prefix + kv[0].ToString())] = Value(kv[1].ToString());
-		}
-	}
+	ForEachMapEntry(it->second, [&](const std::string &key, const std::string &value) {
+		secret.secret_map[Identifier(prefix + key)] = Value(value);
+	});
 }
 
 static unique_ptr<BaseSecret> CreateOpenDalSecret(ClientContext &, CreateSecretInput &input) {

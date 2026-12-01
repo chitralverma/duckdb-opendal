@@ -1,5 +1,6 @@
 #pragma once
 
+#include "duckdb/common/types/value.hpp"
 #include "rust.h"
 
 #include <string>
@@ -34,6 +35,20 @@ inline const std::vector<OpenDalSection> &OpenDalSections() {
 		return result;
 	}();
 	return sections;
+}
+
+// Call `emit(key, value)` for each entry of a MAP(VARCHAR, VARCHAR) value.
+template <class EMIT>
+void ForEachMapEntry(const Value &map, EMIT &&emit) {
+	if (map.IsNull()) {
+		return;
+	}
+	for (auto &entry : ListValue::GetChildren(map)) {
+		auto &kv = StructValue::GetChildren(entry);
+		if (kv.size() == 2) {
+			emit(kv[0].ToString(), kv[1].ToString());
+		}
+	}
 }
 
 } // namespace duckdb

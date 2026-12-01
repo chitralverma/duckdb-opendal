@@ -24,8 +24,8 @@ pub struct OdOperator {
     /// The scheme this operator was built for (e.g. "s3"). Used to produce
     /// clear "service '<scheme>' does not support <op>" capability errors.
     pub(crate) scheme: String,
-    /// Reader/writer I/O tuning (concurrent + chunk), resolved from per-operator
-    /// `io.*` options merged over the process-global defaults.
+    /// Reader/writer I/O tuning (concurrent + chunk), with the service defaults
+    /// filled in.
     pub(crate) io: crate::config::IoConfig,
     /// The operator's capability, cached at construction. It is immutable for
     /// the operator's lifetime, so the fail-fast guards read it from here

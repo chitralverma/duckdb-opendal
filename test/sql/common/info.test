@@ -41,3 +41,19 @@ SELECT usable
 FROM opendal_info('file:///tmp/probe.parquet');
 ----
 true
+
+# A cache that cannot start does not stop the URL, and `message` says why.
+statement ok
+COPY (SELECT 1 AS x) TO '__TEST_DIR__/info_cache_not_a_dir.csv';
+
+statement ok
+SET GLOBAL opendal_cache_config = MAP{'disk_path':'__TEST_DIR__/info_cache_not_a_dir.csv'};
+
+query II
+SELECT usable, message LIKE 'OpenDAL cache disabled:%'
+FROM opendal_info('memory:///info-cache-skipped/x');
+----
+true	true
+
+statement ok
+RESET opendal_cache_config;

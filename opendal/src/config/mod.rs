@@ -290,8 +290,10 @@ mod tests {
 
     #[test]
     fn a_skipped_cache_is_not_listed() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let disk_path = file.path().to_str().unwrap();
         let config =
-            OperatorConfig::parse(values(&[("cache.disk_path", "/dev/null/odfs")]), None).unwrap();
+            OperatorConfig::parse(values(&[("cache.disk_path", disk_path)]), None).unwrap();
         let op = Operator::new(opendal::services::Memory::default()).unwrap();
         let applied = config.apply_layers(op, "memory");
         assert!(applied.warning.is_some());

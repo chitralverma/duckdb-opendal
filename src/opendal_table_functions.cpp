@@ -668,6 +668,9 @@ static void InfoFunc(ClientContext &context, TableFunctionInput &data, DataChunk
 			try {
 				auto *op = bind.fs->OperatorForPublic(sc, auth, bind.url, &context);
 				usable = Value::BOOLEAN(true);
+				if (auto *warning = od_operator_warning(op)) {
+					message = Value(warning);
+				}
 				if (auto *rt = od_operator_root(op)) {
 					root = Value(rt);
 				}
@@ -761,7 +764,6 @@ void RegisterOpenDalTableFunctions(ExtensionLoader &loader, OpenDalFileSystem *f
 	                  "Lists the URL schemes of the OpenDAL services compiled into this build.",
 	                  "SELECT * FROM opendal_schemes()");
 
-	// opendal_info(path) describes support/secret/operator/capabilities for a URL.
 	TableFunction info_function("opendal_info", {LogicalType::VARCHAR}, InfoFunc, InfoBind, InfoInit);
 	info_function.function_info = info;
 	RegisterDescribed(loader, std::move(info_function), {"path"},

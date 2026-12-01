@@ -63,15 +63,9 @@ static std::map<std::string, std::string> GlobalOptions(optional_ptr<DatabaseIns
 	for (auto &section : OpenDalSections()) {
 		Value value;
 		db->TryGetCurrentSetting(Identifier(section.Setting()), value);
-		if (value.IsNull()) {
-			continue;
-		}
-		for (auto &entry : ListValue::GetChildren(value)) {
-			auto &kv = StructValue::GetChildren(entry);
-			if (kv.size() == 2) {
-				options[section.OptionPrefix() + kv[0].ToString()] = kv[1].ToString();
-			}
-		}
+		ForEachMapEntry(value, [&](const std::string &key, const std::string &entry) {
+			options[section.OptionPrefix() + key] = entry;
+		});
 	}
 	return options;
 }
@@ -232,10 +226,8 @@ bool OpenDalFileSystem::ParsePublic(const std::string &url, std::string &out_sch
 	return ParseUrl(url, out_scheme, out_authority, out_path);
 }
 
-// Merge a SCOPE-matched secret over global options. Service config is separate;
-// section prefixes (`io.`/`retry.`/`timeout.`/`cache.`) stay intact for Rust.
-// Merge a SCOPE-matched secret into config/options. Returns the matched
-// secret's name, or "" when none matched.
+// Merge a SCOPE-matched secret: `config.` keys into `config`, `<section>.` keys
+// over the global `options`. Returns the matched secret's name, or "" if none.
 static std::string ApplySecret(optional_ptr<ClientContext> context, optional_ptr<DatabaseInstance> db,
                                const std::string &scheme, const std::string &url,
                                std::map<std::string, std::string> &config,
