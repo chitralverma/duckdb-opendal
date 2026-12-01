@@ -6,6 +6,8 @@ use std::time::Duration;
 use human_units::iec::{iec_unit, Byte, Prefix};
 use human_units::si::si_unit;
 
+use super::Section;
+
 pub(crate) fn positive_usize(
     section: &str,
     key: &str,
@@ -164,8 +166,12 @@ pub(crate) fn non_empty_path(section: &str, key: &str, value: &str) -> Result<Pa
     }
 }
 
-pub(crate) fn unknown(section: &str, key: &str) -> String {
-    format!("unknown OpenDAL option '{section}.{key}'")
+pub(crate) fn unknown(section: Section, key: &str) -> String {
+    format!(
+        "unknown OpenDAL option '{}.{key}'; use one of {}",
+        section.key(),
+        section.keys.join(", ")
+    )
 }
 
 pub(crate) fn invalid(section: &str, key: &str, value: &str, expected: &str) -> String {

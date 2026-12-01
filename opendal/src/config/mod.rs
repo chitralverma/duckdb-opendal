@@ -16,13 +16,14 @@ pub(crate) use value::iec;
 
 use value::boolean;
 
-/// An option section: the `<name>.` option prefix, the secret `parameter` and
-/// the `opendal_<parameter>` setting.
+/// An option section: the `<name>.` option prefix, the secret `parameter`, the
+/// `opendal_<parameter>` setting and the `keys` it accepts.
 #[derive(Clone, Copy)]
 pub(crate) struct Section {
     pub(crate) name: &'static CStr,
     pub(crate) parameter: &'static CStr,
     pub(crate) description: &'static CStr,
+    pub(crate) keys: &'static [&'static str],
 }
 
 impl Section {
@@ -38,6 +39,8 @@ pub(crate) const SECTIONS: [Section; 4] = [
     cache::SECTION,
 ];
 
+const ENABLED: &str = "enabled";
+
 /// A section that its `enabled` key turns on or off.
 struct Toggle<T> {
     enabled: Option<bool>,
@@ -52,8 +55,8 @@ impl<T> Toggle<T> {
         parse: impl FnOnce(BTreeMap<String, String>) -> Result<T, String>,
     ) -> Result<Self, String> {
         let enabled = values
-            .remove("enabled")
-            .map(|value| boolean(section.key(), "enabled", &value))
+            .remove(ENABLED)
+            .map(|value| boolean(section.key(), ENABLED, &value))
             .transpose()?;
         let configured = !values.is_empty();
         let config = parse(values)?;
@@ -202,6 +205,7 @@ impl OperatorConfig {
 mod tests {
     use super::*;
     use human_units::iec::Prefix;
+    use value::unknown;
 
     fn values(values: &[(&str, &str)]) -> Vec<(String, String)> {
         values
@@ -250,7 +254,40 @@ mod tests {
                 Ok(_) => panic!("ignored {key}"),
                 Err(error) => error,
             };
-            assert_eq!(error, format!("unknown OpenDAL option '{key}'"));
+            assert_eq!(error, unknown(section, "no_such_key"));
+        }
+    }
+
+    #[test]
+    fn every_listed_key_is_parsed() {
+        for section in SECTIONS {
+            for key in section.keys {
+                let option = format!("{}.{key}", section.key());
+                let error = match OperatorConfig::parse(values(&[(&option, "bad")]), None) {
+                    Ok(_) => panic!("accepted {option}=bad"),
+                    Err(error) => error,
+                };
+                assert_ne!(error, unknown(section, key));
+            }
+        }
+    }
+
+    #[test]
+    fn docs_list_every_key() {
+        let docs = include_str!("../../../docs/configuration.md");
+        for section in SECTIONS {
+            let heading = format!("### `{}`", section.parameter.to_str().unwrap());
+            let (_, after) = docs
+                .split_once(&heading)
+                .unwrap_or_else(|| panic!("no {heading}"));
+            let documented: Vec<&str> = after
+                .lines()
+                .skip_while(|line| !line.starts_with('|'))
+                .take_while(|line| line.starts_with('|'))
+                .filter_map(|line| line.strip_prefix("| `")?.split_once('`'))
+                .map(|(key, _)| key)
+                .collect();
+            assert_eq!(documented, section.keys, "{heading}");
         }
     }
 
@@ -309,7 +346,7 @@ mod tests {
             Ok(_) => panic!("accepted io.enabled"),
             Err(error) => error,
         };
-        assert_eq!(error, "unknown OpenDAL option 'io.enabled'");
+        assert_eq!(error, unknown(io::SECTION, "enabled"));
     }
 
     #[test]

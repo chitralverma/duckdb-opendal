@@ -8,10 +8,23 @@ use opendal::Operator;
 use super::value::{iec, invalid, positive_usize, unknown, ByteSize};
 use super::{Options, Section};
 
+const READ_CONCURRENT: &str = "read.concurrent";
+const READ_CHUNK_SIZE: &str = "read.chunk_size";
+const WRITE_CONCURRENT: &str = "write.concurrent";
+const WRITE_CHUNK_SIZE: &str = "write.chunk_size";
+const CONCURRENT_LIMIT: &str = "concurrent_limit";
+
 pub(super) const SECTION: Section = Section {
     name: c"io",
     parameter: c"io_config",
     description: c"Global OpenDAL reader/writer options.",
+    keys: &[
+        READ_CONCURRENT,
+        READ_CHUNK_SIZE,
+        WRITE_CONCURRENT,
+        WRITE_CHUNK_SIZE,
+        CONCURRENT_LIMIT,
+    ],
 };
 
 /// Default remote read chunk, and the fixed R2 write part.
@@ -44,30 +57,30 @@ impl IoConfig {
         let mut config = Self::default();
         for (key, value) in values {
             match key.as_str() {
-                "read.concurrent" => {
+                READ_CONCURRENT => {
                     config.read.concurrent = Some(positive_usize(section, &key, &value)?)
                 }
-                "read.chunk_size" => {
+                READ_CHUNK_SIZE => {
                     let size = ByteSize::parse(section, &key, &value)?;
                     if size.get() == 0 {
                         return Err(invalid(section, &key, &value, "expected a positive size"));
                     }
                     config.read.chunk_size = Some(size);
                 }
-                "write.concurrent" => {
+                WRITE_CONCURRENT => {
                     config.write.concurrent = Some(positive_usize(section, &key, &value)?)
                 }
-                "write.chunk_size" => {
+                WRITE_CHUNK_SIZE => {
                     let size = ByteSize::parse(section, &key, &value)?;
                     if size.get() == 0 {
                         return Err(invalid(section, &key, &value, "expected a positive size"));
                     }
                     config.write.chunk_size = Some(size);
                 }
-                "concurrent_limit" => {
+                CONCURRENT_LIMIT => {
                     config.concurrent_limit = Some(positive_usize(section, &key, &value)?)
                 }
-                _ => return Err(unknown(section, &key)),
+                _ => return Err(unknown(SECTION, &key)),
             }
         }
         Ok(config)
@@ -102,13 +115,13 @@ impl IoConfig {
     }
 
     pub(crate) fn apply(&self, op: Operator, options: &mut Options) -> Operator {
-        options.set_some("read.concurrent", self.read.concurrent);
-        options.set_some("read.chunk_size", self.read.chunk_size);
-        options.set_some("write.concurrent", self.write.concurrent);
-        options.set_some("write.chunk_size", self.write.chunk_size);
+        options.set_some(READ_CONCURRENT, self.read.concurrent);
+        options.set_some(READ_CHUNK_SIZE, self.read.chunk_size);
+        options.set_some(WRITE_CONCURRENT, self.write.concurrent);
+        options.set_some(WRITE_CHUNK_SIZE, self.write.chunk_size);
         match self.concurrent_limit {
             Some(limit) => {
-                options.set("concurrent_limit", limit);
+                options.set(CONCURRENT_LIMIT, limit);
                 op.layer(ConcurrentLimitLayer::new(limit.get()))
             }
             None => op,
