@@ -148,7 +148,8 @@ impl IoConfig {
 mod tests {
     use std::future::Future;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{mpsc, Arc};
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use opendal::services::{Http, Memory};
@@ -177,9 +178,11 @@ mod tests {
         runtime().spawn(async move {
             let _ = sender.send(future.await);
         });
-        receiver
-            .recv_timeout(Duration::from_secs(10))
-            .expect("waited for a concurrent_limit slot")
+        match receiver.recv_timeout(Duration::from_secs(10)) {
+            Ok(output) => output,
+            Err(RecvTimeoutError::Timeout) => panic!("waited for a concurrent_limit slot"),
+            Err(RecvTimeoutError::Disconnected) => panic!("the future panicked"),
+        }
     }
 
     /// Answers every request with an empty 200 and keeps the most requests in flight.
