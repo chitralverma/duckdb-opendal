@@ -11,6 +11,12 @@ require-env OPENDAL_BASE
 # Do not skip service (HTTP/connection) errors.
 set ignore_error_messages
 
+# The settings are global only.
+statement error
+SET SESSION opendal_retry_config = MAP{'max_times':'4'};
+----
+can only be set globally
+
 # Global sections use the same names as secret sections and apply to every
 # service/path. A missing section means no layer/cache is applied. Set them
 # before seeding so the same effective operator serves the write and read (the

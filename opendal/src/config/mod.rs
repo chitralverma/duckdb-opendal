@@ -64,7 +64,6 @@ impl<T> Toggle<T> {
         })
     }
 
-    /// The config, if the section runs: as `enabled` says, else when it sets a key.
     fn active(&self) -> Option<&T> {
         self.enabled
             .unwrap_or(self.configured)

@@ -118,8 +118,8 @@ The first thing to run when a URL misbehaves:
 
 `sections` maps each option section that runs for the URL (`retry`, `timeout`,
 `io`, `cache`) to its keys and values, after the secret merges over the global
-settings. A section that is off is not in the map. A key that is not in the map
-keeps its built-in default.
+settings. `io` is always in the map. Another section that is off is not. A key
+that is not in the map keeps its built-in default.
 
 The entries go from the service outwards: each one wraps the entries before it.
 For example, a `timeout` after `retry` limits all retry attempts together. The

@@ -44,7 +44,7 @@ void ForEachMapEntry(const Value &map, EMIT &&emit) {
 	if (map.IsNull()) {
 		return;
 	}
-	for (auto &entry : ListValue::GetChildren(map)) {
+	for (auto &entry : MapValue::GetChildren(map)) {
 		auto &kv = StructValue::GetChildren(entry);
 		if (kv.size() == 2) {
 			emit(kv[0].ToString(), kv[1].ToString());
