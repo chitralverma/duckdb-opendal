@@ -15,8 +15,8 @@ set ignore_error_messages
 statement ok
 SET GLOBAL opendal_io_config = MAP{'concurrent_limit': '1', 'read.concurrent': '4', 'read.chunk_size': '64 KiB'};
 
-# With one thread, no insertion order and no file cache, the writer writes its
-# first row group while the source file is still being read.
+# With one thread, no insertion order and no file cache, the CSV writer writes
+# while the source file is still being read.
 statement ok
 SET threads = 1;
 
@@ -32,12 +32,12 @@ TO '{OPENDAL_BASE}/concurrent_limit/ids.parquet' (FORMAT parquet, ROW_GROUP_SIZE
 
 statement ok
 COPY (SELECT id, md5(id::VARCHAR) AS pad FROM '{OPENDAL_BASE}/concurrent_limit/ids.parquet')
-TO '{OPENDAL_BASE}/concurrent_limit/padded.parquet' (FORMAT parquet);
+TO '{OPENDAL_BASE}/concurrent_limit/padded.csv';
 
 # One thread reads two files in turn.
 query I
 SELECT count(*)
-FROM '{OPENDAL_BASE}/concurrent_limit/ids.parquet' POSITIONAL JOIN '{OPENDAL_BASE}/concurrent_limit/padded.parquet';
+FROM '{OPENDAL_BASE}/concurrent_limit/ids.parquet' POSITIONAL JOIN '{OPENDAL_BASE}/concurrent_limit/padded.csv';
 ----
 300000
 

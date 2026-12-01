@@ -1,7 +1,8 @@
 -- Init script for the gcs:// service (loaded by test/configs/gcs.json).
 -- Values come from the config JSON's test_env, so this file is pure SQL. The
 -- fake-gcs-server emulator is unauthenticated: skip request signing and
--- real-GCS credential / VM-metadata discovery.
+-- real-GCS credential / VM-metadata discovery. It has no multipart upload, so
+-- each file up to `write.chunk_size` goes up in one request.
 CREATE SECRET gcs_common (
     TYPE gcs, SCOPE 'gcs://{OPENDAL_GCS_BUCKET}',
     config MAP{
@@ -9,7 +10,8 @@ CREATE SECRET gcs_common (
         'skip_signature': 'true',
         'disable_config_load': 'true',
         'disable_vm_metadata': 'true'
-    }
+    },
+    io_config MAP{'write.chunk_size': '32 MiB'}
 );
 
 -- test/sql/common/cache.test reads one object through the data cache and the
