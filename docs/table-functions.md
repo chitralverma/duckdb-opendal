@@ -124,11 +124,13 @@ off is not. A key that is not in the map keeps its default from the
 
 The sections are in a fixed order, the same for every service. From the service
 outwards, each section wraps the sections before it. So `retry`, which comes
-after `timeout`, retries an attempt that timed out. The `read.*` and `write.*`
-keys of `io` are outside this order: they split each file read or write into
-requests, and each request then passes through all sections. The parts of one
-write share one retry count, as [`retry_config`](configuration.md#retry_config)
-explains.
+after `timeout`, retries an attempt that timed out. The keys of `io` are
+outside this order. The `read.*` and `write.*` keys split each file read or
+write into requests, and each request then passes through all sections. The
+parts of one write share one retry count, as
+[`retry_config`](configuration.md#retry_config) explains. `concurrent_limit`
+applies to each HTTP request inside all sections (see
+[`io_config`](configuration.md#io_config)).
 
 For example, on an `s3` URL with `opendal_retry_config` set to
 `MAP{'max_times': '5'}`:
