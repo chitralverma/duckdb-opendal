@@ -76,7 +76,7 @@ CREATE SECRET warehouse (
     },
     retry_config MAP{
         'max_times': '5',
-        'jitter': 'true'
+        'max_delay': '30s'
     }
 );
 

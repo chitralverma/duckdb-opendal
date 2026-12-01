@@ -397,8 +397,7 @@ mod tests {
 
     #[test]
     fn a_timed_out_attempt_is_retried() {
-        let mut err = crate::error::OdError::ok();
-        assert_eq!(unsafe { crate::od_init(0, &mut err) }, 0);
+        crate::tests::init();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let (accepted, connections) = mpsc::channel();

@@ -189,7 +189,7 @@ alias `file`, and `memory`.
 
 Remote services default to concurrent, prefetching reads and concurrent
 multipart uploads, since each request costs a network round trip. The local
-services keep OpenDAL's own defaults. Any value you set wins over these
+services keep their built-in defaults. Any value you set wins over these
 defaults.
 
 `read.concurrent` and `write.concurrent` control fan-out *within* a single read
@@ -223,10 +223,11 @@ Permanent errors such as "not found" or "access denied" fail immediately.
 | `io_timeout`        | `2m`    | Limit for each attempt of one read chunk, uploaded part, listing step, delete or copy |
 
 `io_timeout` limits a whole call, not each wait for data, and parallel reads
-share the link. On a slow link, raise `io_timeout`, or lower
-`io.read.chunk_size` or `io.read.concurrent`. A copy within one service can be
-one call for the whole object, so for a large copy set `chunk_size` in
-[`opendal_copy`](table-functions.md#opendal_copy) or raise `io_timeout`. See the
+and writes share the link. On a slow link, raise `io_timeout`, or lower the
+`chunk_size` and `concurrent` keys of `io_config`. A copy within one service
+can be one call for the whole object, for example when a `COPY` replaces a file
+on `s3`. For a large copy, raise `io_timeout`, or set `chunk_size` in
+[`opendal_copy`](table-functions.md#opendal_copy). See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 
 ### `cache_config`

@@ -246,7 +246,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    fn init() {
+    pub(crate) fn init() {
         let mut err = OdError::ok();
         assert_eq!(unsafe { od_init(0, &mut err) }, 0);
         assert_eq!(err.code as i32, OdErrorCode::Ok as i32);
