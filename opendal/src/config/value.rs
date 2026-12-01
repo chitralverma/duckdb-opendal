@@ -72,16 +72,9 @@ impl ByteSize {
     }
 }
 
-// Not `Byte`'s display: human-units 0.6.0 prints 10-digit numbers with a leading zero.
 impl Display for ByteSize {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let mut value = self.0;
-        let mut prefix = 0;
-        while value != 0 && value.is_multiple_of(1024) && prefix + 1 < Prefix::ALL.len() {
-            value /= 1024;
-            prefix += 1;
-        }
-        write!(f, "{value} {}B", Prefix::ALL[prefix])
+        Byte(self.0 as u64).fmt(f)
     }
 }
 

@@ -927,9 +927,9 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "human-units"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d5aca994af84541436bb295a90f7c2e9ae5831afd37590eeb2b612a5927b490"
+checksum = "a3789e3193da3badd1708c67f188f72d5203afc52942b651ca98447fb93c5811"
 dependencies = [
  "human-units-derive",
  "pastey",
@@ -937,12 +937,12 @@ dependencies = [
 
 [[package]]
 name = "human-units-derive"
-version = "0.6.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4add73c953c7af69c1d12a730e3ffec053e25656e64640553add2f792352b6db"
+checksum = "daac16875fc84bd4994e0d13c82b9280bcc66d751e379b45163a79dd811b0709"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
