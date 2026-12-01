@@ -396,6 +396,29 @@ mod tests {
     }
 
     #[test]
+    fn a_set_delay_moves_the_other_default() {
+        let delays = |options| {
+            let applied = sections(memory(), options).unwrap();
+            let retry = options_of(&applied, retry::SECTION);
+            let value = |key| retry.iter().find(|(k, _)| k == key).unwrap().1.clone();
+            (value("min_delay"), value("max_delay"))
+        };
+        assert_eq!(
+            delays(&[("retry.min_delay", "30s")]),
+            ("30s".into(), "30s".into())
+        );
+        assert_eq!(
+            delays(&[("retry.max_delay", "50ms")]),
+            ("50ms".into(), "50ms".into())
+        );
+        assert!(sections(
+            memory(),
+            &[("retry.min_delay", "2s"), ("retry.max_delay", "1s")]
+        )
+        .is_err());
+    }
+
+    #[test]
     fn a_timed_out_attempt_is_retried() {
         crate::tests::init();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -429,7 +452,12 @@ mod tests {
             .expect("stat must time out, not hang")
             .expect_err("stat must fail");
         assert!(error.to_string().contains("timeout"), "{error}");
-        assert_eq!(connections.try_iter().count(), 3);
+        for attempt in 1..=3 {
+            connections
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap_or_else(|_| panic!("attempt {attempt} opened no connection"));
+        }
+        assert!(connections.try_recv().is_err(), "more than 3 attempts");
     }
 
     #[test]
@@ -472,8 +500,7 @@ mod tests {
         let disk_path = file.path().to_str().unwrap();
         let config =
             OperatorConfig::parse(values(&[("cache.disk_path", disk_path)]), None).unwrap();
-        let op = Operator::new(opendal::services::Memory::default()).unwrap();
-        let applied = config.apply_layers(op);
+        let applied = config.apply_layers(memory());
         assert!(applied.warning.is_some());
         assert!(applied
             .sections

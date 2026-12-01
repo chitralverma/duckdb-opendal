@@ -214,6 +214,9 @@ selective reads.
 Retries cover transient failures (throttling, connection resets, timeouts).
 Permanent errors such as "not found" or "access denied" fail immediately.
 
+`min_delay` must not exceed `max_delay`. If you set only one of them, the
+default of the other moves to your value when it would conflict.
+
 ### `timeout_config`
 
 | Key                 | Default | Meaning                                                                               |
@@ -226,7 +229,7 @@ Permanent errors such as "not found" or "access denied" fail immediately.
 and writes share the link. On a slow link, raise `io_timeout`, or lower the
 `chunk_size` and `concurrent` keys of `io_config`. A copy within one service
 can be one call for the whole object, for example when a `COPY` replaces a file
-on `s3`. For a large copy, raise `io_timeout`, or set `chunk_size` in
+on `minio` or `azblob`. For a large copy, raise `io_timeout`, or set `chunk_size` in
 [`opendal_copy`](table-functions.md#opendal_copy). See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 

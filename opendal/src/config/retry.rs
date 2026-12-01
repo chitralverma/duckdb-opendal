@@ -55,6 +55,7 @@ impl RetryConfig {
     pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
         let section = SECTION.key();
         let mut config = Self::default();
+        let (mut min_delay, mut max_delay) = (None, None);
         for (key, value) in values {
             match key.as_str() {
                 MAX_TIMES => config.max_times = usize_value(section, &key, &value)?,
@@ -71,17 +72,22 @@ impl RetryConfig {
                     config.factor = factor;
                 }
                 JITTER => config.jitter = boolean(section, &key, &value)?,
-                MIN_DELAY => config.min_delay = HumanDuration::parse(section, &key, &value)?,
-                MAX_DELAY => config.max_delay = HumanDuration::parse(section, &key, &value)?,
+                MIN_DELAY => min_delay = Some(HumanDuration::parse(section, &key, &value)?),
+                MAX_DELAY => max_delay = Some(HumanDuration::parse(section, &key, &value)?),
                 _ => return Err(unknown(SECTION, &key)),
             }
         }
-        if config.min_delay > config.max_delay {
-            return Err(format!(
-                "{section}.{MIN_DELAY} ({}) must not exceed {section}.{MAX_DELAY} ({})",
-                config.min_delay, config.max_delay
-            ));
-        }
+        (config.min_delay, config.max_delay) = match (min_delay, max_delay) {
+            (Some(min), Some(max)) if min > max => {
+                return Err(format!(
+                    "{section}.{MIN_DELAY} must not exceed {section}.{MAX_DELAY}"
+                ))
+            }
+            (Some(min), Some(max)) => (min, max),
+            (Some(min), None) => (min, min.max(DEFAULT_MAX_DELAY)),
+            (None, Some(max)) => (DEFAULT_MIN_DELAY.min(max), max),
+            (None, None) => (DEFAULT_MIN_DELAY, DEFAULT_MAX_DELAY),
+        };
         Ok(config)
     }
 

@@ -251,10 +251,8 @@ SELECT count(*) FROM glob('s3://warehouse/counted/parts/**/*.parquet');
 ----
 1
 
-# Under lost-reply/ the proxy stores each PUT, but answers the first PUT to
-# each URL with a 503. Each part upload and each copy is then retried, and the
-# object holds its data once. The write has 2 parts: each failed part uses one
-# retry of the writer call that collects it.
+# The proxy stores each PUT under lost-reply/ but answers the first one per URL
+# with a 503. Only 2 parts: each failed part uses one retry of the writer call.
 statement ok
 CREATE SECRET s3_lost_reply (
     TYPE s3, SCOPE 's3://warehouse/lost-reply',
