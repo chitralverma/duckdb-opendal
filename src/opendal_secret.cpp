@@ -1,4 +1,5 @@
 #include "opendal_secret.hpp"
+#include "opendal_sections.hpp"
 #include "rust.h"
 
 #include "duckdb/common/exception.hpp"
@@ -11,27 +12,24 @@
 
 namespace duckdb {
 
-static void CopyMap(CreateSecretInput &input, KeyValueSecret &secret, const char *name, const char *prefix) {
+static void CopyMap(CreateSecretInput &input, KeyValueSecret &secret, const std::string &name,
+                    const std::string &prefix) {
 	auto it = input.options.find(name);
-	if (it == input.options.end() || it->second.IsNull()) {
+	if (it == input.options.end()) {
 		return;
 	}
-	for (auto &entry : ListValue::GetChildren(it->second)) {
-		auto &kv = StructValue::GetChildren(entry);
-		if (kv.size() == 2) {
-			secret.secret_map[Identifier(std::string(prefix) + kv[0].ToString())] = Value(kv[1].ToString());
-		}
-	}
+	ForEachMapEntry(it->second, [&](const std::string &key, const std::string &value) {
+		secret.secret_map[Identifier(prefix + key)] = Value(value);
+	});
 }
 
 static unique_ptr<BaseSecret> CreateOpenDalSecret(ClientContext &, CreateSecretInput &input) {
 	auto secret = make_uniq<KeyValueSecret>(input.scope, input.type, input.provider, input.name);
 	secret->secret_map[Identifier("__scheme")] = Value(input.type.GetIdentifierName());
 	CopyMap(input, *secret, "config", "config.");
-	CopyMap(input, *secret, "io_config", "io.");
-	CopyMap(input, *secret, "retry_config", "retry.");
-	CopyMap(input, *secret, "timeout_config", "timeout.");
-	CopyMap(input, *secret, "cache_config", "cache.");
+	for (auto &section : OpenDalSections()) {
+		CopyMap(input, *secret, section.secret_parameter, section.OptionPrefix());
+	}
 	return std::move(secret);
 }
 
@@ -61,8 +59,9 @@ static void RegisterOneService(ExtensionLoader &loader, const std::string &schem
 	fn.provider = "config";
 	fn.function = CreateOpenDalSecret;
 
-	for (auto name : {"config", "io_config", "retry_config", "timeout_config", "cache_config"}) {
-		fn.named_parameters[name] = LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR);
+	fn.named_parameters["config"] = SectionOptionsType();
+	for (auto &section : OpenDalSections()) {
+		fn.named_parameters[Identifier(section.secret_parameter)] = SectionOptionsType();
 	}
 
 	loader.GetDatabaseInstance().GetSecretManager().RegisterSecretFunction(std::move(fn),

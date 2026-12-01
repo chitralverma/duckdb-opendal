@@ -16,7 +16,32 @@ use opendal_service_foyer::{Foyer, FoyerKey, FoyerValue};
 
 use crate::runtime::block_on;
 
-use super::value::{iec, non_empty_path, positive_usize, unknown, ByteSize, HumanDuration};
+use super::value::{
+    iec, invalid, non_empty_path, positive_usize, unknown, ByteSize, HumanDuration,
+};
+use super::{Options, Section, ENABLED};
+
+const MEMORY_SIZE: &str = "memory_size";
+const DISK_PATH: &str = "disk_path";
+const DISK_SIZE: &str = "disk_size";
+const CHUNK_SIZE: &str = "chunk_size";
+const TTL: &str = "ttl";
+const SHARDS: &str = "shards";
+
+pub(super) const SECTION: Section = Section {
+    name: c"cache",
+    parameter: c"cache_config",
+    description: c"Global OpenDAL data-cache options.",
+    keys: &[
+        ENABLED,
+        MEMORY_SIZE,
+        DISK_PATH,
+        DISK_SIZE,
+        CHUNK_SIZE,
+        TTL,
+        SHARDS,
+    ],
+};
 
 /// The smallest chunk for which a cache fill still reads 4 MiB per request.
 const DEFAULT_CHUNK: usize = iec(256, Prefix::Kibi);
@@ -65,60 +90,69 @@ impl Drop for DiskCache {
 }
 
 impl CacheConfig {
-    pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Option<Self>, String> {
-        if values.is_empty() {
-            return Ok(None);
-        }
+    pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
+        let section = SECTION.key();
         let mut config = Self {
             memory_size: ByteSize::from_bytes(iec(256, Prefix::Mebi)),
             disk_path: None,
             disk_size: ByteSize::from_bytes(iec(1, Prefix::Gibi)),
             chunk_size: ByteSize::from_bytes(DEFAULT_CHUNK),
-            ttl: HumanDuration::parse("cache", "ttl", "1m")?,
+            ttl: HumanDuration::parse(section, TTL, "1m")?,
             shards: NonZeroUsize::new(4).unwrap(),
         };
         for (key, value) in values {
             match key.as_str() {
-                "memory_size" => config.memory_size = ByteSize::parse("cache", &key, &value)?,
-                "disk_path" => config.disk_path = Some(disk_path(&value)?),
-                "disk_size" => config.disk_size = ByteSize::parse("cache", &key, &value)?,
-                "chunk_size" => config.chunk_size = ByteSize::parse("cache", &key, &value)?,
-                "ttl" => config.ttl = HumanDuration::parse("cache", &key, &value)?,
-                "shards" => config.shards = positive_usize("cache", &key, &value)?,
+                MEMORY_SIZE => config.memory_size = ByteSize::parse(section, &key, &value)?,
+                DISK_PATH => config.disk_path = Some(disk_path(&value)?),
+                DISK_SIZE => config.disk_size = ByteSize::parse(section, &key, &value)?,
+                CHUNK_SIZE => config.chunk_size = ByteSize::parse(section, &key, &value)?,
+                TTL => config.ttl = HumanDuration::parse(section, &key, &value)?,
+                SHARDS => config.shards = positive_usize(section, &key, &value)?,
                 "block_size" | "min_file_size" | "max_file_size" => {
                     return Err(format!(
-                        "cache.{key} is no longer supported: the cache stores object \
-                         ranges of cache.chunk_size"
+                        "{section}.{key} is no longer supported: the cache stores object \
+                         ranges of {section}.{CHUNK_SIZE}"
                     ))
                 }
-                _ => return Err(unknown("cache", &key)),
+                _ => return Err(unknown(SECTION, &key)),
             }
         }
         let chunk = config.chunk_size.get();
         if !CHUNK_RANGE.contains(&chunk) {
             return Err(format!(
-                "cache.chunk_size must be between {} and {}",
+                "{section}.{CHUNK_SIZE} must be between {} and {}",
                 Byte(*CHUNK_RANGE.start() as u64),
                 Byte(*CHUNK_RANGE.end() as u64)
             ));
         }
         if config.memory_size.get() / config.shards < chunk {
-            return Err("cache.memory_size must hold one cache.chunk_size per shard".to_string());
+            return Err(format!(
+                "{section}.{MEMORY_SIZE} must hold one {section}.{CHUNK_SIZE} per shard"
+            ));
         }
         if config.disk_size.get() < MIN_DISK_SIZE {
             return Err(format!(
-                "cache.disk_size must be at least {}",
+                "{section}.{DISK_SIZE} must be at least {}",
                 Byte(MIN_DISK_SIZE as u64)
             ));
         }
-        Ok(Some(config))
+        Ok(config)
     }
 
     pub(crate) fn apply(
         &self,
         op: Operator,
         namespace: Option<&str>,
+        options: &mut Options,
     ) -> Result<(Operator, CacheGuard), String> {
+        options.set(MEMORY_SIZE, self.memory_size);
+        if let Some(path) = &self.disk_path {
+            options.set(DISK_PATH, path.display());
+            options.set(DISK_SIZE, self.disk_size);
+        }
+        options.set(CHUNK_SIZE, self.chunk_size);
+        options.set(TTL, self.ttl);
+        options.set(SHARDS, self.shards);
         let (layer, disk) = match &self.disk_path {
             Some(path) => {
                 let disk = self.disk_cache(path.join(namespace.unwrap_or("default")))?;
@@ -214,12 +248,16 @@ impl CacheConfig {
 }
 
 fn disk_path(value: &str) -> Result<PathBuf, String> {
-    let path = non_empty_path("cache", "disk_path", value)?;
+    let section = SECTION.key();
+    let path = non_empty_path(section, DISK_PATH, value)?;
     if path.is_absolute() && !path.components().any(|c| c == Component::ParentDir) {
         Ok(path)
     } else {
-        Err(format!(
-            "invalid cache.disk_path='{value}': expected an absolute path without '..'"
+        Err(invalid(
+            section,
+            DISK_PATH,
+            value,
+            "expected an absolute path without '..'",
         ))
     }
 }

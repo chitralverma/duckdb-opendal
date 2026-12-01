@@ -12,6 +12,7 @@
 #include "opendal_filesystem.hpp"
 #include "opendal_table_functions.hpp"
 #include "opendal_secret.hpp"
+#include "opendal_sections.hpp"
 
 #include "duckdb/main/database.hpp"
 #include "duckdb/main/config.hpp"
@@ -26,33 +27,6 @@ namespace duckdb {
 
 static void SetOverrideSchemesSetting(ClientContext &, SetScope, Value &parameter) {
 	OpenDalFileSystem::SetOverrideSchemes(parameter.IsNull() ? std::string() : parameter.ToString());
-}
-
-static std::map<std::string, std::string> ConfigMap(const Value &value) {
-	std::map<std::string, std::string> result;
-	if (value.IsNull()) {
-		return result;
-	}
-	for (auto &entry : ListValue::GetChildren(value)) {
-		auto &kv = StructValue::GetChildren(entry);
-		if (kv.size() == 2) {
-			result[kv[0].ToString()] = kv[1].ToString();
-		}
-	}
-	return result;
-}
-
-static void SetIoConfig(ClientContext &, SetScope, Value &v) {
-	OpenDalFileSystem::SetGlobalConfig("io", ConfigMap(v));
-}
-static void SetRetryConfig(ClientContext &, SetScope, Value &v) {
-	OpenDalFileSystem::SetGlobalConfig("retry", ConfigMap(v));
-}
-static void SetTimeoutConfig(ClientContext &, SetScope, Value &v) {
-	OpenDalFileSystem::SetGlobalConfig("timeout", ConfigMap(v));
-}
-static void SetCacheConfig(ClientContext &, SetScope, Value &v) {
-	OpenDalFileSystem::SetGlobalConfig("cache", ConfigMap(v));
 }
 
 // opendal_version() -> VARCHAR
@@ -160,15 +134,13 @@ static void LoadInternal(ExtensionLoader &loader) {
 	    "extensions in DuckDB's filesystem dispatch. Empty disables all overrides.",
 	    LogicalType::VARCHAR, Value(""), SetOverrideSchemesSetting);
 
-	auto map_type = LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR);
-	db.config.AddExtensionOption("opendal_io_config", "Global OpenDAL reader/writer options.", map_type, Value(),
-	                             SetIoConfig, SetScope::GLOBAL);
-	db.config.AddExtensionOption("opendal_retry_config", "Global OpenDAL retry options.", map_type, Value(),
-	                             SetRetryConfig, SetScope::GLOBAL);
-	db.config.AddExtensionOption("opendal_timeout_config", "Global OpenDAL timeout options.", map_type, Value(),
-	                             SetTimeoutConfig, SetScope::GLOBAL);
-	db.config.AddExtensionOption("opendal_cache_config", "Global OpenDAL data-cache options.", map_type, Value(),
-	                             SetCacheConfig, SetScope::GLOBAL);
+	// Operators read these settings by name when they are built (see GlobalOptions).
+	for (auto &section : OpenDalSections()) {
+		ExtensionOption option(section.description, SectionOptionsType(), nullptr, Value(), SetScope::GLOBAL, false,
+		                       false);
+		option.supports_session = false;
+		db.config.AddExtensionOption(Identifier(section.Setting()), std::move(option));
+	}
 }
 
 void OpendalExtension::Load(ExtensionLoader &loader) {

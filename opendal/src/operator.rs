@@ -9,12 +9,12 @@
 //! from it.
 
 use std::collections::HashSet;
-use std::ffi::{c_char, CString};
+use std::ffi::{c_char, CStr, CString};
 use std::sync::OnceLock;
 
 use opendal::{Operator, OperatorUri};
 
-use crate::config::OperatorConfig;
+use crate::config::{AppliedSection, OperatorConfig, SECTIONS};
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
 
@@ -24,8 +24,8 @@ pub struct OdOperator {
     /// The scheme this operator was built for (e.g. "s3"). Used to produce
     /// clear "service '<scheme>' does not support <op>" capability errors.
     pub(crate) scheme: String,
-    /// Reader/writer I/O tuning (concurrent + chunk), resolved from per-operator
-    /// `io.*` options merged over the process-global defaults.
+    /// Reader/writer I/O tuning (concurrent + chunk), with the service defaults
+    /// filled in.
     pub(crate) io: crate::config::IoConfig,
     /// The operator's capability, cached at construction. It is immutable for
     /// the operator's lifetime, so the fail-fast guards read it from here
@@ -37,6 +37,28 @@ pub struct OdOperator {
     pub(crate) warning: Option<std::ffi::CString>,
     /// Set when reads go through the data cache. Dropped after `op`.
     pub(crate) cache: Option<crate::config::CacheGuard>,
+    /// The applied sections, from inner to outer, for `opendal_info`.
+    pub(crate) sections: Vec<OperatorSection>,
+}
+
+pub(crate) struct OperatorSection {
+    name: &'static CStr,
+    options: Vec<(CString, CString)>,
+}
+
+impl From<AppliedSection> for OperatorSection {
+    fn from(section: AppliedSection) -> Self {
+        let c_string = |value: String| CString::new(value).unwrap_or_default();
+        Self {
+            name: section.name,
+            options: section
+                .options
+                .0
+                .into_iter()
+                .map(|(key, value)| (c_string(key), c_string(value)))
+                .collect(),
+        }
+    }
 }
 
 /// Build an Operator from `uri` (`scheme://authority`) plus `len` key/value
@@ -96,7 +118,7 @@ pub unsafe extern "C" fn od_operator_new(
         let config = match OperatorConfig::parse(options, cache_namespace) {
             Ok(config) => config,
             Err(msg) => {
-                set_error(err, OdErrorCode::InvalidInput, msg);
+                set_error(err, OdErrorCode::InvalidOption, msg);
                 return std::ptr::null_mut();
             }
         };
@@ -129,17 +151,17 @@ pub unsafe extern "C" fn od_operator_new(
                 let cap = info.capability();
                 let info_root = CString::new(info.root()).unwrap_or_default();
                 set_ok(err);
-                let io = config.io.with_service_defaults(&scheme);
                 Box::into_raw(Box::new(OdOperator {
                     op,
                     scheme,
-                    io,
+                    io: applied.io,
                     cap,
                     info_root,
                     warning: applied
                         .warning
                         .and_then(|warning| std::ffi::CString::new(warning).ok()),
                     cache: applied.cache,
+                    sections: applied.sections.into_iter().map(Into::into).collect(),
                 }))
             }
             Err(e) => {
@@ -202,12 +224,143 @@ pub unsafe extern "C" fn od_operator_root(op: *const OdOperator) -> *const c_cha
     .unwrap_or(std::ptr::null())
 }
 
+/// One option section: `name` (e.g. "retry"), its secret `parameter` (e.g.
+/// "retry_config") and the description of its global setting. All are static;
+/// do NOT free.
+#[repr(C)]
+pub struct OdSection {
+    pub name: *const c_char,
+    pub parameter: *const c_char,
+    pub description: *const c_char,
+}
+
+/// Number of option sections.
+#[no_mangle]
+pub extern "C" fn od_sections_len() -> usize {
+    SECTIONS.len()
+}
+
+/// Read option section `index` into `out`. Returns 1 on success, 0 when out of
+/// range or `out` is null.
+///
+/// # Safety
+/// `out` must be null or valid for writes.
+#[no_mangle]
+pub unsafe extern "C" fn od_sections_entry(index: usize, out: *mut OdSection) -> u8 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        match (SECTIONS.get(index), out.is_null()) {
+            (Some(section), false) => {
+                (*out).name = section.name.as_ptr();
+                (*out).parameter = section.parameter.as_ptr();
+                (*out).description = section.description.as_ptr();
+                1
+            }
+            _ => 0,
+        }
+    }))
+    .unwrap_or(0)
+}
+
+/// One section applied to an operator: `name` and its option count. `name` is
+/// borrowed from the operator.
+#[repr(C)]
+pub struct OdAppliedSection {
+    pub name: *const c_char,
+    pub options_len: usize,
+}
+
+/// One effective option of an applied section, borrowed from the operator.
+#[repr(C)]
+pub struct OdOption {
+    pub key: *const c_char,
+    pub value: *const c_char,
+}
+
+/// Number of sections applied to `op`, from inner to outer. 0 for null.
+///
+/// # Safety
+/// `op` must be null or a live handle from `od_operator_new`.
+#[no_mangle]
+pub unsafe extern "C" fn od_operator_sections_len(op: *const OdOperator) -> usize {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if op.is_null() {
+            0
+        } else {
+            (*op).sections.len()
+        }
+    }))
+    .unwrap_or(0)
+}
+
+/// Read applied section `index` of `op` into `out`. Returns 1 on success, 0
+/// when out of range or a pointer is null.
+///
+/// # Safety
+/// `op` must be null or a live handle from `od_operator_new`, alive while
+/// `out.name` is used. `out` must be null or valid for writes.
+#[no_mangle]
+pub unsafe extern "C" fn od_operator_sections_entry(
+    op: *const OdOperator,
+    index: usize,
+    out: *mut OdAppliedSection,
+) -> u8 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if op.is_null() || out.is_null() {
+            return 0;
+        }
+        let op = &*op;
+        let Some(section) = op.sections.get(index) else {
+            return 0;
+        };
+        (*out).name = section.name.as_ptr();
+        (*out).options_len = section.options.len();
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// Read option `option` of applied section `index` of `op` into `out`.
+/// Returns 1 on success, 0 when out of range or a pointer is null.
+///
+/// # Safety
+/// `op` must be null or a live handle from `od_operator_new`, alive while
+/// `out` is used. `out` must be null or valid for writes.
+#[no_mangle]
+pub unsafe extern "C" fn od_operator_sections_option(
+    op: *const OdOperator,
+    index: usize,
+    option: usize,
+    out: *mut OdOption,
+) -> u8 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if op.is_null() || out.is_null() {
+            return 0;
+        }
+        let op = &*op;
+        let Some((key, value)) = op
+            .sections
+            .get(index)
+            .and_then(|section| section.options.get(option))
+        else {
+            return 0;
+        };
+        (*out).key = key.as_ptr();
+        (*out).value = value.as_ptr();
+        1
+    }))
+    .unwrap_or(0)
+}
+
 /// Reject the option keys that `OperatorRegistry::load` turns into layers and contexts.
 fn registry_key_error(key: &str) -> Option<String> {
     let reason = if key == "layers" || key.starts_with("layer.") {
-        "use retry_config, timeout_config, io_config or cache_config"
+        let parameters: Vec<&str> = SECTIONS
+            .iter()
+            .map(|section| section.parameter.to_str().unwrap_or_default())
+            .collect();
+        format!("use one of {}", parameters.join(", "))
     } else if key.starts_with("context.") {
-        "config takes service settings only"
+        "config takes service settings only".to_string()
     } else {
         return None;
     };

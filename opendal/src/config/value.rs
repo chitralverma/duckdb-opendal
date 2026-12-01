@@ -1,9 +1,12 @@
+use std::fmt::{self, Display, Formatter};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use human_units::iec::{iec_unit, Byte, Prefix};
 use human_units::si::si_unit;
+
+use super::Section;
 
 pub(crate) fn positive_usize(
     section: &str,
@@ -66,6 +69,19 @@ impl ByteSize {
 
     pub(crate) fn get(self) -> usize {
         self.0
+    }
+}
+
+// Not `Byte`'s display: human-units 0.6.0 prints 10-digit numbers with a leading zero.
+impl Display for ByteSize {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut value = self.0;
+        let mut prefix = 0;
+        while value != 0 && value.is_multiple_of(1024) && prefix + 1 < Prefix::ALL.len() {
+            value /= 1024;
+            prefix += 1;
+        }
+        write!(f, "{value} {}B", Prefix::ALL[prefix])
     }
 }
 
@@ -136,6 +152,12 @@ impl HumanDuration {
     }
 }
 
+impl Display for HumanDuration {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        human_units::Duration(self.0).fmt(f)
+    }
+}
+
 pub(crate) fn non_empty_path(section: &str, key: &str, value: &str) -> Result<PathBuf, String> {
     if value.is_empty() {
         Err(invalid(section, key, value, "path must not be empty"))
@@ -144,11 +166,15 @@ pub(crate) fn non_empty_path(section: &str, key: &str, value: &str) -> Result<Pa
     }
 }
 
-pub(crate) fn unknown(section: &str, key: &str) -> String {
-    format!("unknown OpenDAL option '{section}.{key}'")
+pub(crate) fn unknown(section: Section, key: &str) -> String {
+    format!(
+        "unknown OpenDAL option '{}.{key}'; use one of {}",
+        section.key(),
+        section.keys.join(", ")
+    )
 }
 
-fn invalid(section: &str, key: &str, value: &str, expected: &str) -> String {
+pub(crate) fn invalid(section: &str, key: &str, value: &str, expected: &str) -> String {
     format!("invalid {section}.{key}='{value}': {expected}")
 }
 
@@ -224,5 +250,18 @@ mod tests {
                 .get(),
             Duration::from_secs(120)
         );
+    }
+
+    #[test]
+    fn formats_sizes_exactly() {
+        for (bytes, text) in [
+            (0, "0 B"),
+            (1000, "1000 B"),
+            (iec(256, Prefix::Kibi), "256 KiB"),
+            (iec(8, Prefix::Mebi), "8 MiB"),
+            (3_000_000_000, "3000000000 B"),
+        ] {
+            assert_eq!(ByteSize::from_bytes(bytes).to_string(), text);
+        }
     }
 }

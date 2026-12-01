@@ -15,7 +15,8 @@ class OpenDalFileSystem;
 //   opendal_copy(src, dst)        — copy a file, directory tree, or glob match;
 //                                   one row per copied object.
 //   opendal_schemes()             — schemes compiled into this build.
-//   opendal_info(url)             — support/secret/operator/capabilities of a URL.
+//   opendal_info(url)             — support, secret, root, capabilities and
+//                                   option sections of a URL.
 void RegisterOpenDalTableFunctions(ExtensionLoader &loader, OpenDalFileSystem *fs);
 
 } // namespace duckdb

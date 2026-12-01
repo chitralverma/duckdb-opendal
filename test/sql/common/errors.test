@@ -46,7 +46,7 @@ SET GLOBAL opendal_cache_config = MAP{'shradz':'4'};
 statement error
 SELECT * FROM opendal_stat('{OPENDAL_BASE}/errors/data.parquet');
 ----
-unknown OpenDAL option 'cache.shradz'
+unknown OpenDAL option 'cache.shradz'; use one of enabled, memory_size, disk_path, disk_size, chunk_size, ttl, shards
 
 statement ok
 RESET opendal_cache_config;

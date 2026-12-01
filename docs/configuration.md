@@ -55,8 +55,17 @@ CREATE SECRET warehouse_tuned (
 );
 ```
 
-Omit a section and its behaviour is simply not applied — there is no `enable`
-key anywhere. All values are strings.
+All values are strings. `retry_config`, `timeout_config` and `cache_config`
+also take the key `enabled`: `true`, `false`, `1` or `0`. These rules apply to
+a section after the secret merges over the
+[global setting](#global-defaults):
+
+- Without `enabled`, any key turns the section on. For example,
+  `cache_config MAP{'memory_size': '1 GiB'}` turns the cache on.
+- `enabled = true` alone turns the section on with its defaults.
+- `enabled = false` turns the section off. Its other keys are still checked, so
+  a bad value is still an error.
+- `io_config` has no `enabled` key.
 
 ### Which secret wins
 
@@ -76,7 +85,7 @@ SELECT scheme, secret_name, usable, message FROM opendal_info('s3://warehouse/ho
 
 ## Global defaults
 
-The four cross-service sections have matching global settings:
+The four cross-service sections have matching global settings. For example:
 
 ```sql
 SET GLOBAL opendal_io_config      = MAP{'read.concurrent':'4','read.chunk_size':'8 MiB'};
@@ -85,22 +94,39 @@ SET GLOBAL opendal_timeout_config = MAP{'operation_timeout':'1m','io_timeout':'1
 SET GLOBAL opendal_cache_config   = MAP{'memory_size':'256 MiB','ttl':'5m'};
 ```
 
+These settings are global only: `SET SESSION` rejects them. Clear a global with
+`RESET`, for example `RESET opendal_cache_config`.
+
 Secrets merge **over** the globals key by key, so a secret only has to state
-what it changes. Clear a global with `RESET opendal_cache_config`.
+what it changes. This includes `enabled`, so a secret can turn off a global
+section for its scope. For example, this secret turns off the global cache for
+one prefix:
+
+```sql
+SET GLOBAL opendal_cache_config = MAP{'memory_size': '256 MiB'};
+CREATE SECRET raw_uncached (
+    TYPE s3, SCOPE 's3://warehouse/raw',
+    config MAP{...},
+    cache_config MAP{'enabled': 'false'}
+);
+```
+
+The `sections` column of [`opendal_info`](table-functions.md#opendal_info) shows
+the result for a URL.
 
 There is no global `config`: service keys mean different things per service.
 
 Changing a setting or secret affects operations started afterwards; files
-already open keep the configuration they were opened with. The connection to
-each service is built on first use and kept, so a global changed later only
-reaches services not used yet. To apply it everywhere, drop the cached
-connections (this also empties the `memory` service, which lives inside its
-connection):
+already open keep the configuration they were opened with. The extension keeps
+one connection to the service for each distinct configuration.
 
-```sql
-SET GLOBAL opendal_retry_config = MAP{'max_times': '8'};
-PRAGMA opendal_reset_operators;
-```
+The `memory` service keeps separate data for each configuration. After you
+change a setting or the matching secret, `memory://` URLs do not show the data
+written before the change. Change it back, and that data is there again.
+
+`PRAGMA opendal_reset_operators` closes the kept connections, so the next use
+opens them again. Use it, for example, after credentials change outside DuckDB.
+It also deletes all data in the `memory` service.
 
 The extension runs OpenDAL on its own thread pool. Its size follows DuckDB's
 `async_threads` setting when that is set in the configuration the database was
@@ -156,10 +182,10 @@ Durations accept plain seconds or `ns`, `μs`, `ms`, `s`, `m`, `h`, `d`.
 | `write.chunk_size` | Size of each uploaded part         | Services impose their own minimums           |
 | `concurrent_limit` | Ceiling on in-flight requests      | Applies across all operations                |
 
-Remote services (everything except `fs` and `memory`) default to concurrent,
-prefetching reads and concurrent multipart uploads, since each request costs a
-network round trip. `fs` and `memory` keep OpenDAL's own defaults. Any value you
-set wins over these defaults.
+Remote services (everything except `fs`, its alias `file`, and `memory`)
+default to concurrent, prefetching reads and concurrent multipart uploads, since
+each request costs a network round trip. The local services keep OpenDAL's own
+defaults. Any value you set wins over these defaults.
 
 `read.concurrent` and `write.concurrent` control fan-out *within* a single read
 or write; `concurrent_limit` caps the operator as a whole. Set the ceiling for
@@ -171,36 +197,39 @@ selective reads.
 
 ### `retry_config`
 
-| Key         | Meaning                          |
-| ----------- | -------------------------------- |
-| `max_times` | Maximum attempts after a failure |
-| `factor`    | Backoff multiplier               |
-| `jitter`    | Randomise backoff (`true`)       |
-| `min_delay` | Shortest backoff                 |
-| `max_delay` | Longest backoff                  |
+| Key         | Meaning                                          |
+| ----------- | ------------------------------------------------ |
+| `enabled`   | Turn retries on or off (see [Secrets](#secrets)) |
+| `max_times` | Maximum attempts after a failure                 |
+| `factor`    | Backoff multiplier                               |
+| `jitter`    | Randomise backoff (`true`)                       |
+| `min_delay` | Shortest backoff                                 |
+| `max_delay` | Longest backoff                                  |
 
 Retries cover transient failures (throttling, connection resets). Permanent
 errors such as "not found" or "access denied" fail immediately.
 
 ### `timeout_config`
 
-| Key                 | Meaning                                     |
-| ------------------- | ------------------------------------------- |
-| `operation_timeout` | Budget for a whole operation                |
-| `io_timeout`        | Budget for a single chunk of data in flight |
+| Key                 | Meaning                                           |
+| ------------------- | ------------------------------------------------- |
+| `enabled`           | Turn timeouts on or off (see [Secrets](#secrets)) |
+| `operation_timeout` | Budget for a whole operation                      |
+| `io_timeout`        | Budget for a single chunk of data in flight       |
 
 ### `cache_config`
 
 See [caching](caching.md) for the full guide.
 
-| Key           | Default   | Meaning                                                            |
-| ------------- | --------- | ------------------------------------------------------------------ |
-| `memory_size` | `256 MiB` | In-memory cache size                                               |
-| `disk_path`   | unset     | Local directory that enables the persistent on-disk tier           |
-| `disk_size`   | `1 GiB`   | On-disk cache size, at least `128 MiB`                             |
-| `chunk_size`  | `256 KiB` | Size of the cached ranges of each object, `64 KiB` to `4 MiB`      |
-| `ttl`         | `1m`      | How long object metadata is trusted before it is checked again     |
-| `shards`      | `4`       | In-memory shards; `memory_size` must hold one chunk per shard      |
+| Key           | Default   | Meaning                                                        |
+| ------------- | --------- | -------------------------------------------------------------- |
+| `enabled`     | unset     | Turn the cache on or off (see [Secrets](#secrets))             |
+| `memory_size` | `256 MiB` | In-memory cache size                                           |
+| `disk_path`   | unset     | Local directory that enables the persistent on-disk tier       |
+| `disk_size`   | `1 GiB`   | On-disk cache size, at least `128 MiB`                         |
+| `chunk_size`  | `256 KiB` | Size of the cached ranges of each object, `64 KiB` to `4 MiB`  |
+| `ttl`         | `1m`      | How long object metadata is trusted before it is checked again |
+| `shards`      | `4`       | In-memory shards; `memory_size` must hold one chunk per shard  |
 
 Smaller chunks waste less on scattered reads; larger ones mean fewer cache
 entries for long scans. Disk blocks and admission by object size are managed

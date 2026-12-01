@@ -1,4 +1,5 @@
 #include "opendal_filesystem.hpp"
+#include "opendal_sections.hpp"
 
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/types/timestamp.hpp"
@@ -29,9 +30,6 @@ static std::mutex g_override_mu;
 static std::unordered_set<std::string> g_override_schemes;
 static thread_local std::string t_last_scheme;
 
-static std::mutex g_config_mu;
-static std::map<std::string, std::map<std::string, std::string>> g_global_config;
-
 static bool SchemeIsOverridden(const std::string &scheme) {
 	std::lock_guard<std::mutex> lk(g_override_mu);
 	return g_override_schemes.find(scheme) != g_override_schemes.end();
@@ -57,20 +55,19 @@ void OpenDalFileSystem::SetOverrideSchemes(const std::string &csv) {
 	g_override_schemes = std::move(set);
 }
 
-void OpenDalFileSystem::SetGlobalConfig(const std::string &section, std::map<std::string, std::string> values) {
-	std::lock_guard<std::mutex> lk(g_config_mu);
-	g_global_config[section] = std::move(values);
-}
-
-static std::map<std::string, std::string> GlobalConfigSnapshot() {
-	std::lock_guard<std::mutex> lk(g_config_mu);
-	std::map<std::string, std::string> result;
-	for (auto &section : g_global_config) {
-		for (auto &entry : section.second) {
-			result[section.first + "." + entry.first] = entry.second;
-		}
+static std::map<std::string, std::string> GlobalOptions(optional_ptr<DatabaseInstance> db) {
+	std::map<std::string, std::string> options;
+	if (!db) {
+		return options;
 	}
-	return result;
+	for (auto &section : OpenDalSections()) {
+		Value value;
+		db->TryGetCurrentSetting(Identifier(section.Setting()), value);
+		ForEachMapEntry(value, [&](const std::string &key, const std::string &entry) {
+			options[section.OptionPrefix() + key] = entry;
+		});
+	}
+	return options;
 }
 
 // ─── Error helper ────────────────────────────────────────────────────────────
@@ -229,10 +226,8 @@ bool OpenDalFileSystem::ParsePublic(const std::string &url, std::string &out_sch
 	return ParseUrl(url, out_scheme, out_authority, out_path);
 }
 
-// Merge a SCOPE-matched secret over global options. Service config is separate;
-// section prefixes (`io.`/`retry.`/`timeout.`/`cache.`) stay intact for Rust.
-// Merge a SCOPE-matched secret into config/options. Returns the matched
-// secret's name, or "" when none matched.
+// Merge a SCOPE-matched secret: `config.` keys into `config`, `<section>.` keys
+// over the global `options`. Returns the matched secret's name, or "" if none.
 static std::string ApplySecret(optional_ptr<ClientContext> context, optional_ptr<DatabaseInstance> db,
                                const std::string &scheme, const std::string &url,
                                std::map<std::string, std::string> &config,
@@ -348,7 +343,7 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 	std::string uri = scheme + "://" + authority;
 
 	std::map<std::string, std::string> config;
-	std::map<std::string, std::string> options = GlobalConfigSnapshot();
+	std::map<std::string, std::string> options = GlobalOptions(db);
 
 	// Merge a SCOPE-matched secret's config (if any). These override any config
 	// OpenDAL parsed from the URI.
@@ -419,9 +414,9 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 		std::string detail = err.message ? std::string(err.message) : std::string("unknown error");
 		ClearError(err);
 		std::string message = "opendal: failed to create operator for '" + uri + "': " + detail;
-		// No secret + build failure is almost always missing service config
-		// (fs 'root', s3 creds/region); point the user at CREATE SECRET.
-		if (secret_name.empty()) {
+		// No secret + a service build failure is almost always missing service
+		// config (fs 'root', s3 creds/region); point the user at CREATE SECRET.
+		if (secret_name.empty() && err.code != OdErrorCode::InvalidOption) {
 			message += "\nhint: no secret is configured for scheme '" + scheme +
 			           "'. Provide required settings via CREATE SECRET (TYPE " + scheme + ", SCOPE '" + uri +
 			           "', config MAP{...}).";

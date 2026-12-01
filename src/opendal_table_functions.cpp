@@ -1,6 +1,7 @@
 #include "opendal_table_functions.hpp"
 
 #include "opendal_filesystem.hpp"
+#include "opendal_sections.hpp"
 
 #include "duckdb/common/error_data.hpp"
 #include "duckdb/common/exception.hpp"
@@ -533,7 +534,7 @@ static void SchemesFunc(ClientContext &, TableFunctionInput &data, DataChunk &ou
 	output.CheckCardinality(count);
 }
 
-// ── opendal_info(path) — descriptor: support, secret, root, capabilities ─────
+// ── opendal_info(path) — descriptor: support, secret, root, capabilities, sections
 struct InfoBindData : public TableFunctionData {
 	OpenDalFileSystem *fs;
 	std::string url;
@@ -556,15 +557,19 @@ static std::string LexicalScheme(const std::string &url) {
 	return scheme;
 }
 
+static LogicalType SectionsType() {
+	return LogicalType::MAP(LogicalType::VARCHAR, SectionOptionsType());
+}
+
 static unique_ptr<FunctionData> InfoBind(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &types,
                                          vector<Identifier> &names) {
 	auto result = make_uniq<InfoBindData>();
 	result->fs = input.info->Cast<OpenDalTableInfo>().fs;
 	result->url = input.inputs[0].GetValue<string>();
-	names = {"scheme", "supported", "secret_name", "usable", "root", "capabilities", "message"};
+	names = {"scheme", "supported", "secret_name", "usable", "root", "capabilities", "message", "sections"};
 	types = {LogicalType::VARCHAR, LogicalType::BOOLEAN, LogicalType::VARCHAR,
 	         LogicalType::BOOLEAN, LogicalType::VARCHAR, LogicalType::MAP(LogicalType::VARCHAR, LogicalType::BOOLEAN),
-	         LogicalType::VARCHAR};
+	         LogicalType::VARCHAR, SectionsType()};
 	return std::move(result);
 }
 
@@ -597,6 +602,27 @@ static Value CapabilitiesMap(OdOperator *op, const std::string &url) {
 	return Value::MAP(LogicalType::VARCHAR, LogicalType::BOOLEAN, std::move(keys), std::move(values));
 }
 
+static Value SectionsMap(OdOperator *op) {
+	vector<Value> names, options;
+	for (idx_t index = 0; index < od_operator_sections_len(op); index++) {
+		OdAppliedSection section = {};
+		if (!od_operator_sections_entry(op, index, &section)) {
+			continue;
+		}
+		vector<Value> keys, values;
+		for (idx_t option_index = 0; option_index < section.options_len; option_index++) {
+			OdOption option = {};
+			if (od_operator_sections_option(op, index, option_index, &option)) {
+				keys.emplace_back(option.key);
+				values.emplace_back(option.value);
+			}
+		}
+		names.emplace_back(section.name);
+		options.push_back(Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(keys), std::move(values)));
+	}
+	return Value::MAP(LogicalType::VARCHAR, SectionOptionsType(), std::move(names), std::move(options));
+}
+
 static void InfoFunc(ClientContext &context, TableFunctionInput &data, DataChunk &output) {
 	auto &state = data.global_state->Cast<InfoGlobalState>();
 	if (state.done) {
@@ -619,6 +645,7 @@ static void InfoFunc(ClientContext &context, TableFunctionInput &data, DataChunk
 	Value root(LogicalType::VARCHAR);
 	Value capabilities(LogicalType::MAP(LogicalType::VARCHAR, LogicalType::BOOLEAN));
 	Value message(LogicalType::VARCHAR);
+	Value sections(SectionsType());
 
 	if (!supported) {
 		message =
@@ -638,10 +665,14 @@ static void InfoFunc(ClientContext &context, TableFunctionInput &data, DataChunk
 			try {
 				auto *op = bind.fs->OperatorForPublic(sc, auth, bind.url, &context);
 				usable = Value::BOOLEAN(true);
+				if (auto *warning = od_operator_warning(op)) {
+					message = Value(warning);
+				}
 				if (auto *rt = od_operator_root(op)) {
 					root = Value(rt);
 				}
 				capabilities = CapabilitiesMap(op, bind.url);
+				sections = SectionsMap(op);
 			} catch (const std::exception &e) {
 				message = Value(ErrorData(e).RawMessage());
 			}
@@ -655,6 +686,7 @@ static void InfoFunc(ClientContext &context, TableFunctionInput &data, DataChunk
 	output.data[4].Append(root);
 	output.data[5].Append(capabilities);
 	output.data[6].Append(message);
+	output.data[7].Append(sections);
 	output.CheckCardinality(1);
 }
 
@@ -729,12 +761,11 @@ void RegisterOpenDalTableFunctions(ExtensionLoader &loader, OpenDalFileSystem *f
 	                  "Lists the URL schemes of the OpenDAL services compiled into this build.",
 	                  "SELECT * FROM opendal_schemes()");
 
-	// opendal_info(path) describes support/secret/operator/capabilities for a URL.
 	TableFunction info_function("opendal_info", {LogicalType::VARCHAR}, InfoFunc, InfoBind, InfoInit);
 	info_function.function_info = info;
 	RegisterDescribed(loader, std::move(info_function), {"path"},
-	                  "Shows how OpenDAL serves a URL: scheme support, matched secret, operator root, and "
-	                  "service capabilities.",
+	                  "Shows how OpenDAL serves a URL: scheme support, matched secret, operator root, "
+	                  "service capabilities, and the option sections in effect.",
 	                  "SELECT * FROM opendal_info('s3://bucket/data/')");
 }
 
