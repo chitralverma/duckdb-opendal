@@ -273,8 +273,6 @@ mod tests {
             .collect())
     }
 
-    /// The rows of the section's table in `docs/configuration.md`, each cell
-    /// without its backticks.
     fn documented_rows(section: Section) -> Vec<Vec<String>> {
         let docs = include_str!("../../../docs/configuration.md");
         let heading = format!("### `{}`", section.parameter.to_str().unwrap());
@@ -295,7 +293,6 @@ mod tests {
             .collect()
     }
 
-    /// The `Default` column of the section's docs table, without `enabled`.
     fn documented_defaults(section: Section) -> AppliedOptions {
         documented_rows(section)
             .into_iter()

@@ -50,8 +50,8 @@ CREATE SECRET warehouse_tuned (
         'write.chunk_size': '8 MiB',
         'concurrent_limit': '16'
     },
-    retry_config MAP{'max_times': '5', 'jitter': 'true'},
-    timeout_config MAP{'operation_timeout': '1m', 'io_timeout': '15s'}
+    retry_config MAP{'max_times': '5', 'max_delay': '30s'},
+    timeout_config MAP{'operation_timeout': '1m', 'io_timeout': '5m'}
 );
 ```
 
@@ -91,8 +91,8 @@ The four cross-service sections have matching global settings. For example:
 
 ```sql
 SET GLOBAL opendal_io_config      = MAP{'read.concurrent':'4','read.chunk_size':'8 MiB'};
-SET GLOBAL opendal_retry_config   = MAP{'max_times':'5','jitter':'true'};
-SET GLOBAL opendal_timeout_config = MAP{'operation_timeout':'1m','io_timeout':'15s'};
+SET GLOBAL opendal_retry_config   = MAP{'max_times':'5','max_delay':'30s'};
+SET GLOBAL opendal_timeout_config = MAP{'operation_timeout':'1m','io_timeout':'5m'};
 SET GLOBAL opendal_cache_config   = MAP{'memory_size':'256 MiB','ttl':'5m'};
 ```
 
@@ -216,15 +216,17 @@ Permanent errors such as "not found" or "access denied" fail immediately.
 
 ### `timeout_config`
 
-| Key                 | Default | Meaning                                                                 |
-| ------------------- | ------- | ----------------------------------------------------------------------- |
-| `enabled`           | unset   | Turn timeouts on or off (see [Secrets](#secrets))                       |
-| `operation_timeout` | `30s`   | Limit for each attempt of a call that moves no data, such as a stat     |
-| `io_timeout`        | `2m`    | Limit for each attempt of one read chunk, uploaded part or listing step |
+| Key                 | Default | Meaning                                                                               |
+| ------------------- | ------- | ------------------------------------------------------------------------------------- |
+| `enabled`           | unset   | Turn timeouts on or off (see [Secrets](#secrets))                                     |
+| `operation_timeout` | `30s`   | Limit for each attempt of a stat, rename or directory creation                        |
+| `io_timeout`        | `2m`    | Limit for each attempt of one read chunk, uploaded part, listing step, delete or copy |
 
-Each retry attempt gets its own timeout, and an attempt that times out is
-retried. `io_timeout` limits a whole read chunk, not each wait for data, so on a
-slow link lower `io.read.chunk_size` or raise `io_timeout`. See the
+`io_timeout` limits a whole call, not each wait for data, and parallel reads
+share the link. On a slow link, raise `io_timeout`, or lower
+`io.read.chunk_size` or `io.read.concurrent`. A copy within one service can be
+one call for the whole object, so for a large copy set `chunk_size` in
+[`opendal_copy`](table-functions.md#opendal_copy) or raise `io_timeout`. See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 
 ### `cache_config`

@@ -118,16 +118,15 @@ The first thing to run when a URL misbehaves:
 
 `sections` shows the options in effect for the URL, after the secret merges
 over the global settings. It maps each section name, such as `retry` or `cache`,
-to that section's keys and values, such as `{max_times=5}`. `io` is always in
-the map. A section that is off is not. A key that is not in the map keeps its
-built-in default, if it has one.
+to that section's keys and values. `io` is always in the map. A section that is
+off is not. A key that is not in the map keeps its built-in default, if it has
+one.
 
 The sections are in a fixed order, the same for every service. From the service
 outwards, each section wraps the sections before it. So `retry`, which comes
-after `timeout`, retries an attempt that timed out, and each attempt gets its
-own timeout. The `read.*` and `write.*` keys of `io` are outside this order:
-they split each file read or write into requests, and each request then passes
-through all sections.
+after `timeout`, retries an attempt that timed out. The `read.*` and `write.*`
+keys of `io` are outside this order: they split each file read or write into
+requests, and each request then passes through all sections.
 
 For example, on an `s3` URL with `opendal_retry_config` set to
 `MAP{'max_times': '5'}`:

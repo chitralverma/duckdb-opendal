@@ -5,7 +5,8 @@
 #
 # Config-agnostic: the secret cases use the `file` scheme, which no test config
 # configures a secret for, so the "no secret" and "with secret" cases are
-# deterministic. The cache case uses `memory`, which needs no secret.
+# deterministic. The cache case uses `memory`, which needs no secret. The
+# retry and timeout cases use an `s3` scope that no test config uses.
 
 require opendal
 
@@ -71,3 +72,61 @@ true	true
 
 statement ok
 RESET opendal_cache_config;
+
+# Retry and timeout are on by default for a remote service, and `enabled` turns
+# them off or on again. opendal_info sends no request.
+statement ok
+CREATE SECRET info_s3 (TYPE s3, SCOPE 's3://info-defaults', config MAP{'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:1','enable_virtual_host_style':'false'});
+
+query I
+SELECT sections FROM opendal_info('s3://info-defaults/a.parquet');
+----
+{timeout={operation_timeout=30s, io_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
+
+statement ok
+SET GLOBAL opendal_retry_config = MAP{'enabled':'false'};
+
+statement ok
+SET GLOBAL opendal_timeout_config = MAP{'enabled':'false'};
+
+query II
+SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
+FROM opendal_info('s3://info-defaults/a.parquet');
+----
+false	false
+
+# A secret turns them on again for its scope.
+statement ok
+CREATE SECRET info_s3_on (
+    TYPE s3, SCOPE 's3://info-defaults/on',
+    config MAP{'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:1','enable_virtual_host_style':'false'},
+    retry_config MAP{'enabled':'true'},
+    timeout_config MAP{'enabled':'true'}
+);
+
+query II
+SELECT sections['retry'], sections['timeout']
+FROM opendal_info('s3://info-defaults/on/a.parquet');
+----
+{max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}	{operation_timeout=30s, io_timeout=2m}
+
+statement ok
+RESET opendal_retry_config;
+
+statement ok
+RESET opendal_timeout_config;
+
+# A secret turns them off for its scope.
+statement ok
+CREATE SECRET info_s3_off (
+    TYPE s3, SCOPE 's3://info-defaults/off',
+    config MAP{'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:1','enable_virtual_host_style':'false'},
+    retry_config MAP{'enabled':'false'},
+    timeout_config MAP{'enabled':'false'}
+);
+
+query II
+SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
+FROM opendal_info('s3://info-defaults/off/a.parquet');
+----
+false	false

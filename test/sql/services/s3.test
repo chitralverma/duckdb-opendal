@@ -19,60 +19,6 @@ set ignore_error_messages
 # (External-object reads live in common/external_read.test, gated on
 # OPENDAL_EXTERNAL_BASE — they run against every externally-seeded service.)
 
-# Retry and timeout are on by default for a remote service.
-query I
-SELECT sections FROM opendal_info('s3://warehouse/svc/defaults.parquet');
-----
-{timeout={operation_timeout=30s, io_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
-
-statement ok
-SET GLOBAL opendal_retry_config = MAP{'enabled':'false'};
-
-statement ok
-SET GLOBAL opendal_timeout_config = MAP{'enabled':'false'};
-
-query II
-SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
-FROM opendal_info('s3://warehouse/svc/defaults.parquet');
-----
-false	false
-
-# A secret turns them on again for its scope.
-statement ok
-CREATE SECRET s3_defaults_on (
-    TYPE s3, SCOPE 's3://warehouse/svc/defaults-on',
-    config MAP{'access_key_id':'{OPENDAL_S3_ACCESS_KEY_ID}','secret_access_key':'{OPENDAL_S3_SECRET_ACCESS_KEY}','region':'{OPENDAL_S3_REGION}','endpoint':'{OPENDAL_S3_ENDPOINT}','enable_virtual_host_style':'false'},
-    retry_config MAP{'enabled':'true'},
-    timeout_config MAP{'enabled':'true'}
-);
-
-query II
-SELECT sections['retry'], sections['timeout']
-FROM opendal_info('s3://warehouse/svc/defaults-on/a.parquet');
-----
-{max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}	{operation_timeout=30s, io_timeout=2m}
-
-statement ok
-RESET opendal_retry_config;
-
-statement ok
-RESET opendal_timeout_config;
-
-# A secret turns them off for its scope.
-statement ok
-CREATE SECRET s3_defaults_off (
-    TYPE s3, SCOPE 's3://warehouse/svc/defaults-off',
-    config MAP{'access_key_id':'{OPENDAL_S3_ACCESS_KEY_ID}','secret_access_key':'{OPENDAL_S3_SECRET_ACCESS_KEY}','region':'{OPENDAL_S3_REGION}','endpoint':'{OPENDAL_S3_ENDPOINT}','enable_virtual_host_style':'false'},
-    retry_config MAP{'enabled':'false'},
-    timeout_config MAP{'enabled':'false'}
-);
-
-query II
-SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
-FROM opendal_info('s3://warehouse/svc/defaults-off/a.parquet');
-----
-false	false
-
 # Overwrite replaces the object's contents. DuckDB writes a temp object then
 # moves it over the target; s3 has no server-side rename, so this exercises the
 # capability-driven copy+delete fallback.
