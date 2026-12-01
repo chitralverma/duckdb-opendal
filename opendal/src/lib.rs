@@ -1175,7 +1175,7 @@ mod tests {
         ] {
             let (op, err) = build(key, value);
             assert!(op.is_null(), "accepted {key}={value}");
-            assert_eq!(err.code as i32, OdErrorCode::InvalidInput as i32);
+            assert_eq!(err.code as i32, OdErrorCode::InvalidOption as i32);
             unsafe { od_string_free(err.message) };
         }
     }

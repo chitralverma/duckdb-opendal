@@ -414,9 +414,9 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 		std::string detail = err.message ? std::string(err.message) : std::string("unknown error");
 		ClearError(err);
 		std::string message = "opendal: failed to create operator for '" + uri + "': " + detail;
-		// No secret + build failure is almost always missing service config
-		// (fs 'root', s3 creds/region); point the user at CREATE SECRET.
-		if (secret_name.empty()) {
+		// No secret + a service build failure is almost always missing service
+		// config (fs 'root', s3 creds/region); point the user at CREATE SECRET.
+		if (secret_name.empty() && err.code != OdErrorCode::InvalidOption) {
 			message += "\nhint: no secret is configured for scheme '" + scheme +
 			           "'. Provide required settings via CREATE SECRET (TYPE " + scheme + ", SCOPE '" + uri +
 			           "', config MAP{...}).";

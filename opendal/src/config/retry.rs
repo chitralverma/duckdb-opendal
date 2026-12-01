@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use opendal::layers::RetryLayer;
 use opendal::Operator;
 
-use super::value::{boolean, float, unknown, usize_value, HumanDuration};
+use super::value::{boolean, float, invalid, unknown, usize_value, HumanDuration};
 use super::{Options, Section};
 
 pub(super) const SECTION: Section = Section {
@@ -28,31 +28,37 @@ pub(crate) struct RetryConfig {
 
 impl RetryConfig {
     pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
+        let section = SECTION.key();
         let mut config = Self::default();
         for (key, value) in values {
             match key.as_str() {
-                "max_times" => config.max_times = Some(usize_value("retry", &key, &value)?),
+                "max_times" => config.max_times = Some(usize_value(section, &key, &value)?),
                 "factor" => {
-                    let factor = float("retry", &key, &value)?;
+                    let factor = float(section, &key, &value)?;
                     if !factor.is_finite() || factor < 1.0 {
-                        return Err(format!(
-                            "invalid retry.factor='{value}': expected a finite number >= 1"
+                        return Err(invalid(
+                            section,
+                            &key,
+                            &value,
+                            "expected a finite number >= 1",
                         ));
                     }
                     config.factor = Some(factor);
                 }
-                "jitter" => config.jitter = boolean("retry", &key, &value)?,
+                "jitter" => config.jitter = boolean(section, &key, &value)?,
                 "min_delay" => {
-                    config.min_delay = Some(HumanDuration::parse("retry", &key, &value)?)
+                    config.min_delay = Some(HumanDuration::parse(section, &key, &value)?)
                 }
                 "max_delay" => {
-                    config.max_delay = Some(HumanDuration::parse("retry", &key, &value)?)
+                    config.max_delay = Some(HumanDuration::parse(section, &key, &value)?)
                 }
-                _ => return Err(unknown("retry", &key)),
+                _ => return Err(unknown(section, &key)),
             }
         }
         if matches!((config.min_delay, config.max_delay), (Some(min), Some(max)) if min > max) {
-            return Err("retry.min_delay must not exceed retry.max_delay".to_string());
+            return Err(format!(
+                "{section}.min_delay must not exceed {section}.max_delay"
+            ));
         }
         Ok(config)
     }

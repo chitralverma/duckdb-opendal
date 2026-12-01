@@ -16,7 +16,9 @@ use opendal_service_foyer::{Foyer, FoyerKey, FoyerValue};
 
 use crate::runtime::block_on;
 
-use super::value::{iec, non_empty_path, positive_usize, unknown, ByteSize, HumanDuration};
+use super::value::{
+    iec, invalid, non_empty_path, positive_usize, unknown, ByteSize, HumanDuration,
+};
 use super::{Options, Section};
 
 pub(super) const SECTION: Section = Section {
@@ -73,45 +75,48 @@ impl Drop for DiskCache {
 
 impl CacheConfig {
     pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
+        let section = SECTION.key();
         let mut config = Self {
             memory_size: ByteSize::from_bytes(iec(256, Prefix::Mebi)),
             disk_path: None,
             disk_size: ByteSize::from_bytes(iec(1, Prefix::Gibi)),
             chunk_size: ByteSize::from_bytes(DEFAULT_CHUNK),
-            ttl: HumanDuration::parse("cache", "ttl", "1m")?,
+            ttl: HumanDuration::parse(section, "ttl", "1m")?,
             shards: NonZeroUsize::new(4).unwrap(),
         };
         for (key, value) in values {
             match key.as_str() {
-                "memory_size" => config.memory_size = ByteSize::parse("cache", &key, &value)?,
+                "memory_size" => config.memory_size = ByteSize::parse(section, &key, &value)?,
                 "disk_path" => config.disk_path = Some(disk_path(&value)?),
-                "disk_size" => config.disk_size = ByteSize::parse("cache", &key, &value)?,
-                "chunk_size" => config.chunk_size = ByteSize::parse("cache", &key, &value)?,
-                "ttl" => config.ttl = HumanDuration::parse("cache", &key, &value)?,
-                "shards" => config.shards = positive_usize("cache", &key, &value)?,
+                "disk_size" => config.disk_size = ByteSize::parse(section, &key, &value)?,
+                "chunk_size" => config.chunk_size = ByteSize::parse(section, &key, &value)?,
+                "ttl" => config.ttl = HumanDuration::parse(section, &key, &value)?,
+                "shards" => config.shards = positive_usize(section, &key, &value)?,
                 "block_size" | "min_file_size" | "max_file_size" => {
                     return Err(format!(
-                        "cache.{key} is no longer supported: the cache stores object \
-                         ranges of cache.chunk_size"
+                        "{section}.{key} is no longer supported: the cache stores object \
+                         ranges of {section}.chunk_size"
                     ))
                 }
-                _ => return Err(unknown("cache", &key)),
+                _ => return Err(unknown(section, &key)),
             }
         }
         let chunk = config.chunk_size.get();
         if !CHUNK_RANGE.contains(&chunk) {
             return Err(format!(
-                "cache.chunk_size must be between {} and {}",
+                "{section}.chunk_size must be between {} and {}",
                 Byte(*CHUNK_RANGE.start() as u64),
                 Byte(*CHUNK_RANGE.end() as u64)
             ));
         }
         if config.memory_size.get() / config.shards < chunk {
-            return Err("cache.memory_size must hold one cache.chunk_size per shard".to_string());
+            return Err(format!(
+                "{section}.memory_size must hold one {section}.chunk_size per shard"
+            ));
         }
         if config.disk_size.get() < MIN_DISK_SIZE {
             return Err(format!(
-                "cache.disk_size must be at least {}",
+                "{section}.disk_size must be at least {}",
                 Byte(MIN_DISK_SIZE as u64)
             ));
         }
@@ -227,12 +232,16 @@ impl CacheConfig {
 }
 
 fn disk_path(value: &str) -> Result<PathBuf, String> {
-    let path = non_empty_path("cache", "disk_path", value)?;
+    let section = SECTION.key();
+    let path = non_empty_path(section, "disk_path", value)?;
     if path.is_absolute() && !path.components().any(|c| c == Component::ParentDir) {
         Ok(path)
     } else {
-        Err(format!(
-            "invalid cache.disk_path='{value}': expected an absolute path without '..'"
+        Err(invalid(
+            section,
+            "disk_path",
+            value,
+            "expected an absolute path without '..'",
         ))
     }
 }

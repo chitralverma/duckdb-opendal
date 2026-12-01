@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use opendal::layers::TimeoutLayer;
 use opendal::Operator;
 
-use super::value::{unknown, HumanDuration};
+use super::value::{invalid, unknown, HumanDuration};
 use super::{Options, Section};
 
 pub(super) const SECTION: Section = Section {
@@ -22,18 +22,17 @@ pub(crate) struct TimeoutConfig {
 
 impl TimeoutConfig {
     pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
+        let section = SECTION.key();
         let mut config = Self::default();
         for (key, value) in values {
-            let parsed = HumanDuration::parse("timeout", &key, &value)?;
+            let parsed = HumanDuration::parse(section, &key, &value)?;
             if parsed.is_zero() {
-                return Err(format!(
-                    "invalid timeout.{key}='{value}': duration must be positive"
-                ));
+                return Err(invalid(section, &key, &value, "duration must be positive"));
             }
             match key.as_str() {
                 "operation_timeout" => config.operation_timeout = Some(parsed),
                 "io_timeout" => config.io_timeout = Some(parsed),
-                _ => return Err(unknown("timeout", &key)),
+                _ => return Err(unknown(section, &key)),
             }
         }
         Ok(config)

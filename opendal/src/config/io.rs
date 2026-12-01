@@ -5,7 +5,7 @@ use human_units::iec::Prefix;
 use opendal::layers::ConcurrentLimitLayer;
 use opendal::Operator;
 
-use super::value::{iec, positive_usize, unknown, ByteSize};
+use super::value::{iec, invalid, positive_usize, unknown, ByteSize};
 use super::{Options, Section};
 
 pub(super) const SECTION: Section = Section {
@@ -19,7 +19,7 @@ const REMOTE_CHUNK: ByteSize = ByteSize::from_bytes(iec(8, Prefix::Mebi));
 
 /// Services served over a network, where per-request latency dominates.
 fn is_remote(scheme: &str) -> bool {
-    !matches!(scheme, "fs" | "memory")
+    !matches!(scheme, "fs" | "file" | "memory")
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,37 +40,34 @@ pub(crate) struct IoConfig {
 
 impl IoConfig {
     pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
+        let section = SECTION.key();
         let mut config = Self::default();
         for (key, value) in values {
             match key.as_str() {
                 "read.concurrent" => {
-                    config.read.concurrent = Some(positive_usize("io", &key, &value)?)
+                    config.read.concurrent = Some(positive_usize(section, &key, &value)?)
                 }
                 "read.chunk_size" => {
-                    let size = ByteSize::parse("io", &key, &value)?;
+                    let size = ByteSize::parse(section, &key, &value)?;
                     if size.get() == 0 {
-                        return Err(
-                            "invalid io.read.chunk_size='0': expected a positive size".to_string()
-                        );
+                        return Err(invalid(section, &key, &value, "expected a positive size"));
                     }
                     config.read.chunk_size = Some(size);
                 }
                 "write.concurrent" => {
-                    config.write.concurrent = Some(positive_usize("io", &key, &value)?)
+                    config.write.concurrent = Some(positive_usize(section, &key, &value)?)
                 }
                 "write.chunk_size" => {
-                    let size = ByteSize::parse("io", &key, &value)?;
+                    let size = ByteSize::parse(section, &key, &value)?;
                     if size.get() == 0 {
-                        return Err(
-                            "invalid io.write.chunk_size='0': expected a positive size".to_string()
-                        );
+                        return Err(invalid(section, &key, &value, "expected a positive size"));
                     }
                     config.write.chunk_size = Some(size);
                 }
                 "concurrent_limit" => {
-                    config.concurrent_limit = Some(positive_usize("io", &key, &value)?)
+                    config.concurrent_limit = Some(positive_usize(section, &key, &value)?)
                 }
-                _ => return Err(unknown("io", &key)),
+                _ => return Err(unknown(section, &key)),
             }
         }
         Ok(config)
@@ -160,7 +157,7 @@ mod tests {
 
     #[test]
     fn local_services_keep_opendal_defaults() {
-        for scheme in ["fs", "memory"] {
+        for scheme in ["fs", "file", "memory"] {
             let io = parsed(&[]).with_service_defaults(scheme);
             assert!(io.read.concurrent.is_none(), "{scheme}");
             assert!(io.read_chunk().is_none(), "{scheme}");

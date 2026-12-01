@@ -168,7 +168,7 @@ pub(crate) fn unknown(section: &str, key: &str) -> String {
     format!("unknown OpenDAL option '{section}.{key}'")
 }
 
-fn invalid(section: &str, key: &str, value: &str, expected: &str) -> String {
+pub(crate) fn invalid(section: &str, key: &str, value: &str, expected: &str) -> String {
     format!("invalid {section}.{key}='{value}': {expected}")
 }
 

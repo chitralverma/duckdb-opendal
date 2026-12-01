@@ -118,7 +118,7 @@ pub unsafe extern "C" fn od_operator_new(
         let config = match OperatorConfig::parse(options, cache_namespace) {
             Ok(config) => config,
             Err(msg) => {
-                set_error(err, OdErrorCode::InvalidInput, msg);
+                set_error(err, OdErrorCode::InvalidOption, msg);
                 return std::ptr::null_mut();
             }
         };

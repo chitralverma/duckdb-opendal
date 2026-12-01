@@ -115,16 +115,14 @@ the result for a URL.
 There is no global `config`: service keys mean different things per service.
 
 Changing a setting or secret affects operations started afterwards; files
-already open keep the configuration they were opened with. The connection to
-each service is built on first use and kept, so a global changed later only
-reaches services not used yet. To apply it everywhere, drop the cached
-connections (this also empties the `memory` service, which lives inside its
-connection):
+already open keep the configuration they were opened with. Each distinct
+configuration gets its own connection to the service, built on first use and
+kept. A `memory` store lives inside its connection, so `memory://` URLs see a
+different store after a change, and the old one again when you change back.
 
-```sql
-SET GLOBAL opendal_retry_config = MAP{'max_times': '8'};
-PRAGMA opendal_reset_operators;
-```
+`PRAGMA opendal_reset_operators` drops the kept connections, so the next use
+builds them again. Use it, for example, after credentials change outside DuckDB.
+It also empties the `memory` service.
 
 The extension runs OpenDAL on its own thread pool. Its size follows DuckDB's
 `async_threads` setting when that is set in the configuration the database was
@@ -180,10 +178,10 @@ Durations accept plain seconds or `ns`, `μs`, `ms`, `s`, `m`, `h`, `d`.
 | `write.chunk_size` | Size of each uploaded part         | Services impose their own minimums           |
 | `concurrent_limit` | Ceiling on in-flight requests      | Applies across all operations                |
 
-Remote services (everything except `fs` and `memory`) default to concurrent,
-prefetching reads and concurrent multipart uploads, since each request costs a
-network round trip. `fs` and `memory` keep OpenDAL's own defaults. Any value you
-set wins over these defaults.
+Remote services (everything except `fs`, its alias `file`, and `memory`)
+default to concurrent, prefetching reads and concurrent multipart uploads, since
+each request costs a network round trip. The local services keep OpenDAL's own
+defaults. Any value you set wins over these defaults.
 
 `read.concurrent` and `write.concurrent` control fan-out *within* a single read
 or write; `concurrent_limit` caps the operator as a whole. Set the ceiling for

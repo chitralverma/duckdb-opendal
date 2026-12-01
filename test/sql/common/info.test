@@ -24,6 +24,19 @@ FROM opendal_info('file:///tmp/probe.parquet');
 ----
 file	true	false	true
 
+# A bad option is not a missing secret: no CREATE SECRET hint.
+statement ok
+SET GLOBAL opendal_retry_config = MAP{'max_times':'banana'};
+
+query II
+SELECT message LIKE '%invalid retry.max_times=%', message LIKE '%CREATE SECRET%'
+FROM opendal_info('file:///tmp/probe.parquet');
+----
+true	false
+
+statement ok
+RESET opendal_retry_config;
+
 # Configure a secret -> the descriptor reports it by name, the operator becomes
 # usable, and its capability set is exposed.
 statement ok

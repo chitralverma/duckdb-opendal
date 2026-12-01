@@ -21,6 +21,8 @@ pub enum OdErrorCode {
     InvalidInput = 6,
     Unsupported = 7,
     Unexpected = 8,
+    /// A `<section>.<key>` option of the extension is invalid.
+    InvalidOption = 9,
     /// A Rust panic was caught at the FFI boundary.
     Panic = 98,
     /// Anything not otherwise categorized.
