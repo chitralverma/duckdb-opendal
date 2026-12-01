@@ -10,13 +10,11 @@ namespace duckdb {
 
 struct OpenDalSection {
 	std::string name;
+	std::string secret_parameter;
 	std::string description;
 
-	std::string SecretParameter() const {
-		return name + "_config";
-	}
 	std::string Setting() const {
-		return "opendal_" + SecretParameter();
+		return "opendal_" + secret_parameter;
 	}
 	std::string OptionPrefix() const {
 		return name + ".";
@@ -29,7 +27,7 @@ inline const std::vector<OpenDalSection> &OpenDalSections() {
 		for (size_t index = 0; index < od_sections_len(); index++) {
 			OdSection section = {};
 			if (od_sections_entry(index, &section)) {
-				result.push_back({section.name, section.description});
+				result.push_back({section.name, section.parameter, section.description});
 			}
 		}
 		return result;
@@ -37,7 +35,10 @@ inline const std::vector<OpenDalSection> &OpenDalSections() {
 	return sections;
 }
 
-// Call `emit(key, value)` for each entry of a MAP(VARCHAR, VARCHAR) value.
+inline LogicalType SectionOptionsType() {
+	return LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR);
+}
+
 template <class EMIT>
 void ForEachMapEntry(const Value &map, EMIT &&emit) {
 	if (map.IsNull()) {

@@ -21,6 +21,7 @@ use super::{Options, Section};
 
 pub(super) const SECTION: Section = Section {
     name: c"cache",
+    parameter: c"cache_config",
     description: c"Global OpenDAL data-cache options.",
 };
 

@@ -618,26 +618,40 @@ mod tests {
 
     #[test]
     fn exports_the_section_list() {
-        let sections: Vec<(String, String)> = (0..od_sections_len())
-            .map(|index| {
-                let mut section = OdSection {
-                    name: std::ptr::null(),
-                    description: std::ptr::null(),
-                };
-                assert_eq!(unsafe { od_sections_entry(index, &mut section) }, 1);
-                let text = |p| unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
-                (text(section.name), text(section.description))
-            })
-            .collect();
-        let names: Vec<&str> = sections.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["io", "retry", "timeout", "cache"]);
-        assert!(sections
-            .iter()
-            .all(|(_, description)| !description.is_empty()));
-        let mut section = OdSection {
+        let empty = || OdSection {
             name: std::ptr::null(),
+            parameter: std::ptr::null(),
             description: std::ptr::null(),
         };
+        let text = |p| unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string();
+        let sections: Vec<(String, String, String)> = (0..od_sections_len())
+            .map(|index| {
+                let mut section = empty();
+                assert_eq!(unsafe { od_sections_entry(index, &mut section) }, 1);
+                (
+                    text(section.name),
+                    text(section.parameter),
+                    text(section.description),
+                )
+            })
+            .collect();
+        let names: Vec<(&str, &str)> = sections
+            .iter()
+            .map(|(name, parameter, _)| (name.as_str(), parameter.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("io", "io_config"),
+                ("retry", "retry_config"),
+                ("timeout", "timeout_config"),
+                ("cache", "cache_config"),
+            ]
+        );
+        assert!(sections
+            .iter()
+            .all(|(_, _, description)| !description.is_empty()));
+        let mut section = empty();
         assert_eq!(
             unsafe { od_sections_entry(sections.len(), &mut section) },
             0

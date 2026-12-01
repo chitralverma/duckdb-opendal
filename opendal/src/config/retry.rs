@@ -8,6 +8,7 @@ use super::{Options, Section};
 
 pub(super) const SECTION: Section = Section {
     name: c"retry",
+    parameter: c"retry_config",
     description: c"Global OpenDAL retry options.",
 };
 

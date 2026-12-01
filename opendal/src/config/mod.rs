@@ -16,16 +16,17 @@ pub(crate) use value::iec;
 
 use value::boolean;
 
-/// An option section: the `<name>_config` secret parameter, the
-/// `opendal_<name>_config` setting and the `<name>.` option prefix.
+/// An option section: the `<name>.` option prefix, the secret `parameter` and
+/// the `opendal_<parameter>` setting.
 #[derive(Clone, Copy)]
 pub(crate) struct Section {
     pub(crate) name: &'static CStr,
+    pub(crate) parameter: &'static CStr,
     pub(crate) description: &'static CStr,
 }
 
 impl Section {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         self.name.to_str().unwrap_or_default()
     }
 }

@@ -10,6 +10,7 @@ use super::{Options, Section};
 
 pub(super) const SECTION: Section = Section {
     name: c"io",
+    parameter: c"io_config",
     description: c"Global OpenDAL reader/writer options.",
 };
 

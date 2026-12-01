@@ -56,7 +56,9 @@ CREATE SECRET warehouse_tuned (
 ```
 
 All values are strings. `retry_config`, `timeout_config` and `cache_config`
-also take the key `enabled`: `true`, `false`, `1` or `0`.
+also take the key `enabled`: `true`, `false`, `1` or `0`. These rules apply to
+a section after the secret merges over the
+[global setting](#global-defaults):
 
 - A section runs when it sets a key. `enabled = true` alone turns it on with
   its defaults.

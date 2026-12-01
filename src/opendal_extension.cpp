@@ -135,9 +135,9 @@ static void LoadInternal(ExtensionLoader &loader) {
 	    LogicalType::VARCHAR, Value(""), SetOverrideSchemesSetting);
 
 	// Operators read these settings by name when they are built (see GlobalOptions).
-	auto map_type = LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR);
 	for (auto &section : OpenDalSections()) {
-		ExtensionOption option(section.description, map_type, nullptr, Value(), SetScope::GLOBAL, false, false);
+		ExtensionOption option(section.description, SectionOptionsType(), nullptr, Value(), SetScope::GLOBAL, false,
+		                       false);
 		option.supports_session = false;
 		db.config.AddExtensionOption(Identifier(section.Setting()), std::move(option));
 	}

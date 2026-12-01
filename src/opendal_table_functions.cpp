@@ -1,6 +1,7 @@
 #include "opendal_table_functions.hpp"
 
 #include "opendal_filesystem.hpp"
+#include "opendal_sections.hpp"
 
 #include "duckdb/common/error_data.hpp"
 #include "duckdb/common/exception.hpp"
@@ -554,10 +555,6 @@ static std::string LexicalScheme(const std::string &url) {
 	std::transform(scheme.begin(), scheme.end(), scheme.begin(),
 	               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 	return scheme;
-}
-
-static LogicalType SectionOptionsType() {
-	return LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR);
 }
 
 static LogicalType SectionsType() {

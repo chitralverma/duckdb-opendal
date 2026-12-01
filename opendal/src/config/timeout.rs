@@ -8,6 +8,7 @@ use super::{Options, Section};
 
 pub(super) const SECTION: Section = Section {
     name: c"timeout",
+    parameter: c"timeout_config",
     description: c"Global OpenDAL timeout options.",
 };
 

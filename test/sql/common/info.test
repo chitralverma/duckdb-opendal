@@ -3,8 +3,9 @@
 # group: [common]
 
 #
-# Config-agnostic: uses the `file` scheme, which no test config configures a
-# secret for, so the "no secret" and "with secret" cases are deterministic.
+# Config-agnostic: the secret cases use the `file` scheme, which no test config
+# configures a secret for, so the "no secret" and "with secret" cases are
+# deterministic. The cache case uses `memory`, which needs no secret.
 
 require opendal
 

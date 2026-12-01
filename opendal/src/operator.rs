@@ -224,11 +224,13 @@ pub unsafe extern "C" fn od_operator_root(op: *const OdOperator) -> *const c_cha
     .unwrap_or(std::ptr::null())
 }
 
-/// One option section: `name` (e.g. "retry") and the description of its
-/// global setting. Both are static; do NOT free.
+/// One option section: `name` (e.g. "retry"), its secret `parameter` (e.g.
+/// "retry_config") and the description of its global setting. All are static;
+/// do NOT free.
 #[repr(C)]
 pub struct OdSection {
     pub name: *const c_char,
+    pub parameter: *const c_char,
     pub description: *const c_char,
 }
 
@@ -249,6 +251,7 @@ pub unsafe extern "C" fn od_sections_entry(index: usize, out: *mut OdSection) ->
         match (SECTIONS.get(index), out.is_null()) {
             (Some(section), false) => {
                 (*out).name = section.name.as_ptr();
+                (*out).parameter = section.parameter.as_ptr();
                 (*out).description = section.description.as_ptr();
                 1
             }
@@ -351,9 +354,13 @@ pub unsafe extern "C" fn od_operator_sections_option(
 /// Reject the option keys that `OperatorRegistry::load` turns into layers and contexts.
 fn registry_key_error(key: &str) -> Option<String> {
     let reason = if key == "layers" || key.starts_with("layer.") {
-        "use retry_config, timeout_config, io_config or cache_config"
+        let parameters: Vec<&str> = SECTIONS
+            .iter()
+            .map(|section| section.parameter.to_str().unwrap_or_default())
+            .collect();
+        format!("use one of {}", parameters.join(", "))
     } else if key.starts_with("context.") {
-        "config takes service settings only"
+        "config takes service settings only".to_string()
     } else {
         return None;
     };

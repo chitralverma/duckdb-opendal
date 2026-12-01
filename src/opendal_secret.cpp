@@ -28,7 +28,7 @@ static unique_ptr<BaseSecret> CreateOpenDalSecret(ClientContext &, CreateSecretI
 	secret->secret_map[Identifier("__scheme")] = Value(input.type.GetIdentifierName());
 	CopyMap(input, *secret, "config", "config.");
 	for (auto &section : OpenDalSections()) {
-		CopyMap(input, *secret, section.SecretParameter(), section.OptionPrefix());
+		CopyMap(input, *secret, section.secret_parameter, section.OptionPrefix());
 	}
 	return std::move(secret);
 }
@@ -59,10 +59,9 @@ static void RegisterOneService(ExtensionLoader &loader, const std::string &schem
 	fn.provider = "config";
 	fn.function = CreateOpenDalSecret;
 
-	auto map_type = LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR);
-	fn.named_parameters["config"] = map_type;
+	fn.named_parameters["config"] = SectionOptionsType();
 	for (auto &section : OpenDalSections()) {
-		fn.named_parameters[Identifier(section.SecretParameter())] = map_type;
+		fn.named_parameters[Identifier(section.secret_parameter)] = SectionOptionsType();
 	}
 
 	loader.GetDatabaseInstance().GetSecretManager().RegisterSecretFunction(std::move(fn),
