@@ -122,6 +122,10 @@ fn parse_bytes(value: &str) -> Option<u64> {
 pub(crate) struct HumanDuration(Duration);
 
 impl HumanDuration {
+    pub(crate) const fn new(duration: Duration) -> Self {
+        Self(duration)
+    }
+
     pub(crate) fn parse(section: &str, key: &str, value: &str) -> Result<Self, String> {
         value
             .parse::<human_units::Duration>()

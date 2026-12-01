@@ -711,8 +711,10 @@ mod tests {
                 })
                 .collect();
         let expected: Vec<(&str, Vec<(&str, &str)>)> = vec![
-            ("retry", vec![("max_times", "5")]),
-            ("timeout", vec![("io_timeout", "15s")]),
+            (
+                "timeout",
+                vec![("operation_timeout", "30s"), ("io_timeout", "15s")],
+            ),
             (
                 "io",
                 vec![
@@ -720,6 +722,16 @@ mod tests {
                     ("read.chunk_size", "8 MiB"),
                     ("write.concurrent", "4"),
                     ("concurrent_limit", "8"),
+                ],
+            ),
+            (
+                "retry",
+                vec![
+                    ("max_times", "5"),
+                    ("factor", "4"),
+                    ("jitter", "true"),
+                    ("min_delay", "100ms"),
+                    ("max_delay", "10s"),
                 ],
             ),
             (

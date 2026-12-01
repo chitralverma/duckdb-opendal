@@ -18,6 +18,11 @@ Configuration (env):
   PROXY_FAIL_PREFIX     optional path prefix whose multipart completion (a POST
                         with uploadId) fails with a 500, so a test can prove an
                         aborted upload leaves nothing behind
+  PROXY_LOST_REPLY_PREFIX
+                        optional path prefix where the proxy forwards each PUT,
+                        but answers the first PUT to each URL with a 503 and
+                        counts it as LOST, so a test can prove a retried write
+                        stores its data once. /__counts/reset forgets the URLs
 """
 
 import os
@@ -32,9 +37,11 @@ UPSTREAM_PORT = int(os.environ["PROXY_UPSTREAM_PORT"])
 BIND_HOST = os.environ.get("PROXY_BIND_HOST", "127.0.0.1")
 BIND_PORT = int(os.environ["PROXY_BIND_PORT"])
 FAIL_PREFIX = os.environ.get("PROXY_FAIL_PREFIX")
+LOST_REPLY_PREFIX = os.environ.get("PROXY_LOST_REPLY_PREFIX")
 
 COUNTS = Counter()
 COUNTS_LOCK = threading.Lock()
+LOST_REPLY_URLS = set()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,6 +66,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "GET":
                 with COUNTS_LOCK:
                     COUNTS.clear()
+                    LOST_REPLY_URLS.clear()
             body = b"none,0\n"
         else:
             with COUNTS_LOCK:
@@ -81,7 +89,17 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_PUT(self):
-        self.proxy()
+        self.proxy(lose_reply=self.first_put_to_url())
+
+    def first_put_to_url(self):
+        if not LOST_REPLY_PREFIX or not self.path.startswith(LOST_REPLY_PREFIX):
+            return False
+        with COUNTS_LOCK:
+            if self.path in LOST_REPLY_URLS:
+                return False
+            LOST_REPLY_URLS.add(self.path)
+            COUNTS["LOST"] += 1
+            return True
 
     def do_POST(self):
         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
@@ -89,21 +107,24 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if length:
                 self.rfile.read(length)
-            body = b"<Error><Code>InternalError</Code><Message>forced completion failure</Message></Error>"
-            self.send_response(500)
-            self.send_header("Content-Type", "application/xml")
-            self.send_header("Connection", "close")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            self.close_connection = True
+            self.fail(500, "InternalError", "forced completion failure")
             return
         self.proxy()
+
+    def fail(self, status, code, message):
+        body = f"<Error><Code>{code}</Code><Message>{message}</Message></Error>".encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/xml")
+        self.send_header("Connection", "close")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
 
     def do_DELETE(self):
         self.proxy()
 
-    def proxy(self):
+    def proxy(self, lose_reply=False):
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length) if length else None
         headers = {key: value for key, value in self.headers.items() if key.lower() != "connection"}
@@ -117,6 +138,9 @@ class Handler(BaseHTTPRequestHandler):
                 kind = (response.getheader("Content-Type") or "").split(";")[0].strip()
                 if self.command == "GET" and not kind.endswith(("json", "xml")):
                     COUNTS["GET_BYTES"] += len(payload)
+            if lose_reply:
+                self.fail(503, "ServiceUnavailable", "lost reply")
+                return
             self.send_response(response.status, response.reason)
             for key, value in response.getheaders():
                 if key.lower() not in {

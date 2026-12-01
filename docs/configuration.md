@@ -62,6 +62,8 @@ a section after the secret merges over the
 
 - Without `enabled`, any key turns the section on. For example,
   `cache_config MAP{'memory_size': '1 GiB'}` turns the cache on.
+- `retry_config` and `timeout_config` are on for
+  [remote services](#option-reference) even without a key.
 - `enabled = true` alone turns the section on with its defaults.
 - `enabled = false` turns the section off. Its other keys are still checked, so
   a bad value is still an error.
@@ -172,6 +174,9 @@ Durations accept plain seconds or `ns`, `μs`, `ms`, `s`, `m`, `h`, `d`.
 
 ## Option reference
 
+Some defaults apply only to remote services: every service except `fs`, its
+alias `file`, and `memory`.
+
 ### `io_config`
 
 | Key                | Meaning                            | Notes                                        |
@@ -182,10 +187,10 @@ Durations accept plain seconds or `ns`, `μs`, `ms`, `s`, `m`, `h`, `d`.
 | `write.chunk_size` | Size of each uploaded part         | Services impose their own minimums           |
 | `concurrent_limit` | Ceiling on in-flight requests      | Applies across all operations                |
 
-Remote services (everything except `fs`, its alias `file`, and `memory`)
-default to concurrent, prefetching reads and concurrent multipart uploads, since
-each request costs a network round trip. The local services keep OpenDAL's own
-defaults. Any value you set wins over these defaults.
+Remote services default to concurrent, prefetching reads and concurrent
+multipart uploads, since each request costs a network round trip. The local
+services keep OpenDAL's own defaults. Any value you set wins over these
+defaults.
 
 `read.concurrent` and `write.concurrent` control fan-out *within* a single read
 or write; `concurrent_limit` caps the operator as a whole. Set the ceiling for
@@ -197,25 +202,30 @@ selective reads.
 
 ### `retry_config`
 
-| Key         | Meaning                                          |
-| ----------- | ------------------------------------------------ |
-| `enabled`   | Turn retries on or off (see [Secrets](#secrets)) |
-| `max_times` | Maximum attempts after a failure                 |
-| `factor`    | Backoff multiplier                               |
-| `jitter`    | Randomise backoff (`true`)                       |
-| `min_delay` | Shortest backoff                                 |
-| `max_delay` | Longest backoff                                  |
+| Key         | Default | Meaning                                          |
+| ----------- | ------- | ------------------------------------------------ |
+| `enabled`   | unset   | Turn retries on or off (see [Secrets](#secrets)) |
+| `max_times` | `3`     | Maximum attempts after a failure                 |
+| `factor`    | `4`     | Backoff multiplier                               |
+| `jitter`    | `true`  | Randomise backoff                                |
+| `min_delay` | `100ms` | Shortest backoff                                 |
+| `max_delay` | `10s`   | Longest backoff                                  |
 
-Retries cover transient failures (throttling, connection resets). Permanent
-errors such as "not found" or "access denied" fail immediately.
+Retries cover transient failures (throttling, connection resets, timeouts).
+Permanent errors such as "not found" or "access denied" fail immediately.
 
 ### `timeout_config`
 
-| Key                 | Meaning                                           |
-| ------------------- | ------------------------------------------------- |
-| `enabled`           | Turn timeouts on or off (see [Secrets](#secrets)) |
-| `operation_timeout` | Budget for a whole operation                      |
-| `io_timeout`        | Budget for a single chunk of data in flight       |
+| Key                 | Default | Meaning                                                                 |
+| ------------------- | ------- | ----------------------------------------------------------------------- |
+| `enabled`           | unset   | Turn timeouts on or off (see [Secrets](#secrets))                       |
+| `operation_timeout` | `30s`   | Limit for each attempt of a call that moves no data, such as a stat     |
+| `io_timeout`        | `2m`    | Limit for each attempt of one read chunk, uploaded part or listing step |
+
+Each retry attempt gets its own timeout, and an attempt that times out is
+retried. `io_timeout` limits a whole read chunk, not each wait for data, so on a
+slow link lower `io.read.chunk_size` or raise `io_timeout`. See the
+[differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 
 ### `cache_config`
 

@@ -31,7 +31,7 @@ pub(super) const SECTION: Section = Section {
 const REMOTE_CHUNK: ByteSize = ByteSize::from_bytes(iec(8, Prefix::Mebi));
 
 /// Services served over a network, where per-request latency dominates.
-fn is_remote(service: &str) -> bool {
+pub(super) fn is_remote(service: &str) -> bool {
     !matches!(service, "fs" | "memory")
 }
 

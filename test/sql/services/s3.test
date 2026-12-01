@@ -19,6 +19,60 @@ set ignore_error_messages
 # (External-object reads live in common/external_read.test, gated on
 # OPENDAL_EXTERNAL_BASE — they run against every externally-seeded service.)
 
+# Retry and timeout are on by default for a remote service.
+query I
+SELECT sections FROM opendal_info('s3://warehouse/svc/defaults.parquet');
+----
+{timeout={operation_timeout=30s, io_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
+
+statement ok
+SET GLOBAL opendal_retry_config = MAP{'enabled':'false'};
+
+statement ok
+SET GLOBAL opendal_timeout_config = MAP{'enabled':'false'};
+
+query II
+SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
+FROM opendal_info('s3://warehouse/svc/defaults.parquet');
+----
+false	false
+
+# A secret turns them on again for its scope.
+statement ok
+CREATE SECRET s3_defaults_on (
+    TYPE s3, SCOPE 's3://warehouse/svc/defaults-on',
+    config MAP{'access_key_id':'{OPENDAL_S3_ACCESS_KEY_ID}','secret_access_key':'{OPENDAL_S3_SECRET_ACCESS_KEY}','region':'{OPENDAL_S3_REGION}','endpoint':'{OPENDAL_S3_ENDPOINT}','enable_virtual_host_style':'false'},
+    retry_config MAP{'enabled':'true'},
+    timeout_config MAP{'enabled':'true'}
+);
+
+query II
+SELECT sections['retry'], sections['timeout']
+FROM opendal_info('s3://warehouse/svc/defaults-on/a.parquet');
+----
+{max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}	{operation_timeout=30s, io_timeout=2m}
+
+statement ok
+RESET opendal_retry_config;
+
+statement ok
+RESET opendal_timeout_config;
+
+# A secret turns them off for its scope.
+statement ok
+CREATE SECRET s3_defaults_off (
+    TYPE s3, SCOPE 's3://warehouse/svc/defaults-off',
+    config MAP{'access_key_id':'{OPENDAL_S3_ACCESS_KEY_ID}','secret_access_key':'{OPENDAL_S3_SECRET_ACCESS_KEY}','region':'{OPENDAL_S3_REGION}','endpoint':'{OPENDAL_S3_ENDPOINT}','enable_virtual_host_style':'false'},
+    retry_config MAP{'enabled':'false'},
+    timeout_config MAP{'enabled':'false'}
+);
+
+query II
+SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
+FROM opendal_info('s3://warehouse/svc/defaults-off/a.parquet');
+----
+false	false
+
 # Overwrite replaces the object's contents. DuckDB writes a temp object then
 # moves it over the target; s3 has no server-side rename, so this exercises the
 # capability-driven copy+delete fallback.
@@ -250,6 +304,53 @@ query I
 SELECT count(*) FROM glob('s3://warehouse/counted/parts/**/*.parquet');
 ----
 1
+
+# Under lost-reply/ the proxy stores each PUT, but answers the first PUT to
+# each URL with a 503. Each part upload and each copy is then retried, and the
+# object holds its data once. The write has 2 parts: each failed part uses one
+# retry of the writer call that collects it.
+statement ok
+CREATE SECRET s3_lost_reply (
+    TYPE s3, SCOPE 's3://warehouse/lost-reply',
+    config MAP{'access_key_id':'{OPENDAL_S3_ACCESS_KEY_ID}','secret_access_key':'{OPENDAL_S3_SECRET_ACCESS_KEY}','region':'{OPENDAL_S3_REGION}','endpoint':'{OPENDAL_PROXY}','enable_virtual_host_style':'false'},
+    io_config MAP{'write.chunk_size':'5 MiB'}
+);
+
+statement ok
+SELECT proxy_reset();
+
+statement ok
+COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(15000))
+TO 's3://warehouse/lost-reply/data.csv' (FORMAT csv);
+
+query I
+SELECT proxy_count('LOST') >= 2;
+----
+true
+
+query II
+SELECT count(*), sum(id) FROM read_csv('s3://warehouse/lost-reply/data.csv');
+----
+15000	112492500
+
+statement ok
+SELECT proxy_reset();
+
+query I
+SELECT bytes_copied > 0
+FROM opendal_copy('s3://warehouse/lost-reply/data.csv', 's3://warehouse/lost-reply/copy.csv');
+----
+true
+
+query I
+SELECT proxy_count('LOST') > 0;
+----
+true
+
+query II
+SELECT count(*), sum(id) FROM read_csv('s3://warehouse/lost-reply/copy.csv');
+----
+15000	112492500
 
 statement ok
 SET opendal_override_schemes = '';

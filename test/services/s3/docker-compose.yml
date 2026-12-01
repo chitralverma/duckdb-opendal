@@ -47,8 +47,8 @@ services:
         fi
         echo 'FINISHED SETTING UP MINIO'
 
-  # Counts requests (see ../proxy.py) and fails multipart completion under
-  # abort-test/.
+  # Counts requests (see ../proxy.py), fails multipart completion under
+  # abort-test/, and loses the first reply to each PUT under lost-reply/.
   proxy:
     image: python:3.12-alpine
     depends_on:
@@ -64,6 +64,7 @@ services:
       PROXY_BIND_HOST: "0.0.0.0"
       PROXY_BIND_PORT: "9101"
       PROXY_FAIL_PREFIX: /warehouse/abort-test/
+      PROXY_LOST_REPLY_PREFIX: /warehouse/lost-reply/
     command: ["python3", "/app/proxy.py"]
     healthcheck:
       test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 9101), 2)"]
