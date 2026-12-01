@@ -31,8 +31,8 @@ pub(super) const SECTION: Section = Section {
 const REMOTE_CHUNK: ByteSize = ByteSize::from_bytes(iec(8, Prefix::Mebi));
 
 /// Services served over a network, where per-request latency dominates.
-fn is_remote(scheme: &str) -> bool {
-    !matches!(scheme, "fs" | "file" | "memory")
+fn is_remote(service: &str) -> bool {
+    !matches!(service, "fs" | "memory")
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -91,14 +91,14 @@ impl IoConfig {
     /// concurrent chunks and writes upload parts concurrently; local and
     /// in-memory services keep OpenDAL's own defaults. Explicit user settings
     /// always win.
-    pub(crate) fn with_service_defaults(mut self, scheme: &str) -> Self {
+    pub(crate) fn with_service_defaults(mut self, service: &str) -> Self {
         const REMOTE_CONCURRENT: usize = 4;
-        if !is_remote(scheme) {
+        if !is_remote(service) {
             return self;
         }
         // R2 rejects multipart uploads whose non-trailing parts differ in size,
         // and OpenDAL only cuts equal parts when a chunk size is set.
-        if scheme == "r2" && self.write.chunk_size.is_none() {
+        if service == "r2" && self.write.chunk_size.is_none() {
             self.write.chunk_size = Some(REMOTE_CHUNK);
         }
         let concurrent = NonZeroUsize::new(REMOTE_CONCURRENT);
@@ -170,11 +170,11 @@ mod tests {
 
     #[test]
     fn local_services_keep_opendal_defaults() {
-        for scheme in ["fs", "file", "memory"] {
-            let io = parsed(&[]).with_service_defaults(scheme);
-            assert!(io.read.concurrent.is_none(), "{scheme}");
-            assert!(io.read_chunk().is_none(), "{scheme}");
-            assert!(io.write.concurrent.is_none(), "{scheme}");
+        for service in ["fs", "memory"] {
+            let io = parsed(&[]).with_service_defaults(service);
+            assert!(io.read.concurrent.is_none(), "{service}");
+            assert!(io.read_chunk().is_none(), "{service}");
+            assert!(io.write.concurrent.is_none(), "{service}");
         }
     }
 

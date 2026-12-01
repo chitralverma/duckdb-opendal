@@ -72,7 +72,7 @@ impl ByteSize {
     }
 }
 
-// Not `Byte`'s display: it zero-pads raw byte counts of 10 or more digits.
+// Not `Byte`'s display: human-units 0.6.0 prints 10-digit numbers with a leading zero.
 impl Display for ByteSize {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut value = self.0;

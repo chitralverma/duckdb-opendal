@@ -145,7 +145,7 @@ pub unsafe extern "C" fn od_operator_new(
 
         match Operator::from_uri(parsed) {
             Ok(op) => {
-                let applied = config.apply_layers(op, &scheme);
+                let applied = config.apply_layers(op);
                 let op = applied.op;
                 let info = op.info();
                 let cap = info.capability();

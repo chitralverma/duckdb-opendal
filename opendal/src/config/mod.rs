@@ -155,7 +155,8 @@ impl OperatorConfig {
         })
     }
 
-    pub(crate) fn apply_layers(&self, mut op: Operator, scheme: &str) -> AppliedConfig {
+    pub(crate) fn apply_layers(&self, mut op: Operator) -> AppliedConfig {
+        let service = op.info().scheme();
         let mut sections = Vec::new();
         let mut applied = |section: Section, options: Options| {
             sections.push(AppliedSection {
@@ -173,7 +174,7 @@ impl OperatorConfig {
             op = config.apply(op, &mut options);
             applied(timeout::SECTION, options);
         }
-        let io = self.io.with_service_defaults(scheme);
+        let io = self.io.with_service_defaults(service);
         let mut options = Options::default();
         op = io.apply(op, &mut options);
         applied(io::SECTION, options);
@@ -218,7 +219,7 @@ mod tests {
         let config = OperatorConfig::parse(values(options), None)?;
         let op = Operator::new(opendal::services::Memory::default()).unwrap();
         Ok(config
-            .apply_layers(op, "memory")
+            .apply_layers(op)
             .sections
             .iter()
             .map(|section| section.name.to_str().unwrap().to_string())
@@ -332,12 +333,20 @@ mod tests {
         let config =
             OperatorConfig::parse(values(&[("cache.disk_path", disk_path)]), None).unwrap();
         let op = Operator::new(opendal::services::Memory::default()).unwrap();
-        let applied = config.apply_layers(op, "memory");
+        let applied = config.apply_layers(op);
         assert!(applied.warning.is_some());
         assert!(applied
             .sections
             .iter()
             .all(|section| section.name != cache::SECTION.name));
+    }
+
+    #[test]
+    fn file_urls_get_the_local_io_defaults() {
+        opendal::init_default_registry();
+        let op = Operator::from_uri("file:///tmp").unwrap();
+        let config = OperatorConfig::parse(Vec::new(), None).unwrap();
+        assert!(config.apply_layers(op).io.read.concurrent.is_none());
     }
 
     #[test]
