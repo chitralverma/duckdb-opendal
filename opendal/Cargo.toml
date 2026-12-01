@@ -89,4 +89,6 @@ cbindgen = "0.29"
 toml = "1.2"
 
 [dev-dependencies]
+http = "1"
+rsa = "0.10"
 tempfile = "3"

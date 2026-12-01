@@ -243,6 +243,8 @@ mod tests {
     use crate::config::iec;
     use human_units::iec::Prefix;
     use std::ffi::{CStr, CString};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     fn init() {
         let mut err = OdError::ok();
@@ -1253,5 +1255,83 @@ mod tests {
         assert!(schemes.iter().all(|scheme| sup(scheme)));
         assert!(schemes.iter().any(|scheme| scheme == "memory"));
         unsafe { od_schemes_free(list) };
+    }
+
+    fn service_operator(uri: &str, config: &[(&str, &str)]) -> opendal::Operator {
+        let op = build_operator(uri, config, &[], None)
+            .unwrap_or_else(|(_, message)| panic!("{uri}: {message}"));
+        let operator = unsafe { (*op).op.clone() };
+        unsafe { od_operator_free(op) };
+        operator
+    }
+
+    #[test]
+    fn gcs_service_account_presign_signs_with_rsa() {
+        use rsa::pkcs8::{EncodePrivateKey, LineEnding};
+        use rsa::Generate;
+
+        let private_key = rsa::PrivateKey::generate()
+            .to_pkcs8_pem(LineEnding::LF)
+            .unwrap();
+        let service_account = serde_json::json!({
+            "type": "service_account",
+            "client_email": "test@example.iam.gserviceaccount.com",
+            "private_key": private_key.as_str(),
+        });
+        let credential =
+            opendal::reqsign_core::hash::base64_encode(service_account.to_string().as_bytes());
+        let op = service_operator("gcs://bucket", &[("credential", &credential)]);
+
+        let presigned =
+            crate::runtime::block_on(op.presign_read("a.parquet", Duration::from_secs(60)))
+                .unwrap();
+        let uri = presigned.uri().to_string();
+        assert!(uri.contains("X-Goog-Algorithm=GOOG4-RSA-SHA256"), "{uri}");
+        assert!(uri.contains("X-Goog-Signature="), "{uri}");
+    }
+
+    #[derive(Clone, Default)]
+    struct CapturedAuthorization(Arc<Mutex<Option<String>>>);
+
+    impl opendal::HttpTransport for CapturedAuthorization {
+        async fn fetch(
+            &self,
+            req: http::Request<opendal::Buffer>,
+        ) -> opendal::Result<http::Response<opendal::HttpBody>> {
+            *self.0.lock().unwrap() = req
+                .headers()
+                .get(http::header::AUTHORIZATION)
+                .map(|value| value.to_str().unwrap().to_owned());
+            Err(opendal::Error::new(
+                opendal::ErrorKind::Unexpected,
+                "request captured",
+            ))
+        }
+    }
+
+    #[test]
+    fn azdls_and_azfile_sign_with_shared_key() {
+        for (uri, container) in [
+            ("azdls://acct.dfs.core.windows.net", ("filesystem", "fs")),
+            (
+                "azfile://acct.file.core.windows.net",
+                ("share_name", "share"),
+            ),
+        ] {
+            let captured = CapturedAuthorization::default();
+            let op = service_operator(uri, &[container, ("account_key", "a2V5")]);
+            let ctx = op
+                .context()
+                .with_http_transport(opendal::HttpTransporter::new(captured.clone()));
+            let result = crate::runtime::block_on(op.with_context(ctx).stat("a.parquet"));
+
+            let authorization = captured.0.lock().unwrap().clone();
+            assert!(
+                authorization
+                    .as_deref()
+                    .is_some_and(|value| value.starts_with("SharedKey acct:")),
+                "{uri}: {authorization:?}, {result:?}"
+            );
+        }
     }
 }
