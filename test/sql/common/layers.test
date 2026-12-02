@@ -1,10 +1,11 @@
 # name: test/sql/common/layers.test
-# description: Each OpenDAL layer attaches independently and a read still works
+# description: Each option section attaches and a read still works
 # group: [common]
 
 #
-# Sets one layer at a time (retry / timeout / concurrent-limit / cache) via
-# the global config surface, proving each attaches without breaking I/O. The
+# Sets each section in turn (retry / timeout / concurrent-limit / cache) via
+# the global config surface, proving each attaches without breaking I/O. Remote
+# services also keep their default retry and timeout. The
 # all-at-once global surface is global_config.test; break paths are errors.test.
 # Config is set before seeding because the memory service gives each distinct
 # effective config its own store.

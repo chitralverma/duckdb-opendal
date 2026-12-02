@@ -126,7 +126,9 @@ The sections are in a fixed order, the same for every service. From the service
 outwards, each section wraps the sections before it. So `retry`, which comes
 after `timeout`, retries an attempt that timed out. The `read.*` and `write.*`
 keys of `io` are outside this order: they split each file read or write into
-requests, and each request then passes through all sections.
+requests, and each request then passes through all sections. The parts of one
+write share one retry count, as [`retry_config`](configuration.md#retry_config)
+explains.
 
 For example, on an `s3` URL with `opendal_retry_config` set to
 `MAP{'max_times': '5'}`:

@@ -206,9 +206,9 @@ selective reads.
 | `enabled`   | On for remote services | Turn retries on or off (see [Secrets](#secrets)) |
 | `max_times` | `3`                    | Maximum attempts after a failure                 |
 | `factor`    | `4`                    | Backoff multiplier                               |
-| `jitter`    | `true`                 | Randomise backoff                                |
+| `jitter`    | `true`                 | Add a random extra wait, up to the backoff       |
 | `min_delay` | `100ms`                | Shortest backoff                                 |
-| `max_delay` | `10s`                  | Longest backoff                                  |
+| `max_delay` | `10s`                  | Longest backoff, before `jitter`                 |
 
 Retries cover transient failures (throttling, connection resets, timeouts).
 Permanent errors such as "not found" or "access denied" fail immediately.
@@ -232,11 +232,14 @@ your value when it would conflict.
 | `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, listing step, delete or copy |
 
 `io_timeout` limits a whole call, not each wait for data, and parallel reads
-and writes share the link. On a slow link, raise `io_timeout`, or lower the
-`chunk_size` and `concurrent` keys of `io_config`. A copy within one service
-can be one call for the whole object, for example when a `COPY` replaces a file
-on `minio` or `azblob`. For a large copy, raise `io_timeout`, or set `chunk_size` in
-[`opendal_copy`](table-functions.md#opendal_copy). See the
+and writes share the link. On a slow link, raise `io_timeout`, or set smaller
+`chunk_size` and `concurrent` values in `io_config`.
+
+A copy within one service can be one call for the whole object. For a large
+copy, raise `io_timeout`, or set `chunk_size` in
+[`opendal_copy`](table-functions.md#opendal_copy). A `COPY` that replaces a
+file on `minio` or `azblob` also makes such a copy, and it has no `chunk_size`
+option. See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 
 ### `cache_config`
