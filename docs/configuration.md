@@ -213,6 +213,12 @@ selective reads.
 Retries cover transient failures (throttling, connection resets, timeouts).
 Permanent errors such as "not found" or "access denied" fail immediately.
 
+A file write uploads up to [`write.concurrent`](#io_config) parts at the same
+time. If several of these parts fail, each failure uses one retry from the same
+`max_times` count. So with the defaults, a write fails when 4 parts fail
+together. If a service throttles your writes, raise `max_times` or lower
+`write.concurrent`.
+
 `min_delay` and `max_delay` must be positive. `min_delay` must not exceed
 `max_delay`. If you set only one of them, the default of the other moves to
 your value when it would conflict.
