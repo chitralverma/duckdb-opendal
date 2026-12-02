@@ -19,7 +19,7 @@ use crate::runtime::block_on;
 use super::value::{
     iec, invalid, non_empty_path, positive_usize, unknown, ByteSize, HumanDuration,
 };
-use super::{Options, Section, ENABLED};
+use super::{Options, Section, ENABLED, SECTIONS};
 
 const MEMORY_SIZE: &str = "memory_size";
 const DISK_PATH: &str = "disk_path";
@@ -41,6 +41,7 @@ pub(super) const SECTION: Section = Section {
         TTL,
         SHARDS,
     ],
+    selects_cache_folder: true,
 };
 
 /// The smallest chunk for which a cache fill still reads 4 MiB per request.
@@ -52,14 +53,20 @@ const MIN_DISK_SIZE: usize = 8 * DISK_BLOCK;
 
 type Hybrid = HybridCache<FoyerKey, FoyerValue>;
 
-/// Open disk caches by directory, so operators with one configuration share one.
+// Existing disk caches have folder names from these values: never change them.
+const FOLDER_OFFSET: u64 = 1_469_598_103_934_665_603;
+const FOLDER_PRIME: u64 = 1_099_511_628_211;
+const FOLDER_SEPARATOR: u8 = 0xff;
+
+/// Open disk caches by directory. Operators whose configurations differ only in
+/// sections that do not select the folder share one.
 static DISK_CACHES: Mutex<BTreeMap<PathBuf, Weak<DiskCache>>> = Mutex::new(BTreeMap::new());
 
 #[derive(Clone, Debug)]
 pub(crate) struct CacheConfig {
     /// In-memory tier size.
     memory_size: ByteSize,
-    /// Base directory of the disk tier; each configuration gets a subdirectory.
+    /// Base directory of the disk tier, with one subdirectory per [`cache_folder`].
     disk_path: Option<PathBuf>,
     /// Disk tier size.
     disk_size: ByteSize,
@@ -142,7 +149,7 @@ impl CacheConfig {
     pub(crate) fn apply(
         &self,
         op: Operator,
-        namespace: Option<&str>,
+        folder: Option<&str>,
         options: &mut Options,
     ) -> Result<(Operator, CacheGuard), String> {
         options.set(MEMORY_SIZE, self.memory_size);
@@ -155,7 +162,7 @@ impl CacheConfig {
         options.set(SHARDS, self.shards);
         let (layer, disk) = match &self.disk_path {
             Some(path) => {
-                let disk = self.disk_cache(path.join(namespace.unwrap_or("default")))?;
+                let disk = self.disk_cache(path.join(folder.unwrap_or("default")))?;
                 (disk.layer.clone(), Some(disk))
             }
             None => (self.layer(self.build(None)?)?, None),
@@ -247,6 +254,43 @@ impl CacheConfig {
     }
 }
 
+/// Name the disk cache folder of a configuration: an FNV-1a digest of the
+/// scheme, the authority, the service config and the options of each section
+/// that selects the folder.
+pub(crate) fn cache_folder<S: AsRef<str>>(
+    uri: &str,
+    config: &[(S, S)],
+    options: &[(S, S)],
+) -> String {
+    let (scheme, authority) = uri.split_once("://").unwrap_or((uri, ""));
+    let selects = |key: &str| {
+        let name = key.split_once('.').map_or(key, |(name, _)| name);
+        SECTIONS
+            .iter()
+            .find(|section| section.key() == name)
+            .is_none_or(|section| section.selects_cache_folder)
+    };
+    let options = sorted(options).into_iter().filter(|(key, _)| selects(key));
+    let pairs = sorted(config).into_iter().chain(options);
+    let strings = [scheme, authority]
+        .into_iter()
+        .chain(pairs.flat_map(|(key, value)| [key, value]));
+    let mut digest = FOLDER_OFFSET;
+    for string in strings {
+        for byte in string.bytes().chain([FOLDER_SEPARATOR]) {
+            digest = (digest ^ u64::from(byte)).wrapping_mul(FOLDER_PRIME);
+        }
+    }
+    digest.to_string()
+}
+
+fn sorted<S: AsRef<str>>(pairs: &[(S, S)]) -> BTreeMap<&str, &str> {
+    pairs
+        .iter()
+        .map(|(key, value)| (key.as_ref(), value.as_ref()))
+        .collect()
+}
+
 fn disk_path(value: &str) -> Result<PathBuf, String> {
     let section = SECTION.key();
     let path = non_empty_path(section, DISK_PATH, value)?;
@@ -259,5 +303,71 @@ fn disk_path(value: &str) -> Result<PathBuf, String> {
             value,
             "expected an absolute path without '..'",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{hedge, io, retry, timeout};
+
+    const S3: &str = "s3://bucket";
+    const CREDENTIALS: [(&str, &str); 3] = [
+        ("access_key_id", "k"),
+        ("region", "us-east-1"),
+        ("secret_access_key", "s"),
+    ];
+    const CACHE: [(&str, &str); 1] = [("cache.disk_path", "/var/cache/duckdb-opendal")];
+
+    #[test]
+    fn existing_folder_names_do_not_change() {
+        assert_eq!(cache_folder(S3, &CREDENTIALS, &CACHE), "844580711376317560");
+        let options = [
+            ("cache.ttl", "5m"),
+            ("cache.disk_path", "/var/cache/duckdb-opendal"),
+            ("cache.chunk_size", "1 MiB"),
+            ("cache.enabled", "true"),
+        ];
+        assert_eq!(
+            cache_folder("fs://", &[("root", "/data")], &options),
+            "6500697448617467420"
+        );
+    }
+
+    #[test]
+    fn request_sections_do_not_select_the_folder() {
+        let folder = cache_folder(S3, &CREDENTIALS, &CACHE);
+        for section in [
+            io::SECTION,
+            retry::SECTION,
+            timeout::SECTION,
+            hedge::SECTION,
+        ] {
+            for key in section.keys {
+                let option = format!("{}.{key}", section.key());
+                let options = [CACHE[0], (option.as_str(), "1")];
+                assert_eq!(cache_folder(S3, &CREDENTIALS, &options), folder, "{option}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_service_and_every_cache_key_select_the_folder() {
+        let folder = cache_folder(S3, &CREDENTIALS, &[]);
+        let endpoint = [&CREDENTIALS[..], &[("endpoint", "http://other")]].concat();
+        let secret = [CREDENTIALS[0], CREDENTIALS[1], ("secret_access_key", "t")];
+        for (uri, config) in [
+            ("gcs://bucket", &CREDENTIALS[..]),
+            ("s3://other", &CREDENTIALS[..]),
+            (S3, &endpoint[..]),
+            (S3, &secret[..]),
+        ] {
+            assert_ne!(cache_folder(uri, config, &[]), folder, "{uri} {config:?}");
+        }
+        for key in SECTION.keys {
+            let option = format!("{}.{key}", SECTION.key());
+            let options = [(option.as_str(), "1")];
+            assert_ne!(cache_folder(S3, &CREDENTIALS, &options), folder, "{option}");
+        }
     }
 }

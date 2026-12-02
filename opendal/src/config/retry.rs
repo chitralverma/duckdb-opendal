@@ -23,6 +23,7 @@ pub(super) const SECTION: Section = Section {
     parameter: c"retry_config",
     description: c"Global OpenDAL retry options.",
     keys: &[ENABLED, MAX_TIMES, FACTOR, JITTER, MIN_DELAY, MAX_DELAY],
+    selects_cache_folder: false,
 };
 
 #[derive(Clone, Copy, Debug)]
