@@ -120,7 +120,8 @@ There is no global `config`: service keys mean different things per service.
 
 Changing a setting or secret affects operations started afterwards; files
 already open keep the configuration they were opened with. The extension keeps
-one connection to the service for each distinct configuration.
+one connection to the service for each URL authority, such as an `s3` bucket or
+an `http` host, and each distinct configuration.
 
 The `memory` service keeps separate data for each configuration. After you
 change a setting or the matching secret, `memory://` URLs do not show the data
@@ -195,8 +196,8 @@ set wins over these defaults.
 or write. Bigger chunks favour throughput on large scans; smaller chunks favour
 latency on selective reads.
 
-`concurrent_limit` applies to each connection to the service (see [Global
-defaults](#global-defaults) for when the extension opens one). A request is in
+`concurrent_limit` applies to each connection to the service, so each bucket or
+host has its own limit (see [Global defaults](#global-defaults)). A request is in
 flight from when it is sent until its response is read. Requests for
 credentials, for example to a cloud metadata service, also count. Open files and
 running listings do not count, so a low limit does not make a query wait
