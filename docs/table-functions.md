@@ -175,8 +175,8 @@ there. Without `start_after`, `versions` or `deleted`, a pattern such as
   [another filesystem](coexistence.md#which-filesystem-serves-a-url). To match
   a `?` in a name, write `%3F`.
 - These patterns fail: `**` in a longer component, such as `**.parquet`; `.` or
-  `..` as a component; an unclosed `[` or `{`; a reversed range, such as
-  `[z-a]`.
+  `..` as a component after the first wildcard; an unclosed `[` or `{`; a
+  reversed range, such as `[z-a]`.
 - `read_*` functions, `glob()`, `opendal_du` and `opendal_copy` use files only.
   `opendal_ls` also returns the matching directories when the pattern ends with
   `**`, and only directories when it ends with `/`.
