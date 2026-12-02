@@ -19,7 +19,7 @@ use crate::runtime::block_on;
 use super::value::{
     iec, invalid, non_empty_path, positive_usize, unknown, ByteSize, HumanDuration,
 };
-use super::{Options, Section, ENABLED, SECTIONS};
+use super::{split_option, Options, Section, ENABLED};
 
 const MEMORY_SIZE: &str = "memory_size";
 const DISK_PATH: &str = "disk_path";
@@ -53,12 +53,12 @@ const MIN_DISK_SIZE: usize = 8 * DISK_BLOCK;
 
 type Hybrid = HybridCache<FoyerKey, FoyerValue>;
 
-// Existing disk caches have folder names from these values: never change them.
+// Existing disk caches have folder names from these values. A change starts new, empty caches.
 const FOLDER_OFFSET: u64 = 1_469_598_103_934_665_603;
 const FOLDER_PRIME: u64 = 1_099_511_628_211;
 const FOLDER_SEPARATOR: u8 = 0xff;
 
-/// Open disk caches by directory. Operators whose configurations differ only in
+/// Open disk caches by folder. Operators whose configurations differ only in
 /// sections that do not select the folder share one.
 static DISK_CACHES: Mutex<BTreeMap<PathBuf, Weak<DiskCache>>> = Mutex::new(BTreeMap::new());
 
@@ -66,7 +66,7 @@ static DISK_CACHES: Mutex<BTreeMap<PathBuf, Weak<DiskCache>>> = Mutex::new(BTree
 pub(crate) struct CacheConfig {
     /// In-memory tier size.
     memory_size: ByteSize,
-    /// Base directory of the disk tier, with one subdirectory per [`cache_folder`].
+    /// The directory that holds the disk tier's folders, one per [`cache_folder`].
     disk_path: Option<PathBuf>,
     /// Disk tier size.
     disk_size: ByteSize,
@@ -254,22 +254,14 @@ impl CacheConfig {
     }
 }
 
-/// Name the disk cache folder of a configuration: an FNV-1a digest of the
-/// scheme, the authority, the service config and the options of each section
-/// that selects the folder.
 pub(crate) fn cache_folder<S: AsRef<str>>(
     uri: &str,
     config: &[(S, S)],
     options: &[(S, S)],
 ) -> String {
     let (scheme, authority) = uri.split_once("://").unwrap_or((uri, ""));
-    let selects = |key: &str| {
-        let name = key.split_once('.').map_or(key, |(name, _)| name);
-        SECTIONS
-            .iter()
-            .find(|section| section.key() == name)
-            .is_none_or(|section| section.selects_cache_folder)
-    };
+    let selects =
+        |option: &str| split_option(option).is_none_or(|(section, _)| section.selects_cache_folder);
     let options = sorted(options).into_iter().filter(|(key, _)| selects(key));
     let pairs = sorted(config).into_iter().chain(options);
     let strings = [scheme, authority]

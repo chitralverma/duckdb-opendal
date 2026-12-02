@@ -44,6 +44,12 @@ pub(crate) const SECTIONS: [Section; 5] = [
     cache::SECTION,
 ];
 
+fn split_option(option: &str) -> Option<(Section, &str)> {
+    let (name, key) = option.split_once('.')?;
+    let section = SECTIONS.iter().find(|section| section.key() == name)?;
+    Some((*section, key))
+}
+
 const ENABLED: &str = "enabled";
 
 /// A section that its `enabled` key turns on or off.
@@ -126,12 +132,9 @@ impl OperatorConfig {
         cache_folder: Option<String>,
     ) -> Result<Self, String> {
         let mut sections: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();
-        for (key, value) in values {
-            let Some((name, key)) = key.split_once('.') else {
-                return Err(format!("unknown OpenDAL option '{key}'"));
-            };
-            let Some(section) = SECTIONS.iter().find(|section| section.key() == name) else {
-                return Err(format!("unknown OpenDAL option '{name}.{key}'"));
+        for (option, value) in values {
+            let Some((section, key)) = split_option(&option) else {
+                return Err(format!("unknown OpenDAL option '{option}'"));
             };
             sections
                 .entry(section.key())

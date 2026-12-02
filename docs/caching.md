@@ -80,8 +80,6 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   `opendal` take effect immediately. One exception: when only modification
   time and size identify an object, an overwrite with the same size and
   modification time keeps the old chunks.
-- Each service configuration (endpoint, bucket, credentials) gets its own
-  cache, so identical paths in different places never collide.
 - While a file is read through this cache, DuckDB's external file cache steps
   aside for it, so the bytes are not held twice.
 - Caching is best-effort: if the cache cannot be set up (an unwritable
@@ -98,16 +96,19 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
 - Cached data is stored unencrypted, in a directory readable only by its owner.
   Anyone with access to that account can read it, so do not point an encrypted
   or tightly scoped bucket at a shared or long-lived cache directory.
-- Each configuration keeps its cache in a subdirectory of `disk_path`. The
-  scheme, the bucket, container or host in the URL, the secret's `config`
-  (endpoint and credentials included) and all `cache_config` keys select the
-  subdirectory. `io_config`, `retry_config`, `timeout_config` and
-  `hedge_config` change only how requests are sent, so configurations that
-  differ only in them share one subdirectory and its cached data.
+- Each configuration keeps its cache in a subdirectory of `disk_path`, so
+  identical paths in different places never collide. The scheme, the bucket,
+  container or host in the URL, the secret's `config` (endpoint and
+  credentials included) and all `cache_config` keys select the subdirectory.
+  An endpoint or credentials that the service reads from environment
+  variables (such as `AWS_ENDPOINT_URL`) or a profile do not. Give processes
+  that use different ones different `disk_path` values.
+- `io_config`, `retry_config`, `timeout_config` and `hedge_config` are request
+  settings: they change only how requests are sent. Configurations that differ
+  only in request settings share one subdirectory and its cached data.
 - One process uses a subdirectory at a time. A second DuckDB process that
   selects the same subdirectory runs uncached, with a warning, until the first
-  closes. This also applies when only its `io_config`, `retry_config`,
-  `timeout_config` or `hedge_config` differ.
+  closes, even if its request settings differ.
 
 All keys are listed in [configuration](configuration.md#cache_config).
 
