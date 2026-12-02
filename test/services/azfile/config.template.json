@@ -7,5 +7,11 @@
     { "env_name": "OPENDAL_AZFILE_HOST", "env_value": "${OPENDAL_AZFILE_HOST}" },
     { "env_name": "OPENDAL_AZFILE_SHARE_NAME", "env_value": "${OPENDAL_AZFILE_SHARE_NAME}" },
     { "env_name": "OPENDAL_AZFILE_ACCOUNT_KEY", "env_value": "${OPENDAL_AZFILE_ACCOUNT_KEY}" }
+  ],
+  "skip_tests": [
+    {
+      "reason": "The azfile writer takes at most 4 MiB for each file, and this test writes larger files.",
+      "paths": ["test/sql/common/concurrent_limit.test"]
+    }
   ]
 }

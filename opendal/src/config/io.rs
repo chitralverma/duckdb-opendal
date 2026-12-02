@@ -30,6 +30,10 @@ pub(super) const SECTION: Section = Section {
 /// Default remote read chunk, and the fixed R2 write part.
 const REMOTE_CHUNK: ByteSize = ByteSize::from_bytes(iec(8, Prefix::Mebi));
 
+/// `ConcurrentLimitLayer` also limits operations, and an open writer or lister
+/// keeps its operation permit. Operations never wait for one of this many.
+const UNLIMITED_OPERATIONS: usize = usize::MAX;
+
 /// Services served over a network, where per-request latency dominates.
 pub(super) fn is_remote(service: &str) -> bool {
     !matches!(service, "fs" | "memory")
@@ -47,7 +51,7 @@ pub(crate) struct DirectionConfig {
 pub(crate) struct IoConfig {
     pub(crate) read: DirectionConfig,
     pub(crate) write: DirectionConfig,
-    /// Shared operator-wide ceiling across all operations.
+    /// Maximum number of HTTP requests in flight at one time on the operator.
     concurrent_limit: Option<NonZeroUsize>,
 }
 
@@ -122,7 +126,10 @@ impl IoConfig {
         match self.concurrent_limit {
             Some(limit) => {
                 options.set(CONCURRENT_LIMIT, limit);
-                op.layer(ConcurrentLimitLayer::new(limit.get()))
+                op.layer(
+                    ConcurrentLimitLayer::new(UNLIMITED_OPERATIONS)
+                        .with_http_concurrent_limit(limit.get()),
+                )
             }
             None => op,
         }
@@ -139,7 +146,18 @@ impl IoConfig {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use opendal::services::{Http, Memory};
+    use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext};
+
     use super::*;
+    use crate::config::tests::empty_ok;
+    use crate::runtime::runtime;
 
     fn parsed(values: &[(&str, &str)]) -> IoConfig {
         IoConfig::parse(
@@ -149,6 +167,74 @@ mod tests {
                 .collect(),
         )
         .unwrap()
+    }
+
+    fn limited_to_one(op: Operator) -> Operator {
+        parsed(&[(CONCURRENT_LIMIT, "1")]).apply(op, &mut Options::default())
+    }
+
+    /// Run `future` on the shared runtime. Fail, not hang, when it waits for a slot.
+    fn finishes<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static) -> T {
+        let (sender, receiver) = mpsc::channel();
+        runtime().spawn(async move {
+            let _ = sender.send(future.await);
+        });
+        match receiver.recv_timeout(Duration::from_secs(10)) {
+            Ok(output) => output,
+            Err(RecvTimeoutError::Timeout) => panic!("waited for a concurrent_limit slot"),
+            Err(RecvTimeoutError::Disconnected) => panic!("the future panicked"),
+        }
+    }
+
+    /// Answers every request with an empty 200 and keeps the maximum number of requests in flight.
+    #[derive(Clone, Default)]
+    struct InFlight {
+        now: Arc<AtomicUsize>,
+        peak: Arc<AtomicUsize>,
+    }
+
+    impl HttpTransport for InFlight {
+        async fn fetch(
+            &self,
+            _: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak.fetch_max(now, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            Ok(empty_ok())
+        }
+    }
+
+    #[test]
+    fn concurrent_limit_caps_http_requests_in_flight() {
+        let transport = InFlight::default();
+        let context =
+            OperationContext::new().with_http_transport(HttpTransporter::new(transport.clone()));
+        let op = Operator::new(Http::default().endpoint("http://in-flight.invalid"))
+            .unwrap()
+            .with_context(context);
+        let op = limited_to_one(op);
+        finishes(async move {
+            let paths: Vec<String> = (0..4).map(|index| format!("file-{index}")).collect();
+            let stats = paths.iter().map(|path| op.stat(path));
+            for stat in futures::future::join_all(stats).await {
+                stat.unwrap();
+            }
+        });
+        assert_eq!(transport.peak.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn open_writers_do_not_count_toward_concurrent_limit() {
+        let op = limited_to_one(Operator::new(Memory::default()).unwrap());
+        finishes(async move {
+            let mut open = op.writer("open").await.unwrap();
+            open.write("a").await.unwrap();
+            op.write("other", "b").await.unwrap();
+            op.stat("other").await.unwrap();
+            open.close().await.unwrap();
+        });
     }
 
     #[test]

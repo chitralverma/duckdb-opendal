@@ -214,6 +214,7 @@ mod tests {
 
     use super::*;
     use human_units::iec::Prefix;
+    use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext};
     use value::unknown;
 
     type AppliedOptions = Vec<(String, String)>;
@@ -458,6 +459,64 @@ mod tests {
                 .unwrap_or_else(|_| panic!("attempt {attempt} opened no connection"));
         }
         assert!(connections.try_recv().is_err(), "more than 3 attempts");
+    }
+
+    pub(super) fn empty_ok() -> http::Response<HttpBody> {
+        http::Response::builder()
+            .header(http::header::CONTENT_LENGTH, 0)
+            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+            .unwrap()
+    }
+
+    struct HeldReads {
+        held: mpsc::Sender<()>,
+    }
+
+    impl HttpTransport for HeldReads {
+        async fn fetch(
+            &self,
+            request: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            if request.method() == http::Method::GET {
+                let _ = self.held.send(());
+                futures::future::pending::<()>().await;
+            }
+            Ok(empty_ok())
+        }
+    }
+
+    #[test]
+    fn a_request_waiting_for_a_slot_times_out() {
+        let (held, reads) = mpsc::channel();
+        let context =
+            OperationContext::new().with_http_transport(HttpTransporter::new(HeldReads { held }));
+        let http = opendal::services::Http::default().endpoint("http://held.invalid");
+        let config = OperatorConfig::parse(
+            values(&[
+                ("io.concurrent_limit", "1"),
+                ("timeout.operation_timeout", "100ms"),
+                ("retry.enabled", "false"),
+            ]),
+            None,
+        )
+        .unwrap();
+        let op = config
+            .apply_layers(Operator::new(http).unwrap().with_context(context))
+            .op;
+        let reader = op.clone();
+        crate::runtime::runtime().spawn(async move { reader.read("held").await });
+        reads
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the read sent no request");
+        let (done, stat) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(crate::runtime::block_on(op.stat("queued")));
+        });
+        let error = stat
+            .recv_timeout(Duration::from_secs(10))
+            .expect("stat must time out, not wait for the slot")
+            .expect_err("stat must fail");
+        assert!(error.to_string().contains("timeout"), "{error}");
     }
 
     #[test]

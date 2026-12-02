@@ -120,7 +120,8 @@ There is no global `config`: service keys mean different things per service.
 
 Changing a setting or secret affects operations started afterwards; files
 already open keep the configuration they were opened with. The extension keeps
-one connection to the service for each distinct configuration.
+one connection to the service for each URL authority, such as an `s3` bucket or
+an `http` host, and each distinct configuration.
 
 The `memory` service keeps separate data for each configuration. After you
 change a setting or the matching secret, `memory://` URLs do not show the data
@@ -179,25 +180,35 @@ alias `file`, and `memory`. All other services are remote.
 
 ### `io_config`
 
-| Key                | Meaning                            | Notes                                                                         |
-| ------------------ | ---------------------------------- | ----------------------------------------------------------------------------- |
-| `read.concurrent`  | Parallel ranged reads per file     | Default `4` on remote services, `1` on local ones                             |
-| `read.chunk_size`  | Size of each read request          | Default `8 MiB` on remote services; local ones read each range in one request |
-| `write.concurrent` | Parallel parts per multipart write | Default `4` on remote services, `1` on local ones                             |
-| `write.chunk_size` | Size of each uploaded part         | Services impose their own minimums                                            |
-| `concurrent_limit` | Ceiling on in-flight requests      | Applies across all operations                                                 |
+| Key                | Meaning                                               | Notes                                                                         |
+| ------------------ | ----------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `read.concurrent`  | Parallel ranged reads per file                        | Default `4` on remote services, `1` on local ones                             |
+| `read.chunk_size`  | Size of each read request                             | Default `8 MiB` on remote services; local ones read each range in one request |
+| `write.concurrent` | Parallel parts per multipart write                    | Default `4` on remote services, `1` on local ones                             |
+| `write.chunk_size` | Size of each uploaded part                            | Services impose their own minimums                                            |
+| `concurrent_limit` | Maximum number of HTTP requests in flight at one time | No effect on local services                                                   |
 
 Remote services default to concurrent, prefetching reads and concurrent
 multipart uploads, since each request costs a network round trip. Any value you
 set wins over these defaults.
 
 `read.concurrent` and `write.concurrent` control fan-out *within* a single read
-or write; `concurrent_limit` caps the operator as a whole. Set the ceiling for
-the total concurrency you want across simultaneous queries — if it is lower than
-the combined fan-out, requests simply queue.
+or write. Bigger chunks favour throughput on large scans; smaller chunks favour
+latency on selective reads.
 
-Bigger chunks favour throughput on large scans; smaller chunks favour latency on
-selective reads.
+`concurrent_limit` applies to each connection to the service, so each bucket or
+host has its own limit (see [Global defaults](#global-defaults)). A request is in
+flight from when it is sent until its response is read. Requests for
+credentials, for example to a cloud metadata service, also count. Open files and
+running listings do not count, so a low limit does not make a query wait
+forever.
+
+Requests above the limit wait in a queue, in the order they arrive. The wait is
+part of the attempt, so it counts toward the [limit for each
+attempt](#timeout_config). An attempt that waits past its limit fails, and a
+[retry](#retry_config) sends it again at the end of the queue. On a slow link, a
+stat can wait behind large reads until all its attempts fail. To prevent this,
+raise `operation_timeout` or `concurrent_limit`.
 
 A file can have at most 10,000 parts on `s3`, `minio`, `r2` and `gcs`, and
 50,000 blocks on `azblob`. Without `write.chunk_size`, each part holds one

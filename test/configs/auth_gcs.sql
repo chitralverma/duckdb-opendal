@@ -12,6 +12,19 @@ CREATE SECRET gcs_common (
     }
 );
 
+-- test/sql/common/concurrent_limit.test writes files larger than one request.
+-- fake-gcs-server has no multipart upload, so send each file in one request.
+CREATE SECRET gcs_concurrent_limit (
+    TYPE gcs, SCOPE '{OPENDAL_BASE}/concurrent_limit/',
+    config MAP{
+        'endpoint': '{OPENDAL_GCS_ENDPOINT}',
+        'skip_signature': 'true',
+        'disable_config_load': 'true',
+        'disable_vm_metadata': 'true'
+    },
+    io_config MAP{'write.chunk_size': '32 MiB'}
+);
+
 -- test/sql/common/cache.test reads one object through the data cache and the
 -- counting proxy.
 CREATE SECRET gcs_cached (
