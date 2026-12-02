@@ -461,7 +461,13 @@ mod tests {
         assert!(connections.try_recv().is_err(), "more than 3 attempts");
     }
 
-    /// Never answers a GET. Answers every other request at once with an empty 200.
+    pub(super) fn empty_ok() -> http::Response<HttpBody> {
+        http::Response::builder()
+            .header(http::header::CONTENT_LENGTH, 0)
+            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+            .unwrap()
+    }
+
     struct HeldReads {
         held: mpsc::Sender<()>,
     }
@@ -475,11 +481,7 @@ mod tests {
                 let _ = self.held.send(());
                 futures::future::pending::<()>().await;
             }
-            let body = HttpBody::new(futures::stream::empty(), Some(0));
-            Ok(http::Response::builder()
-                .header(http::header::CONTENT_LENGTH, 0)
-                .body(body)
-                .unwrap())
+            Ok(empty_ok())
         }
     }
 
