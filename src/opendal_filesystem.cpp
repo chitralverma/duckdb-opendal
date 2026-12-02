@@ -190,13 +190,13 @@ idx_t OpenDalFileSystem::ResetOperators() {
 }
 
 bool OpenDalFileSystem::ParseUrl(const std::string &url, std::string &out_scheme, std::string &out_authority,
-                                 std::string &out_path, std::string *out_glob) {
+                                 std::string &out_path, std::string *out_pattern) {
 	OdError err = {};
 	char *scheme = nullptr;
 	char *authority = nullptr;
 	char *path = nullptr;
-	char *glob = nullptr;
-	if (od_url_resolve(url.c_str(), &scheme, &authority, &path, out_glob ? &glob : nullptr, &err) != 0) {
+	char *pattern = nullptr;
+	if (od_url_resolve(url.c_str(), &scheme, &authority, &path, out_pattern ? &pattern : nullptr, &err) != 0) {
 		ClearError(err);
 		return false;
 	}
@@ -204,12 +204,12 @@ bool OpenDalFileSystem::ParseUrl(const std::string &url, std::string &out_scheme
 	std::unique_ptr<char, void (*)(char *)> scheme_guard(scheme, od_string_free);
 	std::unique_ptr<char, void (*)(char *)> authority_guard(authority, od_string_free);
 	std::unique_ptr<char, void (*)(char *)> path_guard(path, od_string_free);
-	std::unique_ptr<char, void (*)(char *)> glob_guard(glob, od_string_free);
+	std::unique_ptr<char, void (*)(char *)> pattern_guard(pattern, od_string_free);
 	out_scheme = scheme_guard.get();
 	out_authority = authority_guard.get();
 	out_path = path_guard.get();
-	if (out_glob) {
-		*out_glob = glob ? glob : "";
+	if (out_pattern) {
+		*out_pattern = pattern ? pattern : "";
 	}
 	return true;
 }
@@ -235,8 +235,8 @@ std::string OpenDalFileSystem::EncodeName(const std::string &name) {
 }
 
 bool OpenDalFileSystem::ParsePublic(const std::string &url, std::string &out_scheme, std::string &out_authority,
-                                    std::string &out_path, std::string *out_glob) {
-	return ParseUrl(url, out_scheme, out_authority, out_path, out_glob);
+                                    std::string &out_path, std::string *out_pattern) {
+	return ParseUrl(url, out_scheme, out_authority, out_path, out_pattern);
 }
 
 // Merge a SCOPE-matched secret: `config.` keys into `config`, `<section>.` keys
@@ -931,12 +931,12 @@ bool OpenDalFileSystem::SupportsListFilesExtended() const {
 
 vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *opener) {
 	vector<OpenFileInfo> results;
-	std::string scheme, auth, rel, glob;
-	if (!ParseUrl(path, scheme, auth, rel, &glob)) {
+	std::string scheme, auth, rel, pattern;
+	if (!ParseUrl(path, scheme, auth, rel, &pattern)) {
 		return results;
 	}
 
-	if (glob.empty()) {
+	if (pattern.empty()) {
 		// No wildcards — return the path iff it exists as a file. If we have no
 		// opener context to resolve a SCOPE-matched secret (DuckDB sometimes
 		// globs a literal path during binding with a null opener), be optimistic
@@ -957,8 +957,8 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 
 	OdOperator *op = OperatorFor(scheme, auth, path, opener);
 	OdError err = {};
-	auto found = ReadRows(od_table_glob_open(op, glob.c_str(), OdListOptions {}, &err), err, "opendal: glob: " + path,
-	                      [&](const OdEntryRow &row) {
+	auto found = ReadRows(od_table_glob_open(op, pattern.c_str(), OdListOptions {}, &err), err,
+	                      "opendal: glob: " + path, [&](const OdEntryRow &row) {
 		                      if (row.metadata.mode == OD_ENTRY_MODE_DIR) {
 			                      return;
 		                      }

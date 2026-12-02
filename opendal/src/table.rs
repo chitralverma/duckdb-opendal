@@ -534,7 +534,7 @@ pub unsafe extern "C" fn od_table_glob_open(
                 return std::ptr::null_mut();
             }
         };
-        let Some((list_root, glob)) = split_glob(pattern) else {
+        let Some((root, glob)) = split_glob(pattern) else {
             set_error(
                 err,
                 OdErrorCode::InvalidInput,
@@ -542,10 +542,10 @@ pub unsafe extern "C" fn od_table_glob_open(
             );
             return std::ptr::null_mut();
         };
-        let (Ok(list_root), Ok(glob)) = (CString::new(list_root), CString::new(glob)) else {
+        let (Ok(root), Ok(glob)) = (CString::new(root), CString::new(glob)) else {
             unreachable!("a C string has no NUL byte")
         };
-        od_table_list_open(op, list_root.as_ptr(), glob.as_ptr(), raw_options, err)
+        od_table_list_open(op, root.as_ptr(), glob.as_ptr(), raw_options, err)
     })
 }
 
@@ -639,14 +639,14 @@ fn parent(path: &str) -> &str {
 ///
 /// - `op` must be a valid, non-null [`OdOperator`] handle.
 /// - `target` must be a valid, non-null, NUL-terminated UTF-8 C string.
-/// - `glob` must be null or the glob pattern of `target` from `od_url_resolve`.
+/// - `pattern` must be null or the glob pattern of `target` from `od_url_resolve`.
 /// - `err` must point to a writable [`OdError`].
 /// - The returned cursor must be freed with [`od_du_cursor_free`].
 #[no_mangle]
 pub unsafe extern "C" fn od_table_du_open(
     op: *const OdOperator,
     target: *const c_char,
-    glob: *const c_char,
+    pattern: *const c_char,
     raw_options: OdListOptions,
     err: *mut OdError,
 ) -> *mut OdDuCursor {
@@ -666,8 +666,8 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
-        let glob = match optional_cstr(glob, "glob") {
-            Ok(glob) => glob,
+        let pattern = match optional_cstr(pattern, "pattern") {
+            Ok(pattern) => pattern,
             Err(message) => {
                 set_error(err, OdErrorCode::InvalidInput, message);
                 return std::ptr::null_mut();
@@ -681,7 +681,7 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
-        let split = glob.as_deref().and_then(split_glob);
+        let split = pattern.as_deref().and_then(split_glob);
         let entries: Result<Vec<_>, _> = if let Some((root, glob)) = split {
             block_on(odop.op.list_options(
                 &root,
@@ -956,7 +956,7 @@ unsafe fn copy_one(
 ///   handles.
 /// - `source` and `destination` must be valid, non-null, NUL-terminated UTF-8
 ///   C strings.
-/// - `source_glob` must be null or the glob pattern of `source` from
+/// - `source_pattern` must be null or the glob pattern of `source` from
 ///   `od_url_resolve`.
 /// - `err` must point to a writable [`OdError`].
 /// - The returned cursor must be freed with [`od_copy_cursor_free`].
@@ -964,7 +964,7 @@ unsafe fn copy_one(
 pub unsafe extern "C" fn od_table_copy_open(
     source_op: *const OdOperator,
     source: *const c_char,
-    source_glob: *const c_char,
+    source_pattern: *const c_char,
     destination_op: *const OdOperator,
     destination: *const c_char,
     raw_options: OdCopyOptions,
@@ -1001,8 +1001,8 @@ pub unsafe extern "C" fn od_table_copy_open(
                 return std::ptr::null_mut();
             }
         };
-        let source_glob = match optional_cstr(source_glob, "source glob") {
-            Ok(source_glob) => source_glob,
+        let source_pattern = match optional_cstr(source_pattern, "source pattern") {
+            Ok(source_pattern) => source_pattern,
             Err(message) => {
                 set_error(err, OdErrorCode::InvalidInput, message);
                 return std::ptr::null_mut();
@@ -1111,7 +1111,7 @@ pub unsafe extern "C" fn od_table_copy_open(
         // Plan (source, destination, size) pairs. Directory/glob copies keep the
         // path relative to the static base; hint/version are single-file only.
         let mut pairs: Vec<(String, String, u64)> = Vec::new();
-        if let Some((base, glob)) = source_glob.as_deref().and_then(split_glob) {
+        if let Some((base, glob)) = source_pattern.as_deref().and_then(split_glob) {
             if options.source_content_length_hint.is_some() || options.source_version.is_some() {
                 set_error(
                     err,
