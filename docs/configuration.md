@@ -62,8 +62,8 @@ a section after the secret merges over the
 
 - Without `enabled`, any key turns the section on. For example,
   `cache_config MAP{'memory_size': '1 GiB'}` turns the cache on.
-- `retry_config` and `timeout_config` are on for
-  [remote services](#option-reference) even without a key.
+- `retry_config` and `timeout_config` are on by default for
+  [remote services](#option-reference).
 - `enabled = true` alone turns the section on with its defaults.
 - `enabled = false` turns the section off. Its other keys are still checked, so
   a bad value is still an error.
@@ -174,23 +174,22 @@ Durations accept plain seconds or `ns`, `μs`, `ms`, `s`, `m`, `h`, `d`.
 
 ## Option reference
 
-Some defaults apply only to remote services: every service except `fs`, its
-alias `file`, and `memory`.
+Some defaults apply only to remote services. The local services are `fs`, its
+alias `file`, and `memory`. All other services are remote.
 
 ### `io_config`
 
-| Key                | Meaning                            | Notes                                        |
-| ------------------ | ---------------------------------- | -------------------------------------------- |
-| `read.concurrent`  | Parallel ranged reads per file     | Default `4` on remote services               |
-| `read.chunk_size`  | Size of each read request          | Default `8 MiB` on remote services           |
-| `write.concurrent` | Parallel parts per multipart write | Default `4` on remote services               |
-| `write.chunk_size` | Size of each uploaded part         | Services impose their own minimums           |
-| `concurrent_limit` | Ceiling on in-flight requests      | Applies across all operations                |
+| Key                | Meaning                            | Notes                                                                         |
+| ------------------ | ---------------------------------- | ----------------------------------------------------------------------------- |
+| `read.concurrent`  | Parallel ranged reads per file     | Default `4` on remote services, `1` on local ones                             |
+| `read.chunk_size`  | Size of each read request          | Default `8 MiB` on remote services; local ones read each range in one request |
+| `write.concurrent` | Parallel parts per multipart write | Default `4` on remote services, `1` on local ones                             |
+| `write.chunk_size` | Size of each uploaded part         | Services impose their own minimums                                            |
+| `concurrent_limit` | Ceiling on in-flight requests      | Applies across all operations                                                 |
 
 Remote services default to concurrent, prefetching reads and concurrent
-multipart uploads, since each request costs a network round trip. The local
-services keep their built-in defaults. Any value you set wins over these
-defaults.
+multipart uploads, since each request costs a network round trip. Any value you
+set wins over these defaults.
 
 `read.concurrent` and `write.concurrent` control fan-out *within* a single read
 or write; `concurrent_limit` caps the operator as a whole. Set the ceiling for
@@ -202,14 +201,14 @@ selective reads.
 
 ### `retry_config`
 
-| Key         | Default | Meaning                                          |
-| ----------- | ------- | ------------------------------------------------ |
-| `enabled`   | unset   | Turn retries on or off (see [Secrets](#secrets)) |
-| `max_times` | `3`     | Maximum attempts after a failure                 |
-| `factor`    | `4`     | Backoff multiplier                               |
-| `jitter`    | `true`  | Randomise backoff                                |
-| `min_delay` | `100ms` | Shortest backoff                                 |
-| `max_delay` | `10s`   | Longest backoff                                  |
+| Key         | Default                | Meaning                                          |
+| ----------- | ---------------------- | ------------------------------------------------ |
+| `enabled`   | On for remote services | Turn retries on or off (see [Secrets](#secrets)) |
+| `max_times` | `3`                    | Maximum attempts after a failure                 |
+| `factor`    | `4`                    | Backoff multiplier                               |
+| `jitter`    | `true`                 | Randomise backoff                                |
+| `min_delay` | `100ms`                | Shortest backoff                                 |
+| `max_delay` | `10s`                  | Longest backoff                                  |
 
 Retries cover transient failures (throttling, connection resets, timeouts).
 Permanent errors such as "not found" or "access denied" fail immediately.
@@ -220,11 +219,11 @@ your value when it would conflict.
 
 ### `timeout_config`
 
-| Key                 | Default | Meaning                                                                               |
-| ------------------- | ------- | ------------------------------------------------------------------------------------- |
-| `enabled`           | unset   | Turn timeouts on or off (see [Secrets](#secrets))                                     |
-| `operation_timeout` | `30s`   | Limit for each attempt of a stat, rename or directory creation                        |
-| `io_timeout`        | `2m`    | Limit for each attempt of one read chunk, uploaded part, listing step, delete or copy |
+| Key                 | Default                | Meaning                                                                               |
+| ------------------- | ---------------------- | ------------------------------------------------------------------------------------- |
+| `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                                     |
+| `operation_timeout` | `30s`                  | Limit for each attempt of a stat, rename or directory creation                        |
+| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, listing step, delete or copy |
 
 `io_timeout` limits a whole call, not each wait for data, and parallel reads
 and writes share the link. On a slow link, raise `io_timeout`, or lower the
@@ -240,7 +239,7 @@ See [caching](caching.md) for the full guide.
 
 | Key           | Default   | Meaning                                                        |
 | ------------- | --------- | -------------------------------------------------------------- |
-| `enabled`     | unset     | Turn the cache on or off (see [Secrets](#secrets))             |
+| `enabled`     | Off       | Turn the cache on or off (see [Secrets](#secrets))             |
 | `memory_size` | `256 MiB` | In-memory cache size                                           |
 | `disk_path`   | unset     | Local directory that enables the persistent on-disk tier       |
 | `disk_size`   | `1 GiB`   | On-disk cache size, at least `128 MiB`                         |

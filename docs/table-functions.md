@@ -119,8 +119,8 @@ The first thing to run when a URL misbehaves:
 `sections` shows the options in effect for the URL, after the secret merges
 over the global settings. It maps each section name, such as `retry` or `cache`,
 to that section's keys and values. `io` is always in the map. A section that is
-off is not. A key that is not in the map keeps its built-in default, if it has
-one.
+off is not. A key that is not in the map keeps its default from the
+[option reference](configuration.md#option-reference), if it has one.
 
 The sections are in a fixed order, the same for every service. From the service
 outwards, each section wraps the sections before it. So `retry`, which comes
