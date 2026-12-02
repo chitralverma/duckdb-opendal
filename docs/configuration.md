@@ -199,6 +199,12 @@ the combined fan-out, requests simply queue.
 Bigger chunks favour throughput on large scans; smaller chunks favour latency on
 selective reads.
 
+A file can have at most 10,000 parts on `s3`, `minio`, `r2` and `gcs`, and
+50,000 blocks on `azblob`. Without `write.chunk_size`, each part holds one
+DuckDB write of about 8 to 10 MB, so a file on `s3` can reach about 80 GiB. For
+a larger file, raise `write.chunk_size`, and raise
+[`io_timeout`](#timeout_config) so that each part still uploads in time.
+
 ### `retry_config`
 
 | Key         | Default                | Meaning                                          |
