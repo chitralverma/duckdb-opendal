@@ -51,7 +51,7 @@ pub(crate) struct DirectionConfig {
 pub(crate) struct IoConfig {
     pub(crate) read: DirectionConfig,
     pub(crate) write: DirectionConfig,
-    /// Most HTTP requests in flight at one time on the operator.
+    /// Maximum number of HTTP requests in flight at one time on the operator.
     concurrent_limit: Option<NonZeroUsize>,
 }
 
@@ -185,7 +185,7 @@ mod tests {
         }
     }
 
-    /// Answers every request with an empty 200 and keeps the most requests in flight.
+    /// Answers every request with an empty 200 and keeps the maximum number of requests in flight.
     #[derive(Clone, Default)]
     struct InFlight {
         now: Arc<AtomicUsize>,
