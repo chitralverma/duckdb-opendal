@@ -10,7 +10,7 @@ pub(crate) type Resolved = (CString, CString, CString, Option<CString>);
 
 pub(crate) unsafe fn resolve(
     url: *const c_char,
-    want_glob: bool,
+    want_pattern: bool,
 ) -> Result<Resolved, (OdErrorCode, String)> {
     let url_str = cstr(url).ok_or((
         OdErrorCode::InvalidInput,
@@ -63,12 +63,12 @@ pub(crate) unsafe fn resolve(
             "operation path contains a NUL byte".to_string(),
         ));
     }
-    let glob = (want_glob && has_glob(encoded_path)).then(|| glob_pattern(encoded_path));
+    let pattern = (want_pattern && has_glob(encoded_path)).then(|| glob_pattern(encoded_path));
     Ok((
         CString::new(scheme).unwrap(),
         CString::new(authority).unwrap(),
         CString::new(path).unwrap(),
-        glob.map(|glob| CString::new(glob).unwrap()),
+        pattern.map(|pattern| CString::new(pattern).unwrap()),
     ))
 }
 
@@ -119,14 +119,18 @@ mod tests {
     }
 
     #[test]
-    fn returns_a_glob_only_for_a_raw_wildcard_in_the_path() {
-        let glob = |url| resolved(url).3.map(|glob| glob.into_string().unwrap());
+    fn returns_a_pattern_only_for_a_raw_wildcard_in_the_path() {
+        let pattern = |url| {
+            resolved(url)
+                .3
+                .map(|pattern| pattern.into_string().unwrap())
+        };
         assert_eq!(
-            glob("s3://b/r%5B1%5D/*.parquet").as_deref(),
+            pattern("s3://b/r%5B1%5D/*.parquet").as_deref(),
             Some(r"r\[1\]/*.parquet")
         );
-        assert_eq!(glob("s3://b/r%5B1%5D.parquet"), None);
-        assert_eq!(glob("memory://[::1]/a.parquet"), None);
+        assert_eq!(pattern("s3://b/r%5B1%5D.parquet"), None);
+        assert_eq!(pattern("memory://[::1]/a.parquet"), None);
         let url = CString::new("s3://b/*.parquet").unwrap();
         assert!(matches!(
             unsafe { resolve(url.as_ptr(), false) },

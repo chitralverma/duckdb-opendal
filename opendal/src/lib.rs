@@ -79,7 +79,7 @@ const URL_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &add_bytes(
 
 /// Resolve a public URL into registered scheme, authority, and operation path.
 ///
-/// When `out_glob` is not null, it gets the path as a glob pattern, with a `\`
+/// When `out_pattern` is not null, it gets the path as a glob pattern, with a `\`
 /// before each percent-decoded ASCII character, or null when the URL path has
 /// no wildcard.
 ///
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn od_url_resolve(
     out_scheme: *mut *mut c_char,
     out_authority: *mut *mut c_char,
     out_path: *mut *mut c_char,
-    out_glob: *mut *mut c_char,
+    out_pattern: *mut *mut c_char,
     err: *mut OdError,
 ) -> i32 {
     crate::ffi::ffi_guard!(err, -1, "od_url_resolve", {
@@ -102,17 +102,17 @@ pub unsafe extern "C" fn od_url_resolve(
         *out_scheme = std::ptr::null_mut();
         *out_authority = std::ptr::null_mut();
         *out_path = std::ptr::null_mut();
-        let want_glob = !out_glob.is_null();
-        if want_glob {
-            *out_glob = std::ptr::null_mut();
+        let want_pattern = !out_pattern.is_null();
+        if want_pattern {
+            *out_pattern = std::ptr::null_mut();
         }
-        match crate::uri::resolve(url, want_glob) {
-            Ok((scheme, authority, path, glob)) => {
+        match crate::uri::resolve(url, want_pattern) {
+            Ok((scheme, authority, path, pattern)) => {
                 *out_scheme = scheme.into_raw();
                 *out_authority = authority.into_raw();
                 *out_path = path.into_raw();
-                if let Some(glob) = glob {
-                    *out_glob = glob.into_raw();
+                if let Some(pattern) = pattern {
+                    *out_pattern = pattern.into_raw();
                 }
                 crate::error::set_ok(err);
                 0
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn url_resolve_accepts_a_null_glob_output() {
+    fn url_resolve_accepts_a_null_pattern_output() {
         let url = CString::new("memory:///a/*.parquet").unwrap();
         let (mut scheme, mut authority, mut path) = (
             std::ptr::null_mut(),
