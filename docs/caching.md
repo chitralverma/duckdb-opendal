@@ -80,6 +80,9 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   `opendal` take effect immediately. One exception: when only modification
   time and size identify an object, an overwrite with the same size and
   modification time keeps the old chunks.
+- Without `disk_path`, each configuration gets its own cache, in memory only.
+  With `disk_path`, configurations that select the same subdirectory share one
+  cache, as [the disk tier](#the-disk-tier) describes.
 - While a file is read through this cache, DuckDB's external file cache steps
   aside for it, so the bytes are not held twice.
 - Caching is best-effort: if the cache cannot be set up (an unwritable
@@ -105,10 +108,13 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   that use different ones different `disk_path` values.
 - `io_config`, `retry_config`, `timeout_config` and `hedge_config` are request
   settings: they change only how requests are sent. Configurations that differ
-  only in request settings share one subdirectory and its cached data.
+  only in request settings share one subdirectory and its cached data. In one
+  process, they also share the downloads in progress, so a read can wait for,
+  or fail with, a download that uses the request settings of another
+  configuration.
 - One process uses a subdirectory at a time. A second DuckDB process that
-  selects the same subdirectory runs uncached, with a warning, until the first
-  closes, even if its request settings differ.
+  selects the same subdirectory runs uncached until the first closes, even if
+  its request settings differ.
 
 All keys are listed in [configuration](configuration.md#cache_config).
 

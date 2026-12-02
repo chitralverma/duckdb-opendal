@@ -26,7 +26,7 @@ pub(crate) struct Section {
     pub(crate) description: &'static CStr,
     pub(crate) keys: &'static [&'static str],
     /// Whether the options select the disk cache folder. Set false only for a
-    /// section that cannot change the bytes that a cache entry stores.
+    /// section that changes neither the cache settings nor the bytes it stores.
     pub(crate) selects_cache_folder: bool,
 }
 

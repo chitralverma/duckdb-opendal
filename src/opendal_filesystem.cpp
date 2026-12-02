@@ -267,8 +267,8 @@ static std::string CanonicalSchemeUrl(const std::string &url, const std::string 
 	return separator == std::string::npos ? url : scheme + url.substr(separator);
 }
 
-// Key of an operator in `operators_`: scheme://authority plus a 128-bit FNV-1a
-// digest of the resolved config and options, so credentials never sit in a map key.
+// Key of an operator in `operators_`: scheme://authority plus a 128-bit digest of
+// the resolved config and options, so credentials never sit in a map key.
 static std::string ConfigIdentity(const std::string &scheme, const std::string &authority,
                                   const std::map<std::string, std::string> &config,
                                   const std::map<std::string, std::string> &options) {
