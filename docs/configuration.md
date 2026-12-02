@@ -198,10 +198,16 @@ latency on selective reads.
 `concurrent_limit` applies to each connection to the service (see [Global
 defaults](#global-defaults) for when the extension opens one). A request is in
 flight from when it is sent until its response is read. Requests for
-credentials, for example to a cloud metadata service, also count. Requests above
-the limit queue, and the time in the queue counts toward the `timeout_config`
-budgets. Open files and running listings do not count, so a low limit does not
-make a query wait forever.
+credentials, for example to a cloud metadata service, also count. Open files and
+running listings do not count, so a low limit does not make a query wait
+forever.
+
+Requests above the limit wait in a queue, in the order they arrive. The wait is
+part of the attempt, so it counts toward the [limit for each
+attempt](#timeout_config). An attempt that waits past its limit fails, and a
+[retry](#retry_config) sends it again at the end of the queue. On a slow link, a
+stat can wait behind large reads until all its attempts fail. To prevent this,
+raise `operation_timeout` or `concurrent_limit`.
 
 A file can have at most 10,000 parts on `s3`, `minio`, `r2` and `gcs`, and
 50,000 blocks on `azblob`. Without `write.chunk_size`, each part holds one
