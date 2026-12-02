@@ -33,7 +33,6 @@ pub(super) const SECTION: Section = Section {
     ],
 };
 
-/// The operations that get a hedge when they are slow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Operations {
     stat: bool,
@@ -41,7 +40,6 @@ struct Operations {
 }
 
 impl Operations {
-    /// Parse a comma-separated list that names `stat` and `read` at most once each.
     fn parse(value: &str) -> Result<Self, String> {
         let error = || {
             invalid(
@@ -81,11 +79,9 @@ impl Display for Operations {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HedgeConfig {
-    /// Wait before each hedge of an operation without its own delay.
     delay: HumanDuration,
     stat_delay: HumanDuration,
     read_delay: HumanDuration,
-    /// Maximum hedges for one request.
     max_hedges: usize,
     operations: Operations,
 }

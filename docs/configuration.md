@@ -266,7 +266,8 @@ option. See the
 Hedging cuts the wait for a slow answer. If a stat or a read has no answer
 after a delay, the extension sends the same request again. This extra request
 is a hedge. The first answer wins, and the extension cancels the other
-requests. Hedging is off by default.
+requests. A temporary error, such as throttling, does not win while another
+request is still in flight. Hedging is off by default.
 
 | Key          | Default     | Meaning                                              |
 | ------------ | ----------- | ---------------------------------------------------- |
@@ -284,9 +285,11 @@ unknown, empty or repeated entry is an error.
 Hedging has costs and limits:
 
 - Each hedge is one more request to the service, and services such as `s3` bill
-  each request. A hedge of a read downloads the same bytes again.
+  each request. A hedge of a read downloads the same bytes again. Each
+  [retry](#retry_config) gets its own hedges.
 - A read from DuckDB on a remote service gets a hedge if all its data has not
-  arrived within the delay. So on a slow link, a read can download twice. Each
+  arrived within the delay. So on a slow link, a read can download once more
+  for each hedge. Each
   read request is at most [`read.chunk_size`](#io_config), and by default
   DuckDB reads at most 2 MiB at a time. Set `read_delay` above the time that
   such a read takes on your link, or set `operations` to `stat`.
@@ -295,8 +298,10 @@ Hedging has costs and limits:
   without `chunk_size`, get a hedge only if the service does not start to
   answer within the delay.
 - Each hedge is one more HTTP request for [`concurrent_limit`](#io_config), and
-  waits for a free slot. So with a limit of `1`, a hedge cannot start while the
-  first request holds the slot.
+  waits for a free slot. The delay includes the wait of the request for a slot.
+  So a request that waits in the queue for longer than the delay gets a hedge,
+  even if the service answers fast. With a limit of `1`, a hedge cannot start
+  while the first request holds the slot.
 - The [timeout](#timeout_config) of an attempt covers the request and its
   hedges: `operation_timeout` for a stat and `io_timeout` for a read. At the
   timeout, the extension stops all of them. So set each delay below its

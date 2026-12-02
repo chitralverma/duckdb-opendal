@@ -59,10 +59,10 @@ true
 
 # A cache that cannot start does not stop the URL, and `message` says why.
 statement ok
-COPY (SELECT 1 AS x) TO '__TEST_DIR__/info_cache_not_a_dir.csv';
+COPY (SELECT 1 AS x) TO '{TEST_DIR}/info_cache_not_a_dir.csv';
 
 statement ok
-SET GLOBAL opendal_cache_config = MAP{'disk_path':'__TEST_DIR__/info_cache_not_a_dir.csv'};
+SET GLOBAL opendal_cache_config = MAP{'disk_path':'{TEST_DIR}/info_cache_not_a_dir.csv'};
 
 query II
 SELECT usable, message LIKE 'OpenDAL cache disabled:%'

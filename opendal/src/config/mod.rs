@@ -433,8 +433,6 @@ mod tests {
         .is_err());
     }
 
-    /// Stats a path on an `http` operator whose server never answers, and
-    /// asserts that the stat times out after it opens `connections` connections.
     fn assert_stat_times_out_after(options: &[(&str, &str)], connections: usize) {
         crate::tests::init();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
