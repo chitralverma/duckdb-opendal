@@ -536,10 +536,11 @@ mod tests {
             "timeout.seconds",
             "retry.min_delay_ms",
         ] {
-            assert!(
-                OperatorConfig::parse(values(&[(key, "1")]), None).is_err(),
-                "accepted {key}"
-            );
+            let error = match OperatorConfig::parse(values(&[(key, "x")]), None) {
+                Ok(_) => panic!("accepted {key}"),
+                Err(error) => error,
+            };
+            assert!(!error.starts_with("invalid "), "{error}");
         }
     }
 

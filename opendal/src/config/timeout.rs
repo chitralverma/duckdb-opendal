@@ -41,10 +41,10 @@ impl TimeoutConfig {
         let section = SECTION.key();
         let mut config = Self::default();
         for (key, value) in values {
-            let parsed = HumanDuration::parse_positive(section, &key, &value)?;
+            let parse = || HumanDuration::parse_positive(section, &key, &value);
             match key.as_str() {
-                OPERATION_TIMEOUT => config.operation_timeout = parsed,
-                IO_TIMEOUT => config.io_timeout = parsed,
+                OPERATION_TIMEOUT => config.operation_timeout = parse()?,
+                IO_TIMEOUT => config.io_timeout = parse()?,
                 _ => return Err(unknown(SECTION, &key)),
             }
         }
