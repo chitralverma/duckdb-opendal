@@ -155,14 +155,18 @@ for `fs`. Needs no secret.
 
 DuckDB's `read_*` functions, `glob()`, `opendal_ls`, `opendal_du` and
 `opendal_copy` expand a path that contains `*`, `[` or `{`. The fixed part of
-the path ends at the last `/` before the first wildcard. OpenDAL lists from
-there. Without `start_after`, `versions` or `deleted`, a pattern such as
-`year=*/month=11/*.parquet` lists only the directories that can match.
+the path ends at the last `/` before the first wildcard. The extension lists
+from there. Without `start_after`, `versions` or `deleted`, a pattern such as
+`year=*/month=11/*.parquet` lists only the directories that can match. On an
+object store, each of these directories costs one list request for each page of
+entries in it. On services that list recursively, such as `s3`, `gcs` and
+`azblob`, a `**` component lists everything below it in one listing. This costs
+fewer requests on a tree of many small directories.
 
 | Pattern            | Matches                                                                                                         |
 | ------------------ | --------------------------------------------------------------------------------------------------------------- |
 | `*`                | Zero or more characters in one path component                                                                   |
-| `**`               | Zero or more path components. It must be a whole component.                                                     |
+| `**`               | Zero or more path components                                                                                    |
 | `[ab]`, `[a-z]`    | One character in the set or range                                                                               |
 | `[!a-z]`, `[^a-z]` | One character that is not in the set or range                                                                   |
 | `{a,b}`            | One of the alternatives, in one path component. Unlike shell brace expansion, it matches only names that exist. |

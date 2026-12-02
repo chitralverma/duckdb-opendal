@@ -168,8 +168,6 @@ character that the URL would otherwise read as syntax, so they read back as the
 same object. DuckDB's own filesystems do not decode paths; see
 [the differences](coexistence.md#differences-from-duckdbs-filesystems).
 
-Leading and trailing whitespace in a path is trimmed.
-
 ## Units
 
 Sizes accept plain byte counts or a unit suffix (case matters):
@@ -268,9 +266,11 @@ file on `minio` or `azblob` also makes such a copy, and it has no `chunk_size`
 option. See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 
-A [glob](table-functions.md#glob-patterns) can send many list requests before it
-finds its next match, so `list_timeout` is longer than `io_timeout`. Each of
-these list requests also has the `list_timeout` limit.
+`list_timeout` applies to every listing, such as `opendal_ls`, `glob()` and a
+`read_*` function with a [glob](table-functions.md#glob-patterns). To get its
+next entry, a glob can send many list requests, so the default of
+`list_timeout` is longer than that of `io_timeout`. Each of these
+list requests also has the `list_timeout` limit.
 
 ### `hedge_config`
 
