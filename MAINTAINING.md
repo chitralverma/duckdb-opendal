@@ -120,7 +120,11 @@ for the full checklist. Summary:
    GitHub release with generated notes. Review and **publish the draft**.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml`): set `version` to `X.Y.Z` and `ref` to
-   the release commit, so the registry builds exactly the tagged commit.
+   the release commit, so the registry builds exactly the tagged commit. Keep
+   its text the same as the README: `description` is the README's first
+   paragraph, `hello_world` is the code block after "These queries need no
+   account", and `extended_description` follows the README sections. The GitHub
+   repository description is also the README's first paragraph.
 7. **Open/refresh the community-extensions PR** (or, if already listed, a
    follow-up PR bumping `version` + `ref`).
 
