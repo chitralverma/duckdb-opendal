@@ -3,8 +3,8 @@
 # group: [common]
 
 #
-# Sets each section in turn (retry / timeout / concurrent-limit / cache) via
-# the global config surface, proving each attaches without breaking I/O. Remote
+# Sets each section in turn (retry / timeout / concurrent-limit / hedge / cache)
+# via the global config surface, proving each attaches without breaking I/O. Remote
 # services also keep their default retry and timeout. The
 # all-at-once global surface is global_config.test; break paths are errors.test.
 # Config is set before seeding because the memory service gives each distinct
@@ -63,6 +63,21 @@ SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/layers/io.parquet');
 
 statement ok
 RESET opendal_io_config;
+
+# hedge layer: a 1ms delay sends most stats and reads again
+statement ok
+SET GLOBAL opendal_hedge_config = MAP{'delay':'1ms'};
+
+statement ok
+COPY (SELECT range AS id FROM range(200)) TO '{OPENDAL_BASE}/layers/hedge.parquet' (FORMAT parquet);
+
+query I
+SELECT sum(id) FROM read_parquet('{OPENDAL_BASE}/layers/hedge.parquet');
+----
+19900
+
+statement ok
+RESET opendal_hedge_config;
 
 # cache layer
 statement ok

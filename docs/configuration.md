@@ -278,9 +278,9 @@ win while another request is still in flight. Hedging is off by default.
 | `max_hedges` | `1`         | Maximum hedges for one request, `1` to `3`           |
 | `operations` | `stat,read` | The requests that get hedges: `stat`, `read` or both |
 
-Each hedge waits one more delay after the request before it. Write
-`operations` as a comma-separated list. Spaces around an entry are ignored. An
-unknown, empty or repeated entry is an error.
+The delays must be positive. Each hedge waits one more delay after the request
+before it. Write `operations` as a comma-separated list. Spaces around an entry
+are ignored. An unknown, empty or repeated entry is an error.
 
 Hedging has costs and limits:
 

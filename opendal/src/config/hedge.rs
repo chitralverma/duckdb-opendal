@@ -6,7 +6,7 @@ use std::time::Duration;
 use opendal::layers::HedgeLayer;
 use opendal::Operator;
 
-use super::value::{invalid, unknown, HumanDuration};
+use super::value::{invalid, positive_usize, unknown, HumanDuration};
 use super::{Options, Section, ENABLED};
 
 const DELAY: &str = "delay";
@@ -100,18 +100,14 @@ impl HedgeConfig {
                 STAT_DELAY => stat_delay = Some(duration()?),
                 READ_DELAY => read_delay = Some(duration()?),
                 MAX_HEDGES => {
-                    max_hedges = value
-                        .parse()
-                        .ok()
-                        .filter(|count| MAX_HEDGES_RANGE.contains(count))
-                        .ok_or_else(|| {
-                            let expected = format!(
-                                "expected an integer from {} to {}",
-                                MAX_HEDGES_RANGE.start(),
-                                MAX_HEDGES_RANGE.end()
-                            );
-                            invalid(section, &key, &value, &expected)
-                        })?
+                    max_hedges = positive_usize(section, &key, &value)?.get();
+                    if !MAX_HEDGES_RANGE.contains(&max_hedges) {
+                        return Err(format!(
+                            "{section}.{MAX_HEDGES} must be between {} and {}",
+                            MAX_HEDGES_RANGE.start(),
+                            MAX_HEDGES_RANGE.end()
+                        ));
+                    }
                 }
                 OPERATIONS => operations = Operations::parse(&value)?,
                 _ => return Err(unknown(SECTION, &key)),
