@@ -18,6 +18,7 @@ mod ffi;
 mod lister;
 mod mutate;
 mod operator;
+mod presign;
 mod reader;
 mod runtime;
 mod stat;
@@ -40,6 +41,7 @@ pub use operator::{
     od_schemes_len, od_sections_entry, od_sections_len, OdAppliedSection, OdOperator, OdOption,
     OdSchemeList, OdSection,
 };
+pub use presign::{od_presign, od_presigned_free, OdPresigned, OdPresignedRequest};
 pub use reader::{od_reader_free, od_reader_open, od_reader_read, OdReader};
 pub use stat::{od_dir_exists, od_exists, od_stat, OdMetadata};
 pub use table::{
