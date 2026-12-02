@@ -163,8 +163,8 @@ FROM opendal_stat('memory:///reports/q1%202026.parquet');   -- same object
 FROM opendal_stat('memory:///reports/q1%2F2026.parquet');   -- rejected
 ```
 
-In a [glob](table-functions.md#glob-patterns), a percent-encoded character is
-literal. URLs that the extension returns, such as `glob()` results, encode each
+[Glob patterns](table-functions.md#glob-patterns) describes percent-encoding in
+a glob. URLs that the extension returns, such as `glob()` results, encode each
 character that the URL would otherwise read as syntax, so they read back as the
 same object.
 
