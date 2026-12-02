@@ -157,7 +157,7 @@ mod tests {
     use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext};
 
     use super::*;
-    use crate::config::tests::empty_ok;
+    use crate::config::tests::ok;
     use crate::runtime::runtime;
 
     fn parsed(values: &[(&str, &str)]) -> IoConfig {
@@ -203,7 +203,7 @@ mod tests {
             self.peak.fetch_max(now, Ordering::SeqCst);
             tokio::task::yield_now().await;
             self.now.fetch_sub(1, Ordering::SeqCst);
-            Ok(empty_ok())
+            Ok(ok(Buffer::new()))
         }
     }
 

@@ -82,7 +82,7 @@ CREATE SECRET info_s3 (TYPE s3, SCOPE 's3://info-defaults', config MAP{'access_k
 query I
 SELECT sections FROM opendal_info('s3://info-defaults/a.parquet');
 ----
-{timeout={operation_timeout=30s, io_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
+{timeout={operation_timeout=30s, io_timeout=2m, list_timeout=10m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
 
 statement ok
 SET GLOBAL opendal_retry_config = MAP{'enabled':'false'};
@@ -109,7 +109,7 @@ query II
 SELECT sections['retry'], sections['timeout']
 FROM opendal_info('s3://info-defaults/on/a.parquet');
 ----
-{max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}	{operation_timeout=30s, io_timeout=2m}
+{max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}	{operation_timeout=30s, io_timeout=2m, list_timeout=10m}
 
 statement ok
 RESET opendal_retry_config;
