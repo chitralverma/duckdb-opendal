@@ -7,6 +7,8 @@
 
 require opendal
 
+require parquet
+
 require-env OPENDAL_MINIO_ENDPOINT
 
 # Do not skip service (HTTP/connection) errors.
@@ -33,3 +35,21 @@ SELECT usable, message LIKE '%unknown field `enable_virtual_host_style`%'
 FROM opendal_info('minio://s3-key/a.parquet');
 ----
 false	true
+
+# DuckDB writes a minio:// file to a temp object and moves it over the target.
+# MinIO has no rename, so the move copies the object and deletes the temp one.
+statement ok
+COPY (SELECT 1 AS x) TO 'minio://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS x FROM range(5)) TO 'minio://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('minio://warehouse/svc/ow/data.parquet');
+----
+5
+
+query I
+SELECT count(*) FROM glob('minio://warehouse/svc/ow/*');
+----
+1
