@@ -19,9 +19,8 @@ set ignore_error_messages
 # (External-object reads live in common/external_read.test, gated on
 # OPENDAL_EXTERNAL_BASE — they run against every externally-seeded service.)
 
-# Overwrite replaces the object's contents. DuckDB writes a temp object then
-# moves it over the target; s3 has no server-side rename, so this exercises the
-# capability-driven copy+delete fallback.
+# Overwrite replaces the object's contents. DuckDB writes s3:// paths directly,
+# with no temp object.
 statement ok
 COPY (SELECT 1 AS x) TO 's3://warehouse/svc/ow.parquet' (FORMAT parquet);
 
@@ -250,6 +249,51 @@ query I
 SELECT count(*) FROM glob('s3://warehouse/counted/parts/**/*.parquet');
 ----
 1
+
+# The proxy stores each PUT under lost-reply/ but answers the first one per URL
+# with a 503. Only 2 parts: each failed part uses one retry of the writer call.
+statement ok
+CREATE SECRET s3_lost_reply (
+    TYPE s3, SCOPE 's3://warehouse/lost-reply',
+    config MAP{'access_key_id':'{OPENDAL_S3_ACCESS_KEY_ID}','secret_access_key':'{OPENDAL_S3_SECRET_ACCESS_KEY}','region':'{OPENDAL_S3_REGION}','endpoint':'{OPENDAL_PROXY}','enable_virtual_host_style':'false'},
+    io_config MAP{'write.chunk_size':'5 MiB'}
+);
+
+statement ok
+SELECT proxy_reset();
+
+statement ok
+COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(15000))
+TO 's3://warehouse/lost-reply/data.csv' (FORMAT csv);
+
+query I
+SELECT proxy_count('LOST') >= 2;
+----
+true
+
+query II
+SELECT count(*), sum(id) FROM read_csv('s3://warehouse/lost-reply/data.csv');
+----
+15000	112492500
+
+statement ok
+SELECT proxy_reset();
+
+query I
+SELECT bytes_copied > 0
+FROM opendal_copy('s3://warehouse/lost-reply/data.csv', 's3://warehouse/lost-reply/copy.csv');
+----
+true
+
+query I
+SELECT proxy_count('LOST') > 0;
+----
+true
+
+query II
+SELECT count(*), sum(id) FROM read_csv('s3://warehouse/lost-reply/copy.csv');
+----
+15000	112492500
 
 statement ok
 SET opendal_override_schemes = '';

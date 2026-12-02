@@ -67,9 +67,9 @@ impl<T> Toggle<T> {
         })
     }
 
-    fn active(&self) -> Option<&T> {
+    fn active(&self, on_by_default: bool) -> Option<&T> {
         self.enabled
-            .unwrap_or(self.configured)
+            .unwrap_or(self.configured || on_by_default)
             .then_some(&self.config)
     }
 }
@@ -157,6 +157,7 @@ impl OperatorConfig {
 
     pub(crate) fn apply_layers(&self, mut op: Operator) -> AppliedConfig {
         let service = op.info().scheme();
+        let remote = io::is_remote(service);
         let mut sections = Vec::new();
         let mut applied = |section: Section, options: Options| {
             sections.push(AppliedSection {
@@ -164,12 +165,9 @@ impl OperatorConfig {
                 options,
             })
         };
-        if let Some(config) = self.retry.active() {
-            let mut options = Options::default();
-            op = config.apply(op, &mut options);
-            applied(retry::SECTION, options);
-        }
-        if let Some(config) = self.timeout.active() {
+        // Retry outside timeout: each attempt gets its own deadline, and
+        // OpenDAL retries an attempt that timed out.
+        if let Some(config) = self.timeout.active(remote) {
             let mut options = Options::default();
             op = config.apply(op, &mut options);
             applied(timeout::SECTION, options);
@@ -178,7 +176,12 @@ impl OperatorConfig {
         let mut options = Options::default();
         op = io.apply(op, &mut options);
         applied(io::SECTION, options);
-        let (cache, warning) = match self.cache.active() {
+        if let Some(config) = self.retry.active(remote) {
+            let mut options = Options::default();
+            op = config.apply(op, &mut options);
+            applied(retry::SECTION, options);
+        }
+        let (cache, warning) = match self.cache.active(false) {
             Some(config) => {
                 let mut options = Options::default();
                 match config.apply(op.clone(), self.cache_namespace.as_deref(), &mut options) {
@@ -204,9 +207,16 @@ impl OperatorConfig {
 
 #[cfg(test)]
 mod tests {
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
     use super::*;
     use human_units::iec::Prefix;
     use value::unknown;
+
+    type AppliedOptions = Vec<(String, String)>;
 
     fn values(values: &[(&str, &str)]) -> Vec<(String, String)> {
         values
@@ -215,15 +225,80 @@ mod tests {
             .collect()
     }
 
-    fn applied(options: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    fn memory() -> Operator {
+        Operator::new(opendal::services::Memory::default()).unwrap()
+    }
+
+    fn s3() -> Operator {
+        Operator::new(
+            opendal::services::S3::default()
+                .bucket("bucket")
+                .region("us-east-1"),
+        )
+        .unwrap()
+    }
+
+    fn sections(
+        op: Operator,
+        options: &[(&str, &str)],
+    ) -> Result<Vec<(String, AppliedOptions)>, String> {
         let config = OperatorConfig::parse(values(options), None)?;
-        let op = Operator::new(opendal::services::Memory::default()).unwrap();
         Ok(config
             .apply_layers(op)
             .sections
-            .iter()
-            .map(|section| section.name.to_str().unwrap().to_string())
+            .into_iter()
+            .map(|section| {
+                let name = section.name.to_str().unwrap().to_string();
+                (name, section.options.0)
+            })
             .collect())
+    }
+
+    fn names(sections: &[(String, AppliedOptions)]) -> Vec<&str> {
+        sections.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    fn options_of(sections: &[(String, AppliedOptions)], section: Section) -> &AppliedOptions {
+        &sections
+            .iter()
+            .find(|(name, _)| name == section.key())
+            .unwrap_or_else(|| panic!("no {}", section.key()))
+            .1
+    }
+
+    fn applied(options: &[(&str, &str)]) -> Result<Vec<String>, String> {
+        Ok(names(&sections(memory(), options)?)
+            .into_iter()
+            .map(str::to_string)
+            .collect())
+    }
+
+    fn documented_rows(section: Section) -> Vec<Vec<String>> {
+        let docs = include_str!("../../../docs/configuration.md");
+        let heading = format!("### `{}`", section.parameter.to_str().unwrap());
+        let (_, after) = docs
+            .split_once(&heading)
+            .unwrap_or_else(|| panic!("no {heading}"));
+        after
+            .lines()
+            .skip_while(|line| !line.starts_with('|'))
+            .take_while(|line| line.starts_with('|'))
+            .skip(2)
+            .map(|line| {
+                line.trim_matches('|')
+                    .split('|')
+                    .map(|cell| cell.trim().trim_matches('`').to_string())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn documented_defaults(section: Section) -> AppliedOptions {
+        documented_rows(section)
+            .into_iter()
+            .filter(|row| row[0] != ENABLED)
+            .map(|row| (row[0].clone(), row[1].clone()))
+            .collect()
     }
 
     #[test]
@@ -242,9 +317,9 @@ mod tests {
         .unwrap();
         assert_eq!(config.io.read.concurrent.map(|value| value.get()), Some(2));
         assert_eq!(config.io.read_chunk(), Some(iec(8, Prefix::Mebi)));
-        assert!(config.retry.active().is_some());
-        assert!(config.timeout.active().is_some());
-        assert!(config.cache.active().is_some());
+        assert!(config.retry.active(false).is_some());
+        assert!(config.timeout.active(false).is_some());
+        assert!(config.cache.active(false).is_some());
     }
 
     #[test]
@@ -275,21 +350,114 @@ mod tests {
 
     #[test]
     fn docs_list_every_key() {
-        let docs = include_str!("../../../docs/configuration.md");
         for section in SECTIONS {
-            let heading = format!("### `{}`", section.parameter.to_str().unwrap());
-            let (_, after) = docs
-                .split_once(&heading)
-                .unwrap_or_else(|| panic!("no {heading}"));
-            let documented: Vec<&str> = after
-                .lines()
-                .skip_while(|line| !line.starts_with('|'))
-                .take_while(|line| line.starts_with('|'))
-                .filter_map(|line| line.strip_prefix("| `")?.split_once('`'))
-                .map(|(key, _)| key)
+            let documented: Vec<String> = documented_rows(section)
+                .into_iter()
+                .map(|row| row[0].clone())
                 .collect();
-            assert_eq!(documented, section.keys, "{heading}");
+            assert_eq!(documented, section.keys, "{}", section.key());
         }
+    }
+
+    #[test]
+    fn remote_services_get_the_documented_retry_and_timeout() {
+        let applied = sections(s3(), &[]).unwrap();
+        assert_eq!(names(&applied), ["timeout", "io", "retry"]);
+        for section in [retry::SECTION, timeout::SECTION] {
+            assert_eq!(
+                options_of(&applied, section),
+                &documented_defaults(section),
+                "{}",
+                section.key()
+            );
+        }
+    }
+
+    #[test]
+    fn local_services_get_no_retry_or_timeout() {
+        opendal::init_default_registry();
+        for op in [
+            memory(),
+            Operator::from_uri("fs:///tmp").unwrap(),
+            Operator::from_uri("file:///tmp").unwrap(),
+        ] {
+            let scheme = op.info().scheme();
+            assert_eq!(names(&sections(op, &[]).unwrap()), ["io"], "{scheme}");
+        }
+    }
+
+    #[test]
+    fn enabled_false_turns_off_the_remote_defaults() {
+        let applied = sections(
+            s3(),
+            &[("retry.enabled", "false"), ("timeout.enabled", "false")],
+        );
+        assert_eq!(names(&applied.unwrap()), ["io"]);
+    }
+
+    #[test]
+    fn a_set_delay_moves_the_other_default() {
+        let delays = |options| {
+            let applied = sections(memory(), options).unwrap();
+            let retry = options_of(&applied, retry::SECTION);
+            let value = |key| retry.iter().find(|(k, _)| k == key).unwrap().1.clone();
+            (value("min_delay"), value("max_delay"))
+        };
+        assert_eq!(
+            delays(&[("retry.min_delay", "30s")]),
+            ("30s".into(), "30s".into())
+        );
+        assert_eq!(
+            delays(&[("retry.max_delay", "50ms")]),
+            ("50ms".into(), "50ms".into())
+        );
+        assert!(sections(
+            memory(),
+            &[("retry.min_delay", "2s"), ("retry.max_delay", "1s")]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_timed_out_attempt_is_retried() {
+        crate::tests::init();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (accepted, connections) = mpsc::channel();
+        // Keeps each connection open in the channel and never answers.
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                if accepted.send(stream).is_err() {
+                    return;
+                }
+            }
+        });
+        let config = OperatorConfig::parse(
+            values(&[
+                ("timeout.operation_timeout", "100ms"),
+                ("retry.max_times", "2"),
+                ("retry.min_delay", "10ms"),
+            ]),
+            None,
+        )
+        .unwrap();
+        let http = opendal::services::Http::default().endpoint(&endpoint);
+        let op = config.apply_layers(Operator::new(http).unwrap()).op;
+        let (done, stat) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(crate::runtime::block_on(op.stat("never-answered")));
+        });
+        let error = stat
+            .recv_timeout(Duration::from_secs(10))
+            .expect("stat must time out, not hang")
+            .expect_err("stat must fail");
+        assert!(error.to_string().contains("timeout"), "{error}");
+        for attempt in 1..=3 {
+            connections
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap_or_else(|_| panic!("attempt {attempt} opened no connection"));
+        }
+        assert!(connections.try_recv().is_err(), "more than 3 attempts");
     }
 
     #[test]
@@ -332,8 +500,7 @@ mod tests {
         let disk_path = file.path().to_str().unwrap();
         let config =
             OperatorConfig::parse(values(&[("cache.disk_path", disk_path)]), None).unwrap();
-        let op = Operator::new(opendal::services::Memory::default()).unwrap();
-        let applied = config.apply_layers(op);
+        let applied = config.apply_layers(memory());
         assert!(applied.warning.is_some());
         assert!(applied
             .sections
@@ -369,22 +536,23 @@ mod tests {
             "timeout.seconds",
             "retry.min_delay_ms",
         ] {
-            assert!(
-                OperatorConfig::parse(values(&[(key, "1")]), None).is_err(),
-                "accepted {key}"
-            );
+            let error = match OperatorConfig::parse(values(&[(key, "x")]), None) {
+                Ok(_) => panic!("accepted {key}"),
+                Err(error) => error,
+            };
+            assert!(!error.starts_with("invalid "), "{error}");
         }
     }
 
     #[test]
-    fn rejects_zero_timeouts() {
-        for key in ["operation_timeout", "io_timeout"] {
-            let error = match OperatorConfig::parse(
-                [(format!("timeout.{key}"), "0s".to_string())]
-                    .into_iter()
-                    .collect(),
-                None,
-            ) {
+    fn rejects_zero_durations() {
+        for key in [
+            "timeout.operation_timeout",
+            "timeout.io_timeout",
+            "retry.min_delay",
+            "retry.max_delay",
+        ] {
+            let error = match OperatorConfig::parse(values(&[(key, "0s")]), None) {
                 Ok(_) => panic!("accepted zero {key}"),
                 Err(error) => error,
             };

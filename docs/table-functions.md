@@ -118,22 +118,24 @@ The first thing to run when a URL misbehaves:
 
 `sections` shows the options in effect for the URL, after the secret merges
 over the global settings. It maps each section name, such as `retry` or `cache`,
-to that section's keys and values, such as `{max_times=5}`. `io` is always in
-the map. A section that is off is not. A key that is not in the map keeps its
-built-in default, if it has one.
+to that section's keys and values. `io` is always in the map. A section that is
+off is not. A key that is not in the map keeps its default from the
+[option reference](configuration.md#option-reference), if it has one.
 
 The sections are in a fixed order, the same for every service. From the service
-outwards, each section wraps the sections before it. So `timeout`, which comes
-after `retry`, limits all retry attempts together. The `read.*` and `write.*`
+outwards, each section wraps the sections before it. So `retry`, which comes
+after `timeout`, retries an attempt that timed out. The `read.*` and `write.*`
 keys of `io` are outside this order: they split each file read or write into
-requests, and each request then passes through all sections.
+requests, and each request then passes through all sections. The parts of one
+write share one retry count, as [`retry_config`](configuration.md#retry_config)
+explains.
 
 For example, on an `s3` URL with `opendal_retry_config` set to
 `MAP{'max_times': '5'}`:
 
 ```sql
 SELECT sections FROM opendal_info('s3://warehouse/data/');
--- {retry={max_times=5}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}}
+-- {timeout={operation_timeout=30s, io_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=5, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
 ```
 
 ## `opendal_schemes`

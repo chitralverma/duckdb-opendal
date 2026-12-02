@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use opendal::layers::TimeoutLayer;
 use opendal::Operator;
 
-use super::value::{invalid, unknown, HumanDuration};
+use super::value::{unknown, HumanDuration};
 use super::{Options, Section, ENABLED};
 
 const OPERATION_TIMEOUT: &str = "operation_timeout";
+const DEFAULT_OPERATION_TIMEOUT: HumanDuration = HumanDuration::new(Duration::from_secs(30));
 const IO_TIMEOUT: &str = "io_timeout";
+const DEFAULT_IO_TIMEOUT: HumanDuration = HumanDuration::new(Duration::from_secs(120));
 
 pub(super) const SECTION: Section = Section {
     name: c"timeout",
@@ -16,12 +19,21 @@ pub(super) const SECTION: Section = Section {
     keys: &[ENABLED, OPERATION_TIMEOUT, IO_TIMEOUT],
 };
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct TimeoutConfig {
-    /// Timeout for control operations such as stat/delete.
-    operation_timeout: Option<HumanDuration>,
-    /// Timeout for I/O operations and body methods.
-    io_timeout: Option<HumanDuration>,
+    /// Timeout for each attempt of a control operation such as stat.
+    operation_timeout: HumanDuration,
+    /// Timeout for each attempt of an I/O call such as one read chunk.
+    io_timeout: HumanDuration,
+}
+
+impl Default for TimeoutConfig {
+    fn default() -> Self {
+        Self {
+            operation_timeout: DEFAULT_OPERATION_TIMEOUT,
+            io_timeout: DEFAULT_IO_TIMEOUT,
+        }
+    }
 }
 
 impl TimeoutConfig {
@@ -29,13 +41,10 @@ impl TimeoutConfig {
         let section = SECTION.key();
         let mut config = Self::default();
         for (key, value) in values {
-            let parsed = HumanDuration::parse(section, &key, &value)?;
-            if parsed.is_zero() {
-                return Err(invalid(section, &key, &value, "duration must be positive"));
-            }
+            let parse = || HumanDuration::parse_positive(section, &key, &value);
             match key.as_str() {
-                OPERATION_TIMEOUT => config.operation_timeout = Some(parsed),
-                IO_TIMEOUT => config.io_timeout = Some(parsed),
+                OPERATION_TIMEOUT => config.operation_timeout = parse()?,
+                IO_TIMEOUT => config.io_timeout = parse()?,
                 _ => return Err(unknown(SECTION, &key)),
             }
         }
@@ -43,15 +52,12 @@ impl TimeoutConfig {
     }
 
     pub(crate) fn apply(&self, op: Operator, options: &mut Options) -> Operator {
-        let mut layer = TimeoutLayer::new();
-        if let Some(value) = self.operation_timeout {
-            layer = layer.with_timeout(value.get());
-            options.set(OPERATION_TIMEOUT, value);
-        }
-        if let Some(value) = self.io_timeout {
-            layer = layer.with_io_timeout(value.get());
-            options.set(IO_TIMEOUT, value);
-        }
-        op.layer(layer)
+        options.set(OPERATION_TIMEOUT, self.operation_timeout);
+        options.set(IO_TIMEOUT, self.io_timeout);
+        op.layer(
+            TimeoutLayer::new()
+                .with_timeout(self.operation_timeout.get())
+                .with_io_timeout(self.io_timeout.get()),
+        )
     }
 }

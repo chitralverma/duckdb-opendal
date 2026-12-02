@@ -54,9 +54,8 @@ SELECT * FROM opendal_copy(
 ----
 does not support copy_with_if_not_exists
 
-# Overwrite replaces the object's contents. DuckDB writes a temp object then
-# moves it over the target; gcs has no server-side rename, so this exercises the
-# capability-driven copy+delete fallback.
+# Overwrite replaces the object's contents. DuckDB writes gcs:// paths directly,
+# with no temp object.
 statement ok
 COPY (SELECT 1 AS x) TO 'gcs://warehouse/svc/ow.parquet' (FORMAT parquet);
 

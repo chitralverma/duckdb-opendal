@@ -163,3 +163,14 @@ other. For example, `httpfs` ignores the `opendal` parameters, and `opendal`
 rejects a secret that `httpfs` created. To use both extensions, create the
 secrets of the other extension before `LOAD opendal`, and give each secret a
 `SCOPE` that only one extension serves.
+
+## Differences from DuckDB's filesystems
+
+These differences apply to every `opendal` service and every function: DuckDB's
+`read_*` functions, `glob()` and the [table functions](table-functions.md). The
+[service guides](services/README.md) list the differences that only one service
+has.
+
+| Topic    | DuckDB (`httpfs` and the local filesystem)               | `opendal`                                                                                                                                                      |
+| -------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Timeouts | `http_timeout` limits each wait for data on a connection | [`timeout_config`](configuration.md#timeout_config) limits each whole call, such as one read chunk or one uploaded part, so its `io_timeout` default is longer |

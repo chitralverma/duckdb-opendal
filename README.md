@@ -76,7 +76,7 @@ CREATE SECRET warehouse (
     },
     retry_config MAP{
         'max_times': '5',
-        'jitter': 'true'
+        'max_delay': '30s'
     }
 );
 
@@ -121,7 +121,7 @@ Each release pins a DuckDB version and an Apache OpenDAL release or revision:
 
 | Extension           | DuckDB | OpenDAL   | Services                                                                        |
 | ------------------- | ------ | --------- | ------------------------------------------------------------------------------- |
-| unreleased (`main`) | v2.0.x | `ce0712c` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `minio`, `r2`, `s3` |
+| unreleased (`main`) | v2.0.x | `940b10c` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `minio`, `r2`, `s3` |
 | 0.2.0               | v2.0.x | `fce9cde` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `s3`                |
 | 0.1.0               | v1.5.x | `3180510` | `fs`, `memory`, `s3`                                                            |
 
