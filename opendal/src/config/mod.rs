@@ -248,7 +248,9 @@ mod tests {
         Operator::new(
             opendal::services::S3::default()
                 .bucket("bucket")
-                .region("us-east-1"),
+                .region("us-east-1")
+                .access_key_id("key")
+                .secret_access_key("secret"),
         )
         .unwrap()
     }
@@ -507,10 +509,14 @@ mod tests {
         assert_eq!(options_of(&applied, hedge::SECTION), &expected);
     }
 
-    pub(super) fn empty_ok() -> http::Response<HttpBody> {
+    pub(super) fn ok(body: Buffer) -> http::Response<HttpBody> {
+        let length = body.len();
         http::Response::builder()
-            .header(http::header::CONTENT_LENGTH, 0)
-            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+            .header(http::header::CONTENT_LENGTH, length)
+            .body(HttpBody::new(
+                futures::stream::iter([Ok(body)]),
+                Some(length as u64),
+            ))
             .unwrap()
     }
 
@@ -527,7 +533,7 @@ mod tests {
                 let _ = self.held.send(());
                 futures::future::pending::<()>().await;
             }
-            Ok(empty_ok())
+            Ok(ok(Buffer::new()))
         }
     }
 
@@ -562,6 +568,38 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("stat must time out, not wait for the slot")
             .expect_err("stat must fail");
+        assert!(error.to_string().contains("timeout"), "{error}");
+    }
+
+    /// Answers each request with an empty S3 listing after 200ms.
+    struct SlowListing;
+
+    impl HttpTransport for SlowListing {
+        async fn fetch(
+            &self,
+            _: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Ok(ok(Buffer::from(
+                "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+            )))
+        }
+    }
+
+    fn list_slowly(options: &[(&str, &str)]) -> opendal::Result<Vec<opendal::Entry>> {
+        let context =
+            OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
+        let options = [&[("retry.enabled", "false")], options].concat();
+        let config = OperatorConfig::parse(values(&options), None).unwrap();
+        let op = config.apply_layers(s3().with_context(context)).op;
+        crate::runtime::block_on(op.list("dir/"))
+    }
+
+    #[test]
+    fn list_timeout_and_not_io_timeout_limits_a_listing() {
+        list_slowly(&[("timeout.io_timeout", "50ms")]).expect("io_timeout ended a listing");
+        let error = list_slowly(&[("timeout.list_timeout", "50ms")])
+            .expect_err("list_timeout did not end a listing");
         assert!(error.to_string().contains("timeout"), "{error}");
     }
 
@@ -655,6 +693,7 @@ mod tests {
         for key in [
             "timeout.operation_timeout",
             "timeout.io_timeout",
+            "timeout.list_timeout",
             "retry.min_delay",
             "retry.max_delay",
             "hedge.delay",

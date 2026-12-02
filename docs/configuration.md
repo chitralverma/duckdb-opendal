@@ -249,11 +249,12 @@ your value when it would conflict.
 
 ### `timeout_config`
 
-| Key                 | Default                | Meaning                                                                               |
-| ------------------- | ---------------------- | ------------------------------------------------------------------------------------- |
-| `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                                     |
-| `operation_timeout` | `30s`                  | Limit for each attempt of a stat, rename or directory creation                        |
-| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, listing step, delete or copy |
+| Key                 | Default                | Meaning                                                                 |
+| ------------------- | ---------------------- | ----------------------------------------------------------------------- |
+| `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                       |
+| `operation_timeout` | `30s`                  | Limit for each attempt of a stat, rename or directory creation          |
+| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, delete or copy |
+| `list_timeout`      | `10m`                  | Limit for each attempt to get the next entry of a listing               |
 
 `io_timeout` limits a whole call, not each wait for data, and parallel reads
 and writes share the link. On a slow link, raise `io_timeout`, or set smaller
@@ -266,8 +267,9 @@ file on `minio` or `azblob` also makes such a copy, and it has no `chunk_size`
 option. See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 
-`io_timeout` also bounds the wait for the next entry of a listing. A glob that
-lists many directories before its next match can need a larger value.
+A [glob](table-functions.md#glob-patterns) can send many list requests before it
+finds its next match, so `list_timeout` is longer than `io_timeout`. Each of
+these list requests also has the `list_timeout` limit.
 
 ### `hedge_config`
 

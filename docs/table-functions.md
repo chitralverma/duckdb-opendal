@@ -139,7 +139,7 @@ For example, on an `s3` URL with `opendal_retry_config` set to
 
 ```sql
 SELECT sections FROM opendal_info('s3://warehouse/data/');
--- {timeout={operation_timeout=30s, io_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=5, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
+-- {timeout={operation_timeout=30s, io_timeout=2m, list_timeout=10m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=5, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
 ```
 
 ## `opendal_schemes`

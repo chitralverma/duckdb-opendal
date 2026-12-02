@@ -744,7 +744,11 @@ mod tests {
         let expected: Vec<(&str, Vec<(&str, &str)>)> = vec![
             (
                 "timeout",
-                vec![("operation_timeout", "30s"), ("io_timeout", "15s")],
+                vec![
+                    ("operation_timeout", "30s"),
+                    ("io_timeout", "15s"),
+                    ("list_timeout", "10m"),
+                ],
             ),
             (
                 "io",
