@@ -130,3 +130,24 @@ SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
 FROM opendal_info('s3://info-defaults/off/a.parquet');
 ----
 false	false
+
+# Hedging is off by default. The global setting turns it on, and a secret's
+# hedge_config merges over it for its scope.
+statement ok
+SET GLOBAL opendal_hedge_config = MAP{'delay':'2s'};
+
+statement ok
+CREATE SECRET info_hedge (TYPE memory, SCOPE 'memory:///info-hedge/secret', hedge_config MAP{'read_delay':'500ms','operations':'read'});
+
+query I
+SELECT sections['hedge'] FROM opendal_info('memory:///info-hedge/global/x');
+----
+{delay=2s, stat_delay=2s, read_delay=2s, max_hedges=1, operations='stat,read'}
+
+query I
+SELECT sections['hedge'] FROM opendal_info('memory:///info-hedge/secret/x');
+----
+{delay=2s, stat_delay=2s, read_delay=500ms, max_hedges=1, operations=read}
+
+statement ok
+RESET opendal_hedge_config;

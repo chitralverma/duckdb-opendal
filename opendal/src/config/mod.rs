@@ -5,6 +5,7 @@ use std::fmt::Display;
 use opendal::Operator;
 
 mod cache;
+mod hedge;
 mod io;
 mod retry;
 mod timeout;
@@ -32,10 +33,11 @@ impl Section {
     }
 }
 
-pub(crate) const SECTIONS: [Section; 4] = [
+pub(crate) const SECTIONS: [Section; 5] = [
     io::SECTION,
     retry::SECTION,
     timeout::SECTION,
+    hedge::SECTION,
     cache::SECTION,
 ];
 
@@ -99,6 +101,7 @@ pub(crate) struct OperatorConfig {
     io: IoConfig,
     retry: Toggle<retry::RetryConfig>,
     timeout: Toggle<timeout::TimeoutConfig>,
+    hedge: Toggle<hedge::HedgeConfig>,
     cache: Toggle<cache::CacheConfig>,
     cache_namespace: Option<String>,
 }
@@ -146,6 +149,11 @@ impl OperatorConfig {
                 take(timeout::SECTION),
                 timeout::TimeoutConfig::parse,
             )?,
+            hedge: Toggle::parse(
+                hedge::SECTION,
+                take(hedge::SECTION),
+                hedge::HedgeConfig::parse,
+            )?,
             cache: Toggle::parse(
                 cache::SECTION,
                 take(cache::SECTION),
@@ -165,6 +173,12 @@ impl OperatorConfig {
                 options,
             })
         };
+        // Hedge inside timeout: the deadline of an attempt covers its hedges.
+        if let Some(config) = self.hedge.active(false) {
+            let mut options = Options::default();
+            op = config.apply(op, &mut options);
+            applied(hedge::SECTION, options);
+        }
         // Retry outside timeout: each attempt gets its own deadline, and
         // OpenDAL retries an attempt that timed out.
         if let Some(config) = self.timeout.active(remote) {
@@ -419,12 +433,13 @@ mod tests {
         .is_err());
     }
 
-    #[test]
-    fn a_timed_out_attempt_is_retried() {
+    /// Stats a path on an `http` operator whose server never answers, and
+    /// asserts that the stat times out after it opens `connections` connections.
+    fn assert_stat_times_out_after(options: &[(&str, &str)], connections: usize) {
         crate::tests::init();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let (accepted, connections) = mpsc::channel();
+        let (accepted, opened) = mpsc::channel();
         // Keeps each connection open in the channel and never answers.
         thread::spawn(move || {
             for stream in listener.incoming() {
@@ -433,15 +448,7 @@ mod tests {
                 }
             }
         });
-        let config = OperatorConfig::parse(
-            values(&[
-                ("timeout.operation_timeout", "100ms"),
-                ("retry.max_times", "2"),
-                ("retry.min_delay", "10ms"),
-            ]),
-            None,
-        )
-        .unwrap();
+        let config = OperatorConfig::parse(values(options), None).unwrap();
         let http = opendal::services::Http::default().endpoint(&endpoint);
         let op = config.apply_layers(Operator::new(http).unwrap()).op;
         let (done, stat) = mpsc::channel();
@@ -453,12 +460,53 @@ mod tests {
             .expect("stat must time out, not hang")
             .expect_err("stat must fail");
         assert!(error.to_string().contains("timeout"), "{error}");
-        for attempt in 1..=3 {
-            connections
+        for connection in 1..=connections {
+            opened
                 .recv_timeout(Duration::from_secs(1))
-                .unwrap_or_else(|_| panic!("attempt {attempt} opened no connection"));
+                .unwrap_or_else(|_| panic!("connection {connection} was not opened"))
+                .expect("the listener failed to accept");
         }
-        assert!(connections.try_recv().is_err(), "more than 3 attempts");
+        assert!(
+            opened.try_recv().is_err(),
+            "more than {connections} connections"
+        );
+    }
+
+    #[test]
+    fn a_timed_out_attempt_is_retried() {
+        let options = [
+            ("timeout.operation_timeout", "100ms"),
+            ("retry.max_times", "2"),
+            ("retry.min_delay", "10ms"),
+        ];
+        assert_stat_times_out_after(&options, 3);
+    }
+
+    #[test]
+    fn a_slow_stat_gets_a_hedge() {
+        let options = [
+            ("hedge.stat_delay", "50ms"),
+            ("timeout.operation_timeout", "1s"),
+            ("retry.enabled", "false"),
+        ];
+        assert_stat_times_out_after(&options, 2);
+        let two_hedges = [&options[..], &[("hedge.max_hedges", "2")]].concat();
+        assert_stat_times_out_after(&two_hedges, 3);
+        let reads_only = [&options[..], &[("hedge.operations", "read")]].concat();
+        assert_stat_times_out_after(&reads_only, 1);
+    }
+
+    #[test]
+    fn hedge_comes_first_with_the_documented_defaults() {
+        let applied = sections(s3(), &[("hedge.enabled", "true")]).unwrap();
+        assert_eq!(names(&applied), ["hedge", "timeout", "io", "retry"]);
+        let documented = documented_defaults(hedge::SECTION);
+        let value_of = |key: &str| documented.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+        let expected: AppliedOptions = documented
+            .iter()
+            .map(|(key, default)| (key.clone(), value_of(default).unwrap_or(default).clone()))
+            .collect();
+        assert_eq!(options_of(&applied, hedge::SECTION), &expected);
     }
 
     pub(super) fn empty_ok() -> http::Response<HttpBody> {
@@ -524,6 +572,7 @@ mod tests {
         for (section, key, value) in [
             ("retry", "max_times", "3"),
             ("timeout", "io_timeout", "5s"),
+            ("hedge", "delay", "1s"),
             ("cache", "ttl", "5m"),
         ] {
             let key = format!("{section}.{key}");
@@ -610,6 +659,9 @@ mod tests {
             "timeout.io_timeout",
             "retry.min_delay",
             "retry.max_delay",
+            "hedge.delay",
+            "hedge.stat_delay",
+            "hedge.read_delay",
         ] {
             let error = match OperatorConfig::parse(values(&[(key, "0s")]), None) {
                 Ok(_) => panic!("accepted zero {key}"),

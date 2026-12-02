@@ -1,7 +1,7 @@
 # Configuration
 
 Everything the extension needs — credentials, endpoints, concurrency, retries,
-timeouts, caching — is configured in one of two places:
+timeouts, hedging, caching — is configured in one of two places:
 
 - a **secret**, which applies to the URLs its `SCOPE` matches;
 - a **global setting**, which applies to every service and path.
@@ -26,8 +26,8 @@ CREATE SECRET warehouse (
 );
 ```
 
-A secret has five independent sections. `config` is the service's own settings
-(see the [service guides](services/README.md)); the other four are the same for
+A secret has six independent sections. `config` is the service's own settings
+(see the [service guides](services/README.md)); the other five are the same for
 every service:
 
 | Section          | Controls                                  |
@@ -36,6 +36,7 @@ every service:
 | `io_config`      | Read/write concurrency and chunk sizes.   |
 | `retry_config`   | Retry attempts and backoff.               |
 | `timeout_config` | Operation and per-chunk timeouts.         |
+| `hedge_config`   | Sending a slow stat or read again.        |
 | `cache_config`   | Data caching (see [caching](caching.md)). |
 
 ```sql
@@ -55,9 +56,9 @@ CREATE SECRET warehouse_tuned (
 );
 ```
 
-All values are strings. `retry_config`, `timeout_config` and `cache_config`
-also take the key `enabled`: `true`, `false`, `1` or `0`. These rules apply to
-a section after the secret merges over the
+All values are strings. `retry_config`, `timeout_config`, `hedge_config` and
+`cache_config` also take the key `enabled`: `true`, `false`, `1` or `0`. These
+rules apply to a section after the secret merges over the
 [global setting](#global-defaults):
 
 - Without `enabled`, any key turns the section on. For example,
@@ -87,12 +88,13 @@ SELECT scheme, secret_name, usable, message FROM opendal_info('s3://warehouse/ho
 
 ## Global defaults
 
-The four cross-service sections have matching global settings. For example:
+The five cross-service sections have matching global settings. For example:
 
 ```sql
 SET GLOBAL opendal_io_config      = MAP{'read.concurrent':'4','read.chunk_size':'8 MiB'};
 SET GLOBAL opendal_retry_config   = MAP{'max_times':'5','max_delay':'30s'};
 SET GLOBAL opendal_timeout_config = MAP{'operation_timeout':'1m','io_timeout':'5m'};
+SET GLOBAL opendal_hedge_config   = MAP{'stat_delay':'500ms','operations':'stat'};
 SET GLOBAL opendal_cache_config   = MAP{'memory_size':'256 MiB','ttl':'5m'};
 ```
 
@@ -258,6 +260,47 @@ copy, raise `io_timeout`, or set `chunk_size` in
 file on `minio` or `azblob` also makes such a copy, and it has no `chunk_size`
 option. See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
+
+### `hedge_config`
+
+Hedging cuts the wait for a slow answer. If a stat or a read has no answer
+after a delay, the extension sends the same request again. This extra request
+is a hedge. The first answer wins, and the extension cancels the other
+requests. Hedging is off by default.
+
+| Key          | Default     | Meaning                                              |
+| ------------ | ----------- | ---------------------------------------------------- |
+| `enabled`    | Off         | Turn hedging on or off (see [Secrets](#secrets))     |
+| `delay`      | `5s`        | Wait before each hedge                               |
+| `stat_delay` | `delay`     | `delay` for a stat                                   |
+| `read_delay` | `delay`     | `delay` for a read                                   |
+| `max_hedges` | `1`         | Maximum hedges for one request, `1` to `3`           |
+| `operations` | `stat,read` | The requests that get hedges: `stat`, `read` or both |
+
+Each hedge waits one more delay after the request before it. Write
+`operations` as a comma-separated list. Spaces around an entry are ignored. An
+unknown, empty or repeated entry is an error.
+
+Hedging has costs and limits:
+
+- Each hedge is one more request to the service, and services such as `s3` bill
+  each request. A hedge of a read downloads the same bytes again.
+- A read from DuckDB on a remote service gets a hedge if all its data has not
+  arrived within the delay. So on a slow link, a read can download twice. Each
+  read request is at most [`read.chunk_size`](#io_config), and by default
+  DuckDB reads at most 2 MiB at a time. Set `read_delay` above the time that
+  such a read takes on your link, or set `operations` to `stat`.
+- A read that fills the [cache](#cache_config), and a read of an
+  [`opendal_copy`](table-functions.md#opendal_copy) that streams data through
+  without `chunk_size`, get a hedge only if the service does not start to
+  answer within the delay.
+- Each hedge is one more HTTP request for [`concurrent_limit`](#io_config), and
+  waits for a free slot. So with a limit of `1`, a hedge cannot start while the
+  first request holds the slot.
+- The [timeout](#timeout_config) of an attempt covers the request and its
+  hedges: `operation_timeout` for a stat and `io_timeout` for a read. At the
+  timeout, the extension stops all of them. So set each delay below its
+  timeout, or the hedge cannot help.
 
 ### `cache_config`
 

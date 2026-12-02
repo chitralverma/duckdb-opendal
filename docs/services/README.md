@@ -61,9 +61,9 @@ Things that hold for all of them:
   normally need in its example, and links to the OpenDAL configuration
   reference for that service, which lists all keys.
 - **Tuning is service-independent.** `io_config`, `retry_config`,
-  `timeout_config` and `cache_config` take the same keys everywhere, and are the
-  only way to set concurrency, retries, timeouts and caching — see
-  [configuration](../configuration.md).
+  `timeout_config`, `hedge_config` and `cache_config` take the same keys
+  everywhere, and are the only way to set concurrency, retries, timeouts,
+  hedging and caching — see [configuration](../configuration.md).
 - **Not every service does everything.** `http`/`https` are read-only, for
   example. `FROM opendal_info('<url>');` reports a service's capabilities, and
   an unsupported operation fails with `service '<x>' does not support <op>`
