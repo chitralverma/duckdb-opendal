@@ -544,14 +544,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_zero_timeouts() {
-        for key in ["operation_timeout", "io_timeout"] {
-            let error = match OperatorConfig::parse(
-                [(format!("timeout.{key}"), "0s".to_string())]
-                    .into_iter()
-                    .collect(),
-                None,
-            ) {
+    fn rejects_zero_durations() {
+        for key in [
+            "timeout.operation_timeout",
+            "timeout.io_timeout",
+            "retry.min_delay",
+            "retry.max_delay",
+        ] {
+            let error = match OperatorConfig::parse(values(&[(key, "0s")]), None) {
                 Ok(_) => panic!("accepted zero {key}"),
                 Err(error) => error,
             };

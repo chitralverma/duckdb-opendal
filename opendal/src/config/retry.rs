@@ -72,8 +72,12 @@ impl RetryConfig {
                     config.factor = factor;
                 }
                 JITTER => config.jitter = boolean(section, &key, &value)?,
-                MIN_DELAY => min_delay = Some(HumanDuration::parse(section, &key, &value)?),
-                MAX_DELAY => max_delay = Some(HumanDuration::parse(section, &key, &value)?),
+                MIN_DELAY => {
+                    min_delay = Some(HumanDuration::parse_positive(section, &key, &value)?)
+                }
+                MAX_DELAY => {
+                    max_delay = Some(HumanDuration::parse_positive(section, &key, &value)?)
+                }
                 _ => return Err(unknown(SECTION, &key)),
             }
         }

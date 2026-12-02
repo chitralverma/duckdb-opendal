@@ -140,12 +140,16 @@ impl HumanDuration {
             })
     }
 
-    pub(crate) fn get(self) -> Duration {
-        self.0
+    pub(crate) fn parse_positive(section: &str, key: &str, value: &str) -> Result<Self, String> {
+        let duration = Self::parse(section, key, value)?;
+        if duration.0.is_zero() {
+            return Err(invalid(section, key, value, "duration must be positive"));
+        }
+        Ok(duration)
     }
 
-    pub(crate) fn is_zero(self) -> bool {
-        self.0.is_zero()
+    pub(crate) fn get(self) -> Duration {
+        self.0
     }
 }
 

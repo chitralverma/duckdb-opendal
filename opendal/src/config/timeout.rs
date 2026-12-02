@@ -4,7 +4,7 @@ use std::time::Duration;
 use opendal::layers::TimeoutLayer;
 use opendal::Operator;
 
-use super::value::{invalid, unknown, HumanDuration};
+use super::value::{unknown, HumanDuration};
 use super::{Options, Section, ENABLED};
 
 const OPERATION_TIMEOUT: &str = "operation_timeout";
@@ -41,10 +41,7 @@ impl TimeoutConfig {
         let section = SECTION.key();
         let mut config = Self::default();
         for (key, value) in values {
-            let parsed = HumanDuration::parse(section, &key, &value)?;
-            if parsed.is_zero() {
-                return Err(invalid(section, &key, &value, "duration must be positive"));
-            }
+            let parsed = HumanDuration::parse_positive(section, &key, &value)?;
             match key.as_str() {
                 OPERATION_TIMEOUT => config.operation_timeout = parsed,
                 IO_TIMEOUT => config.io_timeout = parsed,

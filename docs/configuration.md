@@ -214,8 +214,9 @@ selective reads.
 Retries cover transient failures (throttling, connection resets, timeouts).
 Permanent errors such as "not found" or "access denied" fail immediately.
 
-`min_delay` must not exceed `max_delay`. If you set only one of them, the
-default of the other moves to your value when it would conflict.
+`min_delay` and `max_delay` must be positive. `min_delay` must not exceed
+`max_delay`. If you set only one of them, the default of the other moves to
+your value when it would conflict.
 
 ### `timeout_config`
 
