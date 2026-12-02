@@ -26,6 +26,15 @@ SELECT id FROM read_parquet('memory:///registry/path.parquet');
 ----
 42
 
+# A `[` in the authority, such as an IPv6 host, is not a wildcard.
+statement ok
+COPY (SELECT 7 AS id) TO 'memory://[::1]/registry/ipv6.parquet' (FORMAT parquet);
+
+query I
+SELECT id FROM read_parquet('memory://[::1]/registry/ipv6.parquet');
+----
+7
+
 # Write once via fs://, then read the same object through the `file` scheme
 # (OpenDAL's fs service registers both), including an upper-case scheme.
 statement ok
