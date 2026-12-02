@@ -48,6 +48,7 @@ features = [
   "auto-simulate",
   "executors-tokio",
   "http-transport-reqwest-rustls-no-provider",
+  "layers-hedge",
   "layers-retry",
   "layers-timeout",
   "layers-concurrent-limit",

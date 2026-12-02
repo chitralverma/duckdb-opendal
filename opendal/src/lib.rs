@@ -243,6 +243,7 @@ mod tests {
     use crate::config::iec;
     use human_units::iec::Prefix;
     use std::ffi::{CStr, CString};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -647,6 +648,7 @@ mod tests {
                 ("io", "io_config"),
                 ("retry", "retry_config"),
                 ("timeout", "timeout_config"),
+                ("hedge", "hedge_config"),
                 ("cache", "cache_config"),
             ]
         );
@@ -1345,5 +1347,65 @@ mod tests {
                 "{uri}: {authorization:?}, {result:?}"
             );
         }
+    }
+
+    /// Answers each request at once. The body of the first answer never arrives.
+    #[derive(Clone, Default)]
+    struct StalledFirstBody(Arc<AtomicUsize>);
+
+    impl opendal::HttpTransport for StalledFirstBody {
+        async fn fetch(
+            &self,
+            _: http::Request<opendal::Buffer>,
+        ) -> opendal::Result<http::Response<opendal::HttpBody>> {
+            const BODY: &[u8] = b"data";
+            let size = Some(BODY.len() as u64);
+            let body = if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                opendal::HttpBody::new(futures::stream::pending(), size)
+            } else {
+                let chunk = opendal::Buffer::from(bytes::Bytes::from_static(BODY));
+                opendal::HttpBody::new(futures::stream::iter([Ok(chunk)]), size)
+            };
+            let range = format!("bytes 0-{}/{}", BODY.len() - 1, BODY.len());
+            Ok(http::Response::builder()
+                .status(http::StatusCode::PARTIAL_CONTENT)
+                .header(http::header::CONTENT_LENGTH, BODY.len())
+                .header(http::header::CONTENT_RANGE, range)
+                .body(body)
+                .unwrap())
+        }
+    }
+
+    #[test]
+    fn a_stalled_read_download_gets_a_hedge() {
+        let read = |options: &[(&str, &str)]| {
+            let base = [
+                ("hedge.read_delay", "50ms"),
+                ("timeout.io_timeout", "1s"),
+                ("retry.enabled", "false"),
+            ];
+            let options = [&base[..], options].concat();
+            let op = build_operator("http://hedge.invalid", &[], &options, None)
+                .map_err(|(_, message)| message)
+                .unwrap();
+            let requests = StalledFirstBody::default();
+            let transport = opendal::HttpTransporter::new(requests.clone());
+            let context = opendal::OperationContext::new().with_http_transport(transport);
+            unsafe { (*op).op = (*op).op.clone().with_context(context) };
+            let path = CString::new("data").unwrap();
+            let mut err = OdError::ok();
+            let reader = unsafe { od_reader_open(op, path.as_ptr(), &mut err) };
+            assert!(!reader.is_null());
+            let mut buf = [0u8; 4];
+            let read = unsafe { od_reader_read(reader, 0, 4, buf.as_mut_ptr(), &mut err) };
+            unsafe {
+                od_string_free(err.message);
+                od_reader_free(reader);
+                od_operator_free(op);
+            }
+            (read, requests.0.load(Ordering::SeqCst))
+        };
+        assert_eq!(read(&[]), (4, 2));
+        assert_eq!(read(&[("hedge.operations", "stat")]), (-1, 1));
     }
 }

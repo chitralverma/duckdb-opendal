@@ -68,7 +68,7 @@ impl From<AppliedSection> for OperatorSection {
 /// per-service URI parsing maps the authority to the right config key (bucket /
 /// container / …); `keys`/`values` are extra OpenDAL config (typically a
 /// SCOPE-matched secret) that override URI-parsed values.
-/// `option_keys`/`option_values` configure typed I/O/retry/timeout/cache sections.
+/// `option_keys`/`option_values` configure the cross-service option sections.
 /// On success returns a non-null `*mut OdOperator` and sets `*err` to Ok.
 /// On failure returns null and populates `*err`.
 ///

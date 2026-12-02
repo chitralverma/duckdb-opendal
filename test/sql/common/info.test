@@ -6,7 +6,8 @@
 # Config-agnostic: the secret cases use the `file` scheme, which no test config
 # configures a secret for, so the "no secret" and "with secret" cases are
 # deterministic. The cache case uses `memory`, which needs no secret. The
-# retry and timeout cases use an `s3` scope that no test config uses.
+# retry and timeout cases use an `s3` scope that no test config uses. The hedge
+# case uses a `memory` scope narrower than any test config's.
 
 require opendal
 
@@ -59,10 +60,10 @@ true
 
 # A cache that cannot start does not stop the URL, and `message` says why.
 statement ok
-COPY (SELECT 1 AS x) TO '__TEST_DIR__/info_cache_not_a_dir.csv';
+COPY (SELECT 1 AS x) TO '{TEST_DIR}/info_cache_not_a_dir.csv';
 
 statement ok
-SET GLOBAL opendal_cache_config = MAP{'disk_path':'__TEST_DIR__/info_cache_not_a_dir.csv'};
+SET GLOBAL opendal_cache_config = MAP{'disk_path':'{TEST_DIR}/info_cache_not_a_dir.csv'};
 
 query II
 SELECT usable, message LIKE 'OpenDAL cache disabled:%'
@@ -130,3 +131,24 @@ SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
 FROM opendal_info('s3://info-defaults/off/a.parquet');
 ----
 false	false
+
+# The global setting turns hedging on, and a secret's hedge_config merges over
+# it for its scope.
+statement ok
+SET GLOBAL opendal_hedge_config = MAP{'delay':'2s'};
+
+statement ok
+CREATE SECRET info_hedge (TYPE memory, SCOPE 'memory:///info-hedge/secret', hedge_config MAP{'read_delay':'500ms','operations':'read'});
+
+query I
+SELECT sections['hedge'] FROM opendal_info('memory:///info-hedge/global/x');
+----
+{delay=2s, stat_delay=2s, read_delay=2s, max_hedges=1, operations='stat,read'}
+
+query I
+SELECT sections['hedge'] FROM opendal_info('memory:///info-hedge/secret/x');
+----
+{delay=2s, stat_delay=2s, read_delay=500ms, max_hedges=1, operations=read}
+
+statement ok
+RESET opendal_hedge_config;
