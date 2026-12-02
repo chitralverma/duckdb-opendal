@@ -887,14 +887,14 @@ mod tests {
             assert_eq!(read_range(op, "disk.bin", 0, 4096), vec![7u8; 4096]);
         }
         // An operator that differs only in how it sends requests shares the open
-        // cache; opening the directory a second time would fail its lock.
+        // cache; opening the folder a second time would fail its lock.
         let retried = [&options[..], &[("retry.max_times", "7")]].concat();
         let again = cached_operator(root.path(), &retried).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(again) }, 1);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         unsafe { od_operator_free(again) };
 
-        // Another process holding the directory disables the cache with a warning.
+        // Another process holding the folder disables the cache with a warning.
         let other_options = [&options[..], &[("cache.ttl", "5m")]].concat();
         let other = folder(&other_options);
         std::fs::create_dir(&other).unwrap();
@@ -908,7 +908,7 @@ mod tests {
         drop(lock);
 
         unsafe { od_operator_free(op) };
-        // Closing the last operator releases the directory for the next one.
+        // Closing the last operator releases the folder for the next one.
         let reopened = cached_operator(root.path(), &options).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(reopened) }, 1);
         unsafe { od_operator_free(reopened) };

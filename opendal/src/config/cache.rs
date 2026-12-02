@@ -66,7 +66,7 @@ static DISK_CACHES: Mutex<BTreeMap<PathBuf, Weak<DiskCache>>> = Mutex::new(BTree
 pub(crate) struct CacheConfig {
     /// In-memory tier size.
     memory_size: ByteSize,
-    /// The directory that holds the disk tier's folders, one per [`cache_folder`].
+    /// Parent of the disk tier's folders, one per [`cache_folder`].
     disk_path: Option<PathBuf>,
     /// Disk tier size.
     disk_size: ByteSize,
@@ -78,7 +78,7 @@ pub(crate) struct CacheConfig {
     shards: NonZeroUsize,
 }
 
-/// Keeps an operator's disk cache, and the lock on its directory, alive.
+/// Keeps an operator's disk cache, and the lock on its folder, alive.
 pub(crate) struct CacheGuard {
     _disk: Option<Arc<DiskCache>>,
 }
@@ -91,7 +91,7 @@ struct DiskCache {
 
 impl Drop for DiskCache {
     fn drop(&mut self) {
-        // Finish disk writes before the directory lock, dropped last, is released.
+        // Finish disk writes before the folder lock, dropped last, is released.
         let _ = block_on(self.hybrid.close());
     }
 }
@@ -184,7 +184,7 @@ impl CacheConfig {
         builder
             .create(&dir)
             .map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
-        // Foyer does not lock its files; one cache per directory keeps it intact.
+        // Foyer does not lock its files; one cache per folder keeps it intact.
         let lock =
             File::create(dir.join("LOCK")).map_err(|e| format!("lock {}: {e}", dir.display()))?;
         lock.try_lock().map_err(|e| match e {

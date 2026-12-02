@@ -99,7 +99,7 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
 - Cached data is stored unencrypted, in a directory readable only by its owner.
   Anyone with access to that account can read it, so do not point an encrypted
   or tightly scoped bucket at a shared or long-lived cache directory.
-- Each configuration keeps its cache in a subdirectory of `disk_path`, so
+- The disk tier keeps each cache in a subdirectory of `disk_path`, so
   identical paths in different places never collide. The scheme, the bucket,
   container or host in the URL, the secret's `config` (endpoint and
   credentials included) and all `cache_config` keys select the subdirectory.
@@ -113,8 +113,9 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   or fail with, a download that uses the request settings of another
   configuration.
 - One process uses a subdirectory at a time. A second DuckDB process that
-  selects the same subdirectory runs uncached until the first closes, even if
-  its request settings differ.
+  selects the same subdirectory runs uncached, with a warning, even if its
+  request settings differ. It stays uncached until it restarts, or until it
+  runs `PRAGMA opendal_reset_operators` after the first process closes.
 
 All keys are listed in [configuration](configuration.md#cache_config).
 
