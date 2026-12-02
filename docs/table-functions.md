@@ -169,9 +169,9 @@ there. Without `start_after`, `versions` or `deleted`, a pattern such as
 | A trailing `/`     | Directories only                                            |
 
 - Matching is case-sensitive.
-- A glob has no escape character, because the extension reads `\` as `/`. To
-  match a `*`, `[` or `{` in a name, put it in a set, such as `[*]`.
-- `?` is not available: a URL that contains `?` goes to
+- A `\` in a URL becomes `/`, so it cannot escape a wildcard. To match a `*`,
+  `[` or `{` in a name, put it in a set, such as `[*]`.
+- A URL cannot contain `?`: it goes to
   [another filesystem](coexistence.md#which-filesystem-serves-a-url).
 - These patterns fail: `**` in a longer component, such as `**.parquet`; `.` or
   `..` as a component; an unclosed `[` or `{`; a reversed range, such as

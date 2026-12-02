@@ -923,7 +923,7 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 		return results;
 	}
 
-	if (!od_has_glob(path.c_str())) {
+	if (!od_has_glob(path.c_str()) || !od_has_glob(rel.c_str())) {
 		// No wildcards — return the path iff it exists as a file. If we have no
 		// opener context to resolve a SCOPE-matched secret (DuckDB sometimes
 		// globs a literal path during binding with a null opener), be optimistic
