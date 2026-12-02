@@ -17,6 +17,7 @@ pub(super) const SECTION: Section = Section {
     parameter: c"timeout_config",
     description: c"Global OpenDAL timeout options.",
     keys: &[ENABLED, OPERATION_TIMEOUT, IO_TIMEOUT],
+    selects_cache_folder: false,
 };
 
 #[derive(Clone, Copy, Debug)]

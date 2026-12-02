@@ -11,7 +11,7 @@ mod retry;
 mod timeout;
 mod value;
 
-pub(crate) use cache::CacheGuard;
+pub(crate) use cache::{cache_folder, CacheGuard};
 pub(crate) use io::IoConfig;
 pub(crate) use value::iec;
 
@@ -25,6 +25,9 @@ pub(crate) struct Section {
     pub(crate) parameter: &'static CStr,
     pub(crate) description: &'static CStr,
     pub(crate) keys: &'static [&'static str],
+    /// Whether the options select the disk cache folder. Set false only for a
+    /// section that changes neither the cache settings nor the bytes it stores.
+    pub(crate) selects_cache_folder: bool,
 }
 
 impl Section {
@@ -40,6 +43,12 @@ pub(crate) const SECTIONS: [Section; 5] = [
     hedge::SECTION,
     cache::SECTION,
 ];
+
+fn split_option(option: &str) -> Option<(Section, &str)> {
+    let (name, key) = option.split_once('.')?;
+    let section = SECTIONS.iter().find(|section| section.key() == name)?;
+    Some((*section, key))
+}
 
 const ENABLED: &str = "enabled";
 
@@ -103,7 +112,7 @@ pub(crate) struct OperatorConfig {
     timeout: Toggle<timeout::TimeoutConfig>,
     hedge: Toggle<hedge::HedgeConfig>,
     cache: Toggle<cache::CacheConfig>,
-    cache_namespace: Option<String>,
+    cache_folder: Option<String>,
 }
 
 pub(crate) struct AppliedConfig {
@@ -120,15 +129,12 @@ pub(crate) struct AppliedConfig {
 impl OperatorConfig {
     pub(crate) fn parse(
         values: Vec<(String, String)>,
-        cache_namespace: Option<String>,
+        cache_folder: Option<String>,
     ) -> Result<Self, String> {
         let mut sections: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();
-        for (key, value) in values {
-            let Some((name, key)) = key.split_once('.') else {
-                return Err(format!("unknown OpenDAL option '{key}'"));
-            };
-            let Some(section) = SECTIONS.iter().find(|section| section.key() == name) else {
-                return Err(format!("unknown OpenDAL option '{name}.{key}'"));
+        for (option, value) in values {
+            let Some((section, key)) = split_option(&option) else {
+                return Err(format!("unknown OpenDAL option '{option}'"));
             };
             sections
                 .entry(section.key())
@@ -159,7 +165,7 @@ impl OperatorConfig {
                 take(cache::SECTION),
                 cache::CacheConfig::parse,
             )?,
-            cache_namespace,
+            cache_folder,
         })
     }
 
@@ -198,7 +204,7 @@ impl OperatorConfig {
         let (cache, warning) = match self.cache.active(false) {
             Some(config) => {
                 let mut options = Options::default();
-                match config.apply(op.clone(), self.cache_namespace.as_deref(), &mut options) {
+                match config.apply(op.clone(), self.cache_folder.as_deref(), &mut options) {
                     Ok((layered, guard)) => {
                         op = layered;
                         applied(cache::SECTION, options);
@@ -327,7 +333,7 @@ mod tests {
                 ("timeout.operation_timeout", "1m"),
                 ("cache.memory_size", "256 MiB"),
             ]),
-            Some("namespace".to_string()),
+            Some("folder".to_string()),
         )
         .unwrap();
         assert_eq!(config.io.read.concurrent.map(|value| value.get()), Some(2));

@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use opendal::{Operator, OperatorUri};
 
-use crate::config::{AppliedSection, OperatorConfig, SECTIONS};
+use crate::config::{cache_folder, AppliedSection, OperatorConfig, SECTIONS};
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
 
@@ -87,7 +87,6 @@ pub unsafe extern "C" fn od_operator_new(
     option_keys: *const *const c_char,
     option_values: *const *const c_char,
     option_len: usize,
-    cache_namespace: *const c_char,
     err: *mut OdError,
 ) -> *mut OdOperator {
     ffi_guard!(err, std::ptr::null_mut(), "od_operator_new", {
@@ -114,8 +113,8 @@ pub unsafe extern "C" fn od_operator_new(
                 return std::ptr::null_mut();
             }
         };
-        let cache_namespace = cstr(cache_namespace).map(ToOwned::to_owned);
-        let config = match OperatorConfig::parse(options, cache_namespace) {
+        let folder = cache_folder(uri_str, &cfg, &options);
+        let config = match OperatorConfig::parse(options, Some(folder)) {
             Ok(config) => config,
             Err(msg) => {
                 set_error(err, OdErrorCode::InvalidOption, msg);

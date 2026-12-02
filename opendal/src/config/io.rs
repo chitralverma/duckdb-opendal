@@ -25,6 +25,7 @@ pub(super) const SECTION: Section = Section {
         WRITE_CHUNK_SIZE,
         CONCURRENT_LIMIT,
     ],
+    selects_cache_folder: false,
 };
 
 /// Default remote read chunk, and the fixed R2 write part.
