@@ -329,6 +329,25 @@ mod tests {
     }
 
     #[test]
+    fn built_urls_resolve_to_the_same_path() {
+        let path = r"a b/p%41/h#x/q?/s*/r[1]/b{c}/back\slash";
+        let (scheme, authority, path_c) = (
+            CString::new("memory").unwrap(),
+            CString::new("").unwrap(),
+            CString::new(path).unwrap(),
+        );
+        let url = unsafe { od_url_build(scheme.as_ptr(), authority.as_ptr(), path_c.as_ptr()) };
+        assert!(!url.is_null());
+        let resolved = unsafe { crate::uri::resolve(url, true) };
+        unsafe { od_string_free(url) };
+        let Ok((_, _, resolved_path, pattern)) = resolved else {
+            panic!("a built URL did not resolve");
+        };
+        assert_eq!(resolved_path.to_str(), Ok(path));
+        assert!(pattern.is_none());
+    }
+
+    #[test]
     fn memory_operator_write_stat_read() {
         // Build a memory operator, write via the async API on the runtime, then
         // exercise the FFI stat + reader paths end to end.

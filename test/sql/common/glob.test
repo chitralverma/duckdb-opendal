@@ -134,6 +134,11 @@ SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/glob/literal/r%5B1%5D.par
 ----
 1
 
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+1
+
 # After the first wildcard, a percent-encoded character stays literal.
 query I
 SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/*/r%5B1%5D.parquet');
@@ -146,6 +151,16 @@ SET VARIABLE literal_files = (SELECT list(file) FROM glob('{OPENDAL_BASE}/glob/l
 
 query I
 SELECT count(*) FROM read_parquet(getvariable('literal_files'));
+----
+4
+
+query I
+SELECT count(*) FROM opendal_copy('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet', '{OPENDAL_BASE}/glob_copied/r%5B1%5D.parquet');
+----
+1
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob_copied/r%5B1%5D.parquet');
 ----
 4
 
