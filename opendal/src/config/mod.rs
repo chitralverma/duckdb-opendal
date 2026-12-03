@@ -311,10 +311,14 @@ mod tests {
     }
 
     fn documented_defaults(section: Section) -> AppliedOptions {
-        documented_rows(section)
+        let rows: AppliedOptions = documented_rows(section)
             .into_iter()
             .filter(|row| row[0] != ENABLED)
             .map(|row| (row[0].clone(), row[1].clone()))
+            .collect();
+        let value_of = |key: &str| rows.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+        rows.iter()
+            .map(|(key, default)| (key.clone(), value_of(default).unwrap_or(default).clone()))
             .collect()
     }
 
@@ -500,13 +504,10 @@ mod tests {
     fn hedge_comes_first_with_the_documented_defaults() {
         let applied = sections(s3(), &[("hedge.enabled", "true")]).unwrap();
         assert_eq!(names(&applied), ["hedge", "timeout", "io", "retry"]);
-        let documented = documented_defaults(hedge::SECTION);
-        let value_of = |key: &str| documented.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-        let expected: AppliedOptions = documented
-            .iter()
-            .map(|(key, default)| (key.clone(), value_of(default).unwrap_or(default).clone()))
-            .collect();
-        assert_eq!(options_of(&applied, hedge::SECTION), &expected);
+        assert_eq!(
+            options_of(&applied, hedge::SECTION),
+            &documented_defaults(hedge::SECTION)
+        );
     }
 
     pub(super) fn ok(body: Buffer) -> http::Response<HttpBody> {
@@ -596,11 +597,15 @@ mod tests {
     }
 
     #[test]
-    fn list_timeout_and_not_io_timeout_limits_a_listing() {
-        list_slowly(&[("timeout.io_timeout", "50ms")]).expect("io_timeout ended a listing");
-        let error = list_slowly(&[("timeout.list_timeout", "50ms")])
-            .expect_err("list_timeout did not end a listing");
+    fn list_timeout_replaces_io_timeout_for_a_listing() {
+        let error = list_slowly(&[("timeout.io_timeout", "50ms")])
+            .expect_err("io_timeout did not end a listing");
         assert!(error.to_string().contains("timeout"), "{error}");
+        list_slowly(&[
+            ("timeout.io_timeout", "50ms"),
+            ("timeout.list_timeout", "10s"),
+        ])
+        .expect("io_timeout ended a listing with list_timeout set");
     }
 
     #[test]

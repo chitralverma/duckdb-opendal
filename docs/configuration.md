@@ -253,7 +253,7 @@ your value when it would conflict.
 | `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                       |
 | `operation_timeout` | `30s`                  | Limit for each attempt of a stat, rename or directory creation          |
 | `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, delete or copy |
-| `list_timeout`      | `10m`                  | Limit for each attempt to get the next entry of a listing               |
+| `list_timeout`      | `io_timeout`           | Limit for each attempt to get the next entry of a listing               |
 
 `io_timeout` limits a whole call, not each wait for data, and parallel reads
 and writes share the link. On a slow link, raise `io_timeout`, or set smaller
@@ -268,9 +268,11 @@ option. See the
 
 `list_timeout` applies to every listing, such as `opendal_ls`, `glob()` and a
 `read_*` function with a [glob](table-functions.md#glob-patterns). To get its
-next entry, a glob can send many list requests, so the default of
-`list_timeout` is longer than that of `io_timeout`. Each of these
-list requests also has the `list_timeout` limit.
+next entry, a glob can send many list requests, so a glob with few matches among
+many objects can time out although each request is fast. A retry continues the
+listing where the attempt stopped. If such a glob still fails with a timeout,
+raise `list_timeout`. A stalled list request then also waits longer before a
+retry.
 
 ### `hedge_config`
 
