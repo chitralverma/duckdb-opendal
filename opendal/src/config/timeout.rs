@@ -13,7 +13,6 @@ const DEFAULT_OPERATION_TIMEOUT: HumanDuration = HumanDuration::new(Duration::fr
 const IO_TIMEOUT: &str = "io_timeout";
 const DEFAULT_IO_TIMEOUT: HumanDuration = HumanDuration::new(Duration::from_secs(120));
 const LIST_TIMEOUT: &str = "list_timeout";
-const DEFAULT_LIST_TIMEOUT: HumanDuration = HumanDuration::new(Duration::from_secs(600));
 
 pub(super) const SECTION: Section = Section {
     name: c"timeout",
@@ -29,34 +28,30 @@ pub(crate) struct TimeoutConfig {
     operation_timeout: HumanDuration,
     /// Timeout for each attempt of an I/O call such as one read chunk.
     io_timeout: HumanDuration,
-    /// Timeout for each attempt to get the next entry of a listing, which a glob can spread over many requests.
+    /// Timeout for each attempt to get the next entry of a listing.
     list_timeout: HumanDuration,
-}
-
-impl Default for TimeoutConfig {
-    fn default() -> Self {
-        Self {
-            operation_timeout: DEFAULT_OPERATION_TIMEOUT,
-            io_timeout: DEFAULT_IO_TIMEOUT,
-            list_timeout: DEFAULT_LIST_TIMEOUT,
-        }
-    }
 }
 
 impl TimeoutConfig {
     pub(crate) fn parse(values: BTreeMap<String, String>) -> Result<Self, String> {
         let section = SECTION.key();
-        let mut config = Self::default();
+        let mut operation_timeout = DEFAULT_OPERATION_TIMEOUT;
+        let mut io_timeout = DEFAULT_IO_TIMEOUT;
+        let mut list_timeout = None;
         for (key, value) in values {
             let parse = || HumanDuration::parse_positive(section, &key, &value);
             match key.as_str() {
-                OPERATION_TIMEOUT => config.operation_timeout = parse()?,
-                IO_TIMEOUT => config.io_timeout = parse()?,
-                LIST_TIMEOUT => config.list_timeout = parse()?,
+                OPERATION_TIMEOUT => operation_timeout = parse()?,
+                IO_TIMEOUT => io_timeout = parse()?,
+                LIST_TIMEOUT => list_timeout = Some(parse()?),
                 _ => return Err(unknown(SECTION, &key)),
             }
         }
-        Ok(config)
+        Ok(Self {
+            operation_timeout,
+            io_timeout,
+            list_timeout: list_timeout.unwrap_or(io_timeout),
+        })
     }
 
     pub(crate) fn apply(&self, op: Operator, options: &mut Options) -> Operator {

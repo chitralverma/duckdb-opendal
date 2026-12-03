@@ -761,7 +761,7 @@ mod tests {
                 vec![
                     ("operation_timeout", "30s"),
                     ("io_timeout", "15s"),
-                    ("list_timeout", "10m"),
+                    ("list_timeout", "15s"),
                 ],
             ),
             (
