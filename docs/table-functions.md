@@ -26,9 +26,9 @@ SELECT * FROM opendal_ls('s3://warehouse/data/', recursive := true);
 SELECT * FROM opendal_ls('s3://warehouse/data/**/part-[0-9].parquet');
 ```
 
-A path containing `*`, `?` or `[` switches to glob matching. `*` and `?` stop at
-`/`; `**` crosses it. Globs always search recursively from the fixed prefix
-before the first wildcard.
+A path that contains a wildcard switches to glob mode: see
+[Glob patterns](#glob-patterns). In glob mode, the pattern sets the depth and
+`recursive` has no effect.
 
 Options: `recursive`, `start_after`, `versions`, `deleted`.
 
@@ -57,9 +57,9 @@ SELECT * FROM opendal_stat(
 SELECT directory, file_count, total_size FROM opendal_du('s3://warehouse/data/');
 ```
 
-Rolls sizes up per parent directory. Accepts a file, a directory or a glob;
-files and glob matches are grouped by their parent. Also takes `start_after`,
-`versions` and `deleted`.
+Rolls sizes up per parent directory. Accepts a file, a directory or a
+[glob](#glob-patterns); files and glob matches are grouped by their parent.
+Also takes `start_after`, `versions` and `deleted`.
 
 ## `opendal_copy`
 
@@ -78,8 +78,8 @@ SELECT * FROM opendal_copy('s3://warehouse/data/**/*.parquet', 'azblob://backup/
 ```
 
 Returns one row per copied object — `source`, `destination`, `bytes_copied`,
-`metadata` — as each copy commits. For a directory or glob source, each file
-keeps its path relative to the fixed part of the source.
+`metadata` — as each copy commits. For a directory or [glob](#glob-patterns)
+source, each file keeps its path relative to the fixed part of the source.
 
 Options: `if_not_exists`, `if_match`, `if_none_match`, `if_version_match`,
 `if_version_not_match` (conditions on the destination), `concurrent`,
@@ -139,7 +139,7 @@ For example, on an `s3` URL with `opendal_retry_config` set to
 
 ```sql
 SELECT sections FROM opendal_info('s3://warehouse/data/');
--- {timeout={operation_timeout=30s, io_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=5, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
+-- {timeout={operation_timeout=30s, io_timeout=2m, list_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=5, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
 ```
 
 ## `opendal_schemes`
@@ -150,6 +150,42 @@ FROM opendal_schemes();
 
 One row per service compiled into your build, including aliases such as `file`
 for `fs`. Needs no secret.
+
+## Glob patterns
+
+DuckDB's `read_*` functions, `glob()`, `opendal_ls`, `opendal_du` and
+`opendal_copy` expand a path that contains `*`, `[` or `{`. The fixed part of
+the path ends at the last `/` before the first wildcard. The extension lists
+from there. Without `start_after`, `versions` or `deleted`, a pattern such as
+`year=*/month=11/*.parquet` lists only the directories that can match. On an
+object store, each of these directories costs one list request for each page of
+entries in it. On services that list recursively, such as `s3`, `gcs` and
+`azblob`, a `**` component lists everything below it in one listing. This costs
+fewer requests on a tree of many small directories.
+
+| Pattern            | Matches                                                                                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `*`                | Zero or more characters in one path component                                                                   |
+| `**`               | Zero or more path components                                                                                    |
+| `[ab]`, `[a-z]`    | One character in the set or range                                                                               |
+| `[!a-z]`, `[^a-z]` | One character that is not in the set or range                                                                   |
+| `{a,b}`            | One of the alternatives, in one path component. Unlike shell brace expansion, it matches only names that exist. |
+| A trailing `/`     | Directories only                                                                                                |
+
+- Matching is case-sensitive.
+- A percent-encoded character is literal. To match a `*`, `[` or `{` in a name,
+  write `%2A`, `%5B` or `%7B`.
+- A URL cannot contain `?`: it goes to
+  [another filesystem](coexistence.md#which-filesystem-serves-a-url). To match
+  a `?` in a name, write `%3F`.
+- These patterns fail: `**` in a longer component, such as `**.parquet`; `.` or
+  `..` as a component after the first wildcard; an unclosed `[` or `{`; a
+  reversed range, such as `[z-a]`.
+- `read_*` functions, `glob()`, `opendal_du` and `opendal_copy` use files only.
+  `opendal_ls` also returns the matching directories when the pattern ends with
+  `**`, and only directories when it ends with `/`.
+- [Differences from DuckDB's filesystems](coexistence.md#differences-from-duckdbs-filesystems)
+  compares this syntax with DuckDB's.
 
 ## Entry metadata
 

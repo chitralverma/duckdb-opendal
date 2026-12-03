@@ -57,5 +57,11 @@ SELECT (SELECT count(*) FROM read_csv('{OPENDAL_BASE}/concurrent_limit/listing.c
 ----
 true
 
+# On object stores, a glob lists several directories at once.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/concurrent_limit/listed/id=1*/*.csv');
+----
+211
+
 statement ok
 RESET opendal_io_config;

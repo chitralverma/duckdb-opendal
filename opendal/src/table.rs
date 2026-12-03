@@ -1,17 +1,18 @@
 //! Rust-owned table scans for OpenDAL entries and metadata.
 
-use std::collections::HashMap;
 use std::ffi::{c_char, CString};
 
 use futures::TryStreamExt;
 use human_units::iec::Prefix;
 use opendal::options::{CopyOptions, ListOptions, ReaderOptions, StatOptions, WriteOptions};
+use opendal::raw::normalize_path;
 use opendal::{Entry, EntryMode, Lister, Metadata};
 
 use crate::capability::require;
 use crate::config::iec;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
+use crate::glob::{keeps_directories, split_glob};
 use crate::operator::OdOperator;
 use crate::runtime::block_on;
 
@@ -35,6 +36,10 @@ pub struct OdListOptions {
     pub versions: u8,
     pub deleted: u8,
 }
+
+pub const OD_ENTRY_MODE_UNKNOWN: u8 = 0;
+pub const OD_ENTRY_MODE_FILE: u8 = 1;
+pub const OD_ENTRY_MODE_DIR: u8 = 2;
 
 #[repr(C)]
 pub struct OdEntryMetadata {
@@ -156,7 +161,7 @@ enum CursorSource {
 
 pub struct OdTableCursor {
     source: CursorSource,
-    glob: Option<String>,
+    skip_directories: bool,
     self_path: Option<String>,
     current: Option<OwnedRow>,
 }
@@ -274,9 +279,9 @@ impl OwnedRow {
             user_key_ptrs,
             user_value_ptrs,
             mode: match metadata.mode() {
-                EntryMode::FILE => 1,
-                EntryMode::DIR => 2,
-                _ => 0,
+                EntryMode::FILE => OD_ENTRY_MODE_FILE,
+                EntryMode::DIR => OD_ENTRY_MODE_DIR,
+                _ => OD_ENTRY_MODE_UNKNOWN,
             },
             content_length: metadata.content_length(),
             last_modified_ms: last_modified
@@ -319,57 +324,6 @@ impl OwnedRow {
             },
         }
     }
-}
-
-pub(crate) fn glob_matches(pattern: &[u8], value: &[u8]) -> bool {
-    fn run(pattern: &[u8], value: &[u8], memo: &mut HashMap<(usize, usize), bool>) -> bool {
-        let key = (pattern.len(), value.len());
-        if let Some(result) = memo.get(&key) {
-            return *result;
-        }
-        let result = if pattern.is_empty() {
-            value.is_empty()
-        } else if pattern.starts_with(b"**") {
-            (pattern.get(2) == Some(&b'/') && run(&pattern[3..], value, memo))
-                || run(&pattern[2..], value, memo)
-                || (!value.is_empty() && run(pattern, &value[1..], memo))
-        } else if pattern[0] == b'*' {
-            run(&pattern[1..], value, memo)
-                || (!value.is_empty() && value[0] != b'/' && run(pattern, &value[1..], memo))
-        } else if pattern[0] == b'?' {
-            !value.is_empty() && value[0] != b'/' && run(&pattern[1..], &value[1..], memo)
-        } else if pattern[0] == b'[' {
-            let Some(end) = pattern.iter().position(|value| *value == b']') else {
-                return false;
-            };
-            if value.is_empty() || value[0] == b'/' {
-                false
-            } else {
-                let class = &pattern[1..end];
-                let negated = class
-                    .first()
-                    .is_some_and(|value| *value == b'!' || *value == b'^');
-                let class = if negated { &class[1..] } else { class };
-                let mut matched = false;
-                let mut index = 0;
-                while index < class.len() {
-                    if index + 2 < class.len() && class[index + 1] == b'-' {
-                        matched |= class[index] <= value[0] && value[0] <= class[index + 2];
-                        index += 3;
-                    } else {
-                        matched |= class[index] == value[0];
-                        index += 1;
-                    }
-                }
-                matched != negated && run(&pattern[end + 1..], &value[1..], memo)
-            }
-        } else {
-            !value.is_empty() && pattern[0] == value[0] && run(&pattern[1..], &value[1..], memo)
-        };
-        memo.insert(key, result);
-        result
-    }
-    run(pattern, value, &mut HashMap::new())
 }
 
 /// # Safety
@@ -451,7 +405,7 @@ pub unsafe extern "C" fn od_table_stat_open(
                 set_ok(err);
                 Box::into_raw(Box::new(OdTableCursor {
                     source: CursorSource::One(Box::new(Some((path.to_owned(), metadata)))),
-                    glob: None,
+                    skip_directories: false,
                     self_path: None,
                     current: None,
                 }))
@@ -468,7 +422,8 @@ pub unsafe extern "C" fn od_table_stat_open(
 ///
 /// - `op` must be a valid, non-null [`OdOperator`] handle.
 /// - `path` must be a valid, non-null, NUL-terminated UTF-8 C string.
-/// - `glob` must be null or a valid, NUL-terminated UTF-8 C string.
+/// - `glob` must be null or a valid, NUL-terminated UTF-8 C string: a
+///   [`ListOptions::glob`] pattern.
 /// - `err` must point to a writable [`OdError`].
 /// - The returned cursor must be freed with [`od_table_cursor_free`].
 #[no_mangle]
@@ -503,8 +458,9 @@ pub unsafe extern "C" fn od_table_list_open(
             set_error(err, code, message);
             return std::ptr::null_mut();
         }
+        let skip_directories = glob.as_deref().is_some_and(|glob| !keeps_directories(glob));
         let options = match list_options(raw_options) {
-            Ok(options) => options,
+            Ok(options) => ListOptions { glob, ..options },
             Err(message) => {
                 set_error(err, OdErrorCode::InvalidInput, message);
                 return std::ptr::null_mut();
@@ -540,8 +496,8 @@ pub unsafe extern "C" fn od_table_list_open(
                 set_ok(err);
                 Box::into_raw(Box::new(OdTableCursor {
                     source: CursorSource::List(lister),
-                    glob,
-                    self_path: Some(path.trim_matches('/').to_owned()),
+                    skip_directories,
+                    self_path: Some(normalize_path(path).trim_matches('/').to_owned()),
                     current: None,
                 }))
             }
@@ -563,7 +519,7 @@ pub unsafe extern "C" fn od_table_list_open(
 pub unsafe extern "C" fn od_table_glob_open(
     op: *const OdOperator,
     pattern: *const c_char,
-    mut raw_options: OdListOptions,
+    raw_options: OdListOptions,
     err: *mut OdError,
 ) -> *mut OdTableCursor {
     ffi_guard!(err, std::ptr::null_mut(), "od_table_glob_open", {
@@ -578,10 +534,7 @@ pub unsafe extern "C" fn od_table_glob_open(
                 return std::ptr::null_mut();
             }
         };
-        let wildcard = pattern
-            .bytes()
-            .position(|value| matches!(value, b'*' | b'?' | b'['));
-        let Some(wildcard) = wildcard else {
+        let Some((root, glob)) = split_glob(pattern) else {
             set_error(
                 err,
                 OdErrorCode::InvalidInput,
@@ -589,27 +542,10 @@ pub unsafe extern "C" fn od_table_glob_open(
             );
             return std::ptr::null_mut();
         };
-        let list_root = pattern[..wildcard]
-            .rfind('/')
-            .map_or("", |slash| &pattern[..=slash]);
-        raw_options.recursive = 1;
-        let normalized_pattern = pattern.trim_start_matches('/');
-        let pattern = match CString::new(normalized_pattern) {
-            Ok(pattern) => pattern,
-            Err(_) => {
-                set_error(
-                    err,
-                    OdErrorCode::InvalidInput,
-                    "glob pattern contains a NUL byte",
-                );
-                return std::ptr::null_mut();
-            }
+        let (Ok(root), Ok(glob)) = (CString::new(root), CString::new(glob)) else {
+            unreachable!("a C string has no NUL byte")
         };
-        let list_root = match CString::new(list_root) {
-            Ok(list_root) => list_root,
-            Err(_) => unreachable!(),
-        };
-        od_table_list_open(op, list_root.as_ptr(), pattern.as_ptr(), raw_options, err)
+        od_table_list_open(op, root.as_ptr(), glob.as_ptr(), raw_options, err)
     })
 }
 
@@ -638,6 +574,9 @@ pub unsafe extern "C" fn od_table_cursor_next(
                     .take()
                     .map(|(path, metadata)| OwnedRow::from_parts(path, metadata)),
                 CursorSource::List(lister) => match block_on(lister.try_next()) {
+                    Ok(Some(entry)) if cursor.skip_directories && entry.metadata().is_dir() => {
+                        continue
+                    }
                     Ok(entry) => entry.map(OwnedRow::new),
                     Err(error) => {
                         set_opendal_error(err, &error);
@@ -651,23 +590,20 @@ pub unsafe extern "C" fn od_table_cursor_next(
             };
             match row {
                 Ok(row) => {
-                    if cursor.self_path.as_ref().is_some_and(|self_path| {
-                        row.path
-                            .to_bytes()
-                            .iter()
-                            .copied()
-                            .eq(self_path.as_bytes().iter().copied())
-                            || row
-                                .path
+                    if row.mode == OD_ENTRY_MODE_DIR
+                        && cursor.self_path.as_ref().is_some_and(|self_path| {
+                            row.path
                                 .to_bytes()
-                                .strip_suffix(b"/")
-                                .is_some_and(|path| path == self_path.as_bytes())
-                    }) {
-                        continue;
-                    }
-                    if cursor.glob.as_ref().is_some_and(|pattern| {
-                        !glob_matches(pattern.as_bytes(), row.path.as_bytes())
-                    }) {
+                                .iter()
+                                .copied()
+                                .eq(self_path.as_bytes().iter().copied())
+                                || row
+                                    .path
+                                    .to_bytes()
+                                    .strip_suffix(b"/")
+                                    .is_some_and(|path| path == self_path.as_bytes())
+                        })
+                    {
                         continue;
                     }
                     cursor.current = Some(row);
@@ -693,21 +629,6 @@ pub unsafe extern "C" fn od_table_cursor_free(cursor: *mut OdTableCursor) {
     free_handle(cursor);
 }
 
-fn has_glob(path: &str) -> bool {
-    path.bytes()
-        .any(|value| matches!(value, b'*' | b'?' | b'['))
-}
-
-fn glob_root(pattern: &str) -> &str {
-    let wildcard = pattern
-        .bytes()
-        .position(|value| matches!(value, b'*' | b'?' | b'['))
-        .unwrap_or(pattern.len());
-    pattern[..wildcard]
-        .rfind('/')
-        .map_or("", |slash| &pattern[..=slash])
-}
-
 fn parent(path: &str) -> &str {
     path.trim_end_matches('/')
         .rfind('/')
@@ -718,12 +639,14 @@ fn parent(path: &str) -> &str {
 ///
 /// - `op` must be a valid, non-null [`OdOperator`] handle.
 /// - `target` must be a valid, non-null, NUL-terminated UTF-8 C string.
+/// - `pattern` must be null or the glob pattern of `target` from `od_url_resolve`.
 /// - `err` must point to a writable [`OdError`].
 /// - The returned cursor must be freed with [`od_du_cursor_free`].
 #[no_mangle]
 pub unsafe extern "C" fn od_table_du_open(
     op: *const OdOperator,
     target: *const c_char,
+    pattern: *const c_char,
     raw_options: OdListOptions,
     err: *mut OdError,
 ) -> *mut OdDuCursor {
@@ -743,6 +666,13 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
+        let pattern = match optional_cstr(pattern, "pattern") {
+            Ok(pattern) => pattern,
+            Err(message) => {
+                set_error(err, OdErrorCode::InvalidInput, message);
+                return std::ptr::null_mut();
+            }
+        };
         let odop = &*op;
         let options = match list_options(raw_options) {
             Ok(options) => options,
@@ -751,26 +681,16 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
-        let entries: Result<Vec<(String, Metadata)>, opendal::Error> = if has_glob(target) {
-            match block_on(odop.op.list_options(
-                glob_root(target),
+        let split = pattern.as_deref().and_then(split_glob);
+        let entries: Result<Vec<_>, _> = if let Some((root, glob)) = split {
+            block_on(odop.op.list_options(
+                &root,
                 ListOptions {
-                    recursive: true,
+                    glob: Some(glob.to_owned()),
                     ..options
                 },
-            )) {
-                Ok(entries) => Ok(entries
-                    .into_iter()
-                    .filter(|entry| {
-                        glob_matches(
-                            target.trim_start_matches('/').as_bytes(),
-                            entry.path().as_bytes(),
-                        )
-                    })
-                    .map(Entry::into_parts)
-                    .collect()),
-                Err(error) => Err(error),
-            }
+            ))
+            .map(|entries| entries.into_iter().map(Entry::into_parts).collect())
         } else {
             match block_on(odop.op.stat(target)) {
                 Ok(metadata) if metadata.is_file() => Ok(vec![(target.to_owned(), metadata)]),
@@ -925,7 +845,8 @@ fn abort_writer(writer: &mut opendal::Writer, primary: opendal::Error) -> openda
 }
 
 fn strip_base<'a>(base: &str, path: &'a str) -> &'a str {
-    path.strip_prefix(base).unwrap_or(path)
+    path.strip_prefix(normalize_path(base).as_str())
+        .unwrap_or(path)
 }
 
 fn join_dest(prefix: &str, rel: &str) -> String {
@@ -1035,12 +956,15 @@ unsafe fn copy_one(
 ///   handles.
 /// - `source` and `destination` must be valid, non-null, NUL-terminated UTF-8
 ///   C strings.
+/// - `source_pattern` must be null or the glob pattern of `source` from
+///   `od_url_resolve`.
 /// - `err` must point to a writable [`OdError`].
 /// - The returned cursor must be freed with [`od_copy_cursor_free`].
 #[no_mangle]
 pub unsafe extern "C" fn od_table_copy_open(
     source_op: *const OdOperator,
     source: *const c_char,
+    source_pattern: *const c_char,
     destination_op: *const OdOperator,
     destination: *const c_char,
     raw_options: OdCopyOptions,
@@ -1074,6 +998,13 @@ pub unsafe extern "C" fn od_table_copy_open(
                     OdErrorCode::InvalidInput,
                     "destination is null or not UTF-8",
                 );
+                return std::ptr::null_mut();
+            }
+        };
+        let source_pattern = match optional_cstr(source_pattern, "source pattern") {
+            Ok(source_pattern) => source_pattern,
+            Err(message) => {
+                set_error(err, OdErrorCode::InvalidInput, message);
                 return std::ptr::null_mut();
             }
         };
@@ -1180,7 +1111,7 @@ pub unsafe extern "C" fn od_table_copy_open(
         // Plan (source, destination, size) pairs. Directory/glob copies keep the
         // path relative to the static base; hint/version are single-file only.
         let mut pairs: Vec<(String, String, u64)> = Vec::new();
-        if has_glob(source) {
+        if let Some((base, glob)) = source_pattern.as_deref().and_then(split_glob) {
             if options.source_content_length_hint.is_some() || options.source_version.is_some() {
                 set_error(
                     err,
@@ -1189,12 +1120,10 @@ pub unsafe extern "C" fn od_table_copy_open(
                 );
                 return std::ptr::null_mut();
             }
-            let base = glob_root(source);
-            let pattern = source.trim_start_matches('/');
             let entries = match block_on(source_op.op.list_options(
-                base,
+                &base,
                 ListOptions {
-                    recursive: true,
+                    glob: Some(glob.to_owned()),
                     ..Default::default()
                 },
             )) {
@@ -1206,10 +1135,10 @@ pub unsafe extern "C" fn od_table_copy_open(
             };
             for entry in entries {
                 let (path, metadata) = entry.into_parts();
-                if !metadata.is_file() || !glob_matches(pattern.as_bytes(), path.as_bytes()) {
+                if !metadata.is_file() {
                     continue;
                 }
-                let dest = join_dest(destination, strip_base(base, &path));
+                let dest = join_dest(destination, strip_base(&base, &path));
                 pairs.push((path, dest, metadata.content_length()));
             }
         } else {
@@ -1376,24 +1305,14 @@ pub unsafe extern "C" fn od_copy_cursor_free(cursor: *mut OdCopyCursor) {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_options, glob_matches, OdCopyOptions};
+    use super::{copy_options, strip_base, OdCopyOptions};
 
     #[test]
-    fn matches_full_path_globs() {
-        assert!(glob_matches(b"root/**/*.parquet", b"root/a.parquet"));
-        assert!(glob_matches(
-            b"root/**/*.parquet",
-            b"root/part=1/data.parquet"
-        ));
-        assert!(glob_matches(
-            b"root/part=[0-2]/*.parquet",
-            b"root/part=1/a.parquet"
-        ));
-        assert!(!glob_matches(b"root/*.parquet", b"root/nested/a.parquet"));
-        assert!(!glob_matches(
-            b"root/part=[0-2]/*.parquet",
-            b"root/part=9/a.parquet"
-        ));
+    fn strips_the_normalized_base() {
+        for base in ["a/b/", "a//b/", "/a/b/", "./a/b/"] {
+            assert_eq!(strip_base(base, "a/b/c/d.parquet"), "c/d.parquet");
+        }
+        assert_eq!(strip_base("", "a/b.parquet"), "a/b.parquet");
     }
 
     #[test]

@@ -162,7 +162,11 @@ FROM opendal_stat('memory:///reports/q1%202026.parquet');   -- same object
 FROM opendal_stat('memory:///reports/q1%2F2026.parquet');   -- rejected
 ```
 
-Leading and trailing whitespace in a path is trimmed.
+[Glob patterns](table-functions.md#glob-patterns) describes percent-encoding in
+a glob. URLs that the extension returns, such as `glob()` results, encode each
+character that the URL would otherwise read as syntax, so they read back as the
+same object. DuckDB's own filesystems do not decode paths; see
+[the differences](coexistence.md#differences-from-duckdbs-filesystems).
 
 ## Units
 
@@ -244,11 +248,12 @@ your value when it would conflict.
 
 ### `timeout_config`
 
-| Key                 | Default                | Meaning                                                                               |
-| ------------------- | ---------------------- | ------------------------------------------------------------------------------------- |
-| `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                                     |
-| `operation_timeout` | `30s`                  | Limit for each attempt of a stat, rename or directory creation                        |
-| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, listing step, delete or copy |
+| Key                 | Default                | Meaning                                                                 |
+| ------------------- | ---------------------- | ----------------------------------------------------------------------- |
+| `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                       |
+| `operation_timeout` | `30s`                  | Limit for each attempt of a stat, rename or directory creation          |
+| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, delete or copy |
+| `list_timeout`      | `io_timeout`           | Limit for each attempt to get the next entry of a listing               |
 
 `io_timeout` limits a whole call, not each wait for data, and parallel reads
 and writes share the link. On a slow link, raise `io_timeout`, or set smaller
@@ -260,6 +265,14 @@ copy, raise `io_timeout`, or set `chunk_size` in
 file on `minio` or `azblob` also makes such a copy, and it has no `chunk_size`
 option. See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
+
+`list_timeout` applies to every listing, such as `opendal_ls`, `glob()` and a
+`read_*` function with a [glob](table-functions.md#glob-patterns). To get its
+next entry, a glob can send many list requests, so a glob with few matches among
+many objects can time out although each request is fast. A retry continues the
+listing where the attempt stopped. If such a glob still fails with a timeout,
+raise `list_timeout`. A stalled list request then also waits longer before a
+retry.
 
 ### `hedge_config`
 

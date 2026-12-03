@@ -4,10 +4,14 @@ use percent_encoding::percent_decode_str;
 
 use crate::error::OdErrorCode;
 use crate::ffi::cstr;
+use crate::glob::{glob_pattern, has_glob};
+
+pub(crate) type Resolved = (CString, CString, CString, Option<CString>);
 
 pub(crate) unsafe fn resolve(
     url: *const c_char,
-) -> Result<(CString, CString, CString), (OdErrorCode, String)> {
+    want_pattern: bool,
+) -> Result<Resolved, (OdErrorCode, String)> {
     let url_str = cstr(url).ok_or((
         OdErrorCode::InvalidInput,
         "url is null or not UTF-8".to_string(),
@@ -59,10 +63,12 @@ pub(crate) unsafe fn resolve(
             "operation path contains a NUL byte".to_string(),
         ));
     }
+    let pattern = (want_pattern && has_glob(encoded_path)).then(|| glob_pattern(encoded_path));
     Ok((
         CString::new(scheme).unwrap(),
         CString::new(authority).unwrap(),
         CString::new(path).unwrap(),
+        pattern.map(|pattern| CString::new(pattern).unwrap()),
     ))
 }
 
@@ -70,13 +76,17 @@ pub(crate) unsafe fn resolve(
 mod tests {
     use super::*;
 
-    fn parsed(url: &str) -> (String, String, String) {
+    fn resolved(url: &str) -> Resolved {
         opendal::init_default_registry();
         let url = CString::new(url).unwrap();
-        let (scheme, authority, path) = match unsafe { resolve(url.as_ptr()) } {
+        match unsafe { resolve(url.as_ptr(), true) } {
             Ok(parts) => parts,
             Err((_, message)) => panic!("resolve failed: {message}"),
-        };
+        }
+    }
+
+    fn parsed(url: &str) -> (String, String, String) {
+        let (scheme, authority, path, _) = resolved(url);
         (
             scheme.into_string().unwrap(),
             authority.into_string().unwrap(),
@@ -95,6 +105,10 @@ mod tests {
             )
         );
         assert_eq!(
+            parsed("memory:///a\\b%5Cc"),
+            ("memory".to_string(), "".to_string(), "a/b\\c".to_string())
+        );
+        assert_eq!(
             parsed("memory:///registry/path"),
             (
                 "memory".to_string(),
@@ -102,6 +116,26 @@ mod tests {
                 "registry/path".to_string()
             )
         );
+    }
+
+    #[test]
+    fn returns_a_pattern_only_for_a_raw_wildcard_in_the_path() {
+        let pattern = |url| {
+            resolved(url)
+                .3
+                .map(|pattern| pattern.into_string().unwrap())
+        };
+        assert_eq!(
+            pattern("s3://b/r%5B1%5D/*.parquet").as_deref(),
+            Some(r"r\[1\]/*.parquet")
+        );
+        assert_eq!(pattern("s3://b/r%5B1%5D.parquet"), None);
+        assert_eq!(pattern("memory://[::1]/a.parquet"), None);
+        let url = CString::new("s3://b/*.parquet").unwrap();
+        assert!(matches!(
+            unsafe { resolve(url.as_ptr(), false) },
+            Ok((_, _, _, None))
+        ));
     }
 
     #[test]
@@ -113,7 +147,7 @@ mod tests {
             "s3://bucket/a%2Fb",
         ] {
             let url = CString::new(url).unwrap();
-            assert!(unsafe { resolve(url.as_ptr()) }.is_err());
+            assert!(unsafe { resolve(url.as_ptr(), true) }.is_err());
         }
     }
 }

@@ -48,11 +48,6 @@ struct OpenDalTableInfo : public TableFunctionInfo {
 
 enum class EntryScanKind : uint8_t { STAT, LIST };
 
-// '*' '?' '[' switch opendal_ls from a directory listing to glob mode.
-static bool HasGlob(const std::string &path) {
-	return path.find_first_of("*?[") != std::string::npos;
-}
-
 struct EntryBindData : public TableFunctionData {
 	OpenDalFileSystem *fs;
 	EntryScanKind kind;
@@ -159,8 +154,8 @@ static unique_ptr<GlobalTableFunctionState> EntryInit(ClientContext &context, Ta
 	if (!bind.fs) {
 		throw InvalidInputException("opendal table scan: filesystem not available");
 	}
-	std::string scheme, authority, path;
-	if (!bind.fs->ParsePublic(bind.target, scheme, authority, path)) {
+	std::string scheme, authority, path, pattern;
+	if (!bind.fs->ParsePublic(bind.target, scheme, authority, path, &pattern)) {
 		throw InvalidInputException("opendal table scan: unsupported or invalid URL: " + bind.target);
 	}
 	auto *op = bind.fs->OperatorForPublic(scheme, authority, bind.target, &context);
@@ -182,8 +177,8 @@ static unique_ptr<GlobalTableFunctionState> EntryInit(ClientContext &context, Ta
 		options.recursive = bind.recursive;
 		options.versions = bind.versions;
 		options.deleted = bind.deleted;
-		cursor = HasGlob(path) ? od_table_glob_open(op, path.c_str(), options, &err)
-		                       : od_table_list_open(op, path.c_str(), nullptr, options, &err);
+		cursor = pattern.empty() ? od_table_list_open(op, path.c_str(), nullptr, options, &err)
+		                         : od_table_glob_open(op, pattern.c_str(), options, &err);
 	}
 	if (!cursor) {
 		ThrowIfError(err, bind.kind == EntryScanKind::STAT ? "stat" : "list", bind.target);
@@ -208,9 +203,9 @@ static Value MetadataValue(const OdEntryMetadata &metadata) {
 		values.emplace_back(metadata.user_metadata_values[index]);
 	}
 	child_list_t<Value> children = {
-	    {"mode", Value(metadata.mode == 1   ? "file"
-	                   : metadata.mode == 2 ? "directory"
-	                                        : "unknown")},
+	    {"mode", Value(metadata.mode == OD_ENTRY_MODE_FILE  ? "file"
+	                   : metadata.mode == OD_ENTRY_MODE_DIR ? "directory"
+	                                                        : "unknown")},
 	    {"content_length", Value::UBIGINT(metadata.content_length)},
 	    {"cache_control", NullableString(metadata.cache_control)},
 	    {"content_disposition", NullableString(metadata.content_disposition)},
@@ -275,8 +270,8 @@ struct DuGlobalState : public GlobalTableFunctionState {
 
 static unique_ptr<GlobalTableFunctionState> DuInit(ClientContext &context, TableFunctionInitInput &input) {
 	auto &bind = input.bind_data->Cast<DuBindData>();
-	std::string scheme, authority, path;
-	if (!bind.fs || !bind.fs->ParsePublic(bind.url, scheme, authority, path)) {
+	std::string scheme, authority, path, pattern;
+	if (!bind.fs || !bind.fs->ParsePublic(bind.url, scheme, authority, path, &pattern)) {
 		throw InvalidInputException("opendal du: unsupported or invalid URL: " + bind.url);
 	}
 	auto *op = bind.fs->OperatorForPublic(scheme, authority, bind.url, &context);
@@ -285,7 +280,7 @@ static unique_ptr<GlobalTableFunctionState> DuInit(ClientContext &context, Table
 	options.versions = bind.versions;
 	options.deleted = bind.deleted;
 	OdError err = {};
-	auto *cursor = od_table_du_open(op, path.c_str(), options, &err);
+	auto *cursor = od_table_du_open(op, path.c_str(), pattern.empty() ? nullptr : pattern.c_str(), options, &err);
 	if (!cursor) {
 		ThrowIfError(err, "du", bind.url);
 		throw IOException("opendal du: null cursor for '" + bind.url + "'");
@@ -405,9 +400,9 @@ static void OpenCopyCursor(ClientContext &context, const CopyBindData &bind, Cop
 	if (!bind.fs) {
 		throw InvalidInputException("opendal copy: filesystem not available");
 	}
-	std::string source_scheme, source_authority, source_path;
+	std::string source_scheme, source_authority, source_path, source_pattern;
 	std::string destination_scheme, destination_authority, destination_path;
-	if (!bind.fs->ParsePublic(bind.source, source_scheme, source_authority, source_path)) {
+	if (!bind.fs->ParsePublic(bind.source, source_scheme, source_authority, source_path, &source_pattern)) {
 		throw InvalidInputException("opendal copy: unsupported or invalid source URL: " + bind.source);
 	}
 	if (!bind.fs->ParsePublic(bind.destination, destination_scheme, destination_authority, destination_path)) {
@@ -431,7 +426,8 @@ static void OpenCopyCursor(ClientContext &context, const CopyBindData &bind, Cop
 	options.has_chunk_size = bind.has_chunk_size;
 	OdError err = {};
 	OdCopyCursor *cursor =
-	    od_table_copy_open(source_op, source_path.c_str(), destination_op, destination_path.c_str(), options, &err);
+	    od_table_copy_open(source_op, source_path.c_str(), source_pattern.empty() ? nullptr : source_pattern.c_str(),
+	                       destination_op, destination_path.c_str(), options, &err);
 	if (!cursor) {
 		ThrowIfError(err, "copy", bind.source + "' -> '" + bind.destination);
 		throw IOException("opendal copy: null cursor");
