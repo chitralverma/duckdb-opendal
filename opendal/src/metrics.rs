@@ -1,9 +1,5 @@
-//! Operation and HTTP metrics, kept in memory for `opendal_metrics()`.
-//!
-//! OpenDAL's `MetricsLayer` measures each operation and HTTP request and
-//! reports the values to [`Metrics`]. The values of one series are relaxed
-//! atomics, so a value adds no allocation once its series exists. Each DuckDB
-//! database owns one [`OdMetricsStore`].
+//! Operation and HTTP metrics for `opendal_metrics()`. A value adds no
+//! allocation once its series exists.
 
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
@@ -23,7 +19,7 @@ use opendal_layer_observe_metrics_common::{
 pub(crate) use opendal_layer_observe_metrics_common::MetricsLayer;
 
 use crate::error::{set_error, set_ok, OdError, OdErrorCode};
-use crate::ffi::{ffi_guard, free_handle};
+use crate::ffi::{c_string, ffi_guard, free_handle};
 
 const NAME_PREFIX: &str = "opendal_";
 const RETRIES: &str = "operation_retries_total";
@@ -33,7 +29,6 @@ const COUNTER: &CStr = c"counter";
 const GAUGE: &CStr = c"gauge";
 const HISTOGRAM: &CStr = c"histogram";
 
-/// The labels that identify an operator.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Labels {
     pub(crate) scheme: String,
@@ -181,7 +176,7 @@ impl Source {
     }
 }
 
-/// The metrics sink of one operator. A clone shares the series.
+/// A clone shares the series.
 #[derive(Clone)]
 pub(crate) struct Metrics(Arc<Source>);
 
@@ -238,7 +233,6 @@ fn retry_operation(op: RetryOperation) -> &'static str {
     operation.into_static()
 }
 
-/// Observes the retries of one operator. Each sink is optional.
 pub(crate) struct RetryEvents {
     pub(crate) metrics: Option<Metrics>,
 }
@@ -257,7 +251,6 @@ pub struct OdMetricsStore {
     sources: Mutex<Vec<Arc<Source>>>,
 }
 
-/// One series, as `opendal_metrics()` returns it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Row {
     labels: Labels,
@@ -277,8 +270,7 @@ impl OdMetricsStore {
         self.sources.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The sink of the operators with `labels`. Operators with the same labels
-    /// share their series.
+    /// Operators with the same labels share their series.
     pub(crate) fn metrics(&self, labels: &Labels) -> Metrics {
         let mut sources = self.sources();
         if let Some(source) = sources.iter().find(|source| &source.labels == labels) {
@@ -377,7 +369,6 @@ struct OwnedRow {
 
 impl From<Row> for OwnedRow {
     fn from(row: Row) -> Self {
-        let c_string = |value: &str| CString::new(value).unwrap_or_default();
         let (kind, value, sum, buckets) = match row.value {
             RowValue::Counter(count) => (
                 COUNTER,

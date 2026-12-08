@@ -134,8 +134,8 @@ write into requests, and each request then passes through all sections. The
 parts of one write share one retry count, as
 [`retry_config`](configuration.md#retry_config) explains. `concurrent_limit`
 applies to each HTTP request inside all sections except `metrics` (see
-[`io_config`](configuration.md#io_config)). So the
-[HTTP metrics](observability.md#metrics) include the wait for a free slot.
+[`io_config`](configuration.md#io_config) and
+[observability](observability.md#metrics)).
 
 For example, on an `s3` URL with `opendal_retry_config` set to
 `MAP{'max_times': '5'}`:

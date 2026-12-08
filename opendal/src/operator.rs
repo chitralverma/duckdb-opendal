@@ -16,7 +16,7 @@ use opendal::{Operator, OperatorUri};
 
 use crate::config::{cache_folder, AppliedSection, OperatorConfig, SECTIONS};
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
-use crate::ffi::{cstr, ffi_guard, free_handle};
+use crate::ffi::{c_string, cstr, ffi_guard, free_handle};
 use crate::metrics::{Labels, OdMetricsStore};
 use crate::uri::split_operator_uri;
 
@@ -50,13 +50,12 @@ pub(crate) struct OperatorSection {
 
 impl From<AppliedSection> for OperatorSection {
     fn from(section: AppliedSection) -> Self {
-        let c_string = |value: String| CString::new(value).unwrap_or_default();
         Self {
             name: section.name,
             options: section
                 .options
                 .0
-                .into_iter()
+                .iter()
                 .map(|(key, value)| (c_string(key), c_string(value)))
                 .collect(),
         }

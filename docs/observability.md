@@ -25,15 +25,16 @@ WHERE kind = 'counter';
 
 ## Turn metrics on or off
 
-Metrics are on for every service. Turn them off with the key `enabled` of
-[`metrics_config`](configuration.md#metrics_config), globally or in a secret:
+To turn metrics off, set the key `enabled` of
+[`metrics_config`](configuration.md#metrics_config) to `false`, globally or in
+a secret:
 
 ```sql
 SET GLOBAL opendal_metrics_config = MAP{'enabled': 'false'};
 ```
 
 Metrics add a little time to each operation. A query that stats and reads
-2,000 small files takes about 5% longer on `memory`. On `fs` the change is
+2,000 small files takes a few percent longer on `memory`. On `fs` the change is
 smaller than the noise, and on remote services the network takes much longer.
 
 ## `opendal_metrics`
@@ -78,7 +79,7 @@ Operation metrics show what DuckDB asked for, including reads that the
 | ---------------------------- | --------- | -------------------------------------------------------------------------- |
 | `operation_executing`        | gauge     | Operations that run now                                                    |
 | `operation_duration_seconds` | histogram | The time of each operation                                                 |
-| `operation_ttfb_seconds`     | histogram | The time until a streamed read gets its first data                         |
+| `operation_ttfb_seconds`     | histogram | The time until the answer to a streamed read starts                        |
 | `operation_bytes`            | histogram | The bytes of each read, write or copy                                      |
 | `operation_bytes_rate`       | histogram | The bytes per second of each read, write or copy                           |
 | `operation_entries`          | histogram | The entries of each listing or batch delete                                |
@@ -185,6 +186,5 @@ them.
 
 ## Limits
 
-- There are no metrics for each file. Use DuckDB's `FileSystem` log.
-- The series stay in the database. There is no export, for example to
-  Prometheus.
+The series stay in the database. There is no export, for example to
+Prometheus.

@@ -3,7 +3,8 @@
 # group: [common]
 
 #
-# {OPENDAL_CACHED_FILE} is on every HTTP tier, behind its own secret.
+# {OPENDAL_CACHED_FILE} is on every emulator tier that sends HTTP requests,
+# behind its own secret.
 
 require opendal
 
