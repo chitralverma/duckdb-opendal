@@ -58,8 +58,8 @@ const FOLDER_OFFSET: u64 = 1_469_598_103_934_665_603;
 const FOLDER_PRIME: u64 = 1_099_511_628_211;
 const FOLDER_SEPARATOR: u8 = 0xff;
 
-/// Open caches by disk path and folder. Operators whose configurations differ
-/// only in sections that do not select the folder share one.
+/// Open caches by disk folder, if any, and folder name. Operators whose
+/// configurations differ only in sections that do not select the folder share one.
 static CACHES: Mutex<BTreeMap<CacheKey, Weak<Cache>>> = Mutex::new(BTreeMap::new());
 static CLOSED: Condvar = Condvar::new();
 
@@ -81,7 +81,7 @@ pub(crate) struct CacheConfig {
     shards: NonZeroUsize,
 }
 
-/// Keeps an operator's cache, and the lock on its folder, alive.
+/// Keeps an operator's cache, and the lock on its disk folder, alive.
 pub(crate) struct CacheGuard {
     _cache: Arc<Cache>,
 }
@@ -165,15 +165,16 @@ impl CacheConfig {
         folder: &str,
         options: &mut Options,
     ) -> Result<(Operator, CacheGuard), String> {
+        let dir = self.disk_path.as_ref().map(|path| path.join(folder));
         options.set(MEMORY_SIZE, self.memory_size);
-        if let Some(path) = &self.disk_path {
-            options.set(DISK_PATH, path.join(folder).display());
+        if let Some(dir) = &dir {
+            options.set(DISK_PATH, dir.display());
             options.set(DISK_SIZE, self.disk_size);
         }
         options.set(CHUNK_SIZE, self.chunk_size);
         options.set(TTL, self.ttl);
         options.set(SHARDS, self.shards);
-        let cache = self.cache((self.disk_path.clone(), folder.to_string()))?;
+        let cache = self.cache((dir, folder.to_string()))?;
         Ok((op.layer(cache.layer.clone()), CacheGuard { _cache: cache }))
     }
 
@@ -182,14 +183,13 @@ impl CacheConfig {
         loop {
             match caches.get(&key).map(Weak::upgrade) {
                 Some(Some(cache)) => return Ok(cache),
-                // A closing cache keeps its folder locked until it is removed.
+                // Wait until a closing cache unlocks its folder and leaves the map.
                 Some(None) => caches = CLOSED.wait(caches).unwrap_or_else(PoisonError::into_inner),
                 None => break,
             }
         }
-        let dir = key.0.as_ref().map(|path| path.join(&key.1));
-        let lock = dir.as_deref().map(lock_folder).transpose()?;
-        let hybrid = self.build(dir.as_deref())?;
+        let lock = key.0.as_deref().map(lock_folder).transpose()?;
+        let hybrid = self.build(key.0.as_deref())?;
         let cache = Arc::new(Cache {
             key: key.clone(),
             layer: self.layer(hybrid.clone())?,
@@ -316,6 +316,10 @@ fn disk_path(value: &str) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
     use super::*;
     use crate::config::{hedge, io, retry, timeout};
 
@@ -411,14 +415,21 @@ mod tests {
     fn a_closing_disk_cache_is_opened_again() {
         let dir = tempfile::tempdir().unwrap();
         let config = disk_config(dir.path());
-        let key = || (config.disk_path.clone(), "folder".to_string());
-        let cache = config.cache(key()).unwrap();
+        let key = (config.disk_path.clone(), "folder".to_string());
+        let cache = config.cache(key.clone()).unwrap();
         let closing = Arc::downgrade(&cache);
-        let closer = std::thread::spawn(move || drop(cache));
+        let closer = thread::spawn(move || drop(cache));
         while closing.strong_count() > 0 {
             std::hint::spin_loop();
         }
-        assert!(config.cache(key()).is_ok());
+        let (done, opened) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(config.cache(key).is_ok());
+        });
+        let opened = opened
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the open must not hang");
+        assert!(opened);
         closer.join().unwrap();
     }
 }

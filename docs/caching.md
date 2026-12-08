@@ -84,12 +84,14 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   (endpoint and credentials included) and all `cache_config` keys select the
   cache, so identical paths in different places never collide. An endpoint or
   credentials that the service reads from environment variables (such as
-  `AWS_ENDPOINT_URL`) or a profile do not.
+  `AWS_ENDPOINT_URL`) or a profile do not. After they change in a running
+  process, data read with the old ones can show for up to `ttl`.
 - `io_config`, `retry_config`, `timeout_config` and `hedge_config` are request
-  settings: they change only how requests are sent. Configurations that differ
-  only in request settings share one cache and its cached data. They also
-  share the downloads in progress, so a read can wait for, or fail with, a
-  download that uses the request settings of another configuration.
+  settings: they change only how requests are sent, and do not select the
+  cache. Configurations that select the same cache share its size and data,
+  also across databases in one process. In one process, they also share the
+  downloads in progress, so a read can wait for, or fail with, a download that
+  uses the request settings of another configuration.
 - While a file is read through this cache, DuckDB's external file cache steps
   aside for it, so the bytes are not held twice.
 - Caching is best-effort: if the cache cannot be set up (an unwritable
