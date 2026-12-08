@@ -62,13 +62,12 @@ WHERE metadata.mode = 'file';
 ----
 3
 
-# In glob mode, opendal_ls returns directories only for a pattern that ends
-# with `**` or `/`.
+# In glob mode, opendal_ls returns each file and directory that matches.
 query TI
 SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)
 FROM opendal_ls('{OPENDAL_BASE}/listing/tree/*');
 ----
-NULL	0
+directory	3
 
 query TI
 SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)

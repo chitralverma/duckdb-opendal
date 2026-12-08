@@ -12,7 +12,7 @@ use crate::capability::require;
 use crate::config::iec;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
-use crate::glob::{keeps_directories, split_glob};
+use crate::glob::split_glob;
 use crate::operator::OdOperator;
 use crate::runtime::block_on;
 
@@ -161,7 +161,6 @@ enum CursorSource {
 
 pub struct OdTableCursor {
     source: CursorSource,
-    skip_directories: bool,
     self_path: Option<String>,
     current: Option<OwnedRow>,
 }
@@ -405,7 +404,6 @@ pub unsafe extern "C" fn od_table_stat_open(
                 set_ok(err);
                 Box::into_raw(Box::new(OdTableCursor {
                     source: CursorSource::One(Box::new(Some((path.to_owned(), metadata)))),
-                    skip_directories: false,
                     self_path: None,
                     current: None,
                 }))
@@ -458,7 +456,6 @@ pub unsafe extern "C" fn od_table_list_open(
             set_error(err, code, message);
             return std::ptr::null_mut();
         }
-        let skip_directories = glob.as_deref().is_some_and(|glob| !keeps_directories(glob));
         let options = match list_options(raw_options) {
             Ok(options) => ListOptions { glob, ..options },
             Err(message) => {
@@ -496,7 +493,6 @@ pub unsafe extern "C" fn od_table_list_open(
                 set_ok(err);
                 Box::into_raw(Box::new(OdTableCursor {
                     source: CursorSource::List(lister),
-                    skip_directories,
                     self_path: Some(normalize_path(path).trim_matches('/').to_owned()),
                     current: None,
                 }))
@@ -534,13 +530,20 @@ pub unsafe extern "C" fn od_table_glob_open(
                 return std::ptr::null_mut();
             }
         };
-        let Some((root, glob)) = split_glob(pattern) else {
-            set_error(
-                err,
-                OdErrorCode::InvalidInput,
-                "glob pattern has no wildcard",
-            );
-            return std::ptr::null_mut();
+        let (root, glob) = match split_glob(pattern) {
+            Ok(Some(split)) => split,
+            Ok(None) => {
+                set_error(
+                    err,
+                    OdErrorCode::InvalidInput,
+                    "glob pattern has no wildcard",
+                );
+                return std::ptr::null_mut();
+            }
+            Err(message) => {
+                set_error(err, OdErrorCode::InvalidInput, message);
+                return std::ptr::null_mut();
+            }
         };
         let (Ok(root), Ok(glob)) = (CString::new(root), CString::new(glob)) else {
             unreachable!("a C string has no NUL byte")
@@ -574,9 +577,6 @@ pub unsafe extern "C" fn od_table_cursor_next(
                     .take()
                     .map(|(path, metadata)| OwnedRow::from_parts(path, metadata)),
                 CursorSource::List(lister) => match block_on(lister.try_next()) {
-                    Ok(Some(entry)) if cursor.skip_directories && entry.metadata().is_dir() => {
-                        continue
-                    }
                     Ok(entry) => entry.map(OwnedRow::new),
                     Err(error) => {
                         set_opendal_error(err, &error);
@@ -681,7 +681,13 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
-        let split = pattern.as_deref().and_then(split_glob);
+        let split = match pattern.as_deref().map(split_glob).transpose() {
+            Ok(split) => split.flatten(),
+            Err(message) => {
+                set_error(err, OdErrorCode::InvalidInput, message);
+                return std::ptr::null_mut();
+            }
+        };
         let entries: Result<Vec<_>, _> = if let Some((root, glob)) = split {
             block_on(odop.op.list_options(
                 &root,
@@ -1111,7 +1117,14 @@ pub unsafe extern "C" fn od_table_copy_open(
         // Plan (source, destination, size) pairs. Directory/glob copies keep the
         // path relative to the static base; hint/version are single-file only.
         let mut pairs: Vec<(String, String, u64)> = Vec::new();
-        if let Some((base, glob)) = source_pattern.as_deref().and_then(split_glob) {
+        let source_split = match source_pattern.as_deref().map(split_glob).transpose() {
+            Ok(split) => split.flatten(),
+            Err(message) => {
+                set_error(err, OdErrorCode::InvalidInput, message);
+                return std::ptr::null_mut();
+            }
+        };
+        if let Some((base, glob)) = source_split {
             if options.source_content_length_hint.is_some() || options.source_version.is_some() {
                 set_error(
                     err,

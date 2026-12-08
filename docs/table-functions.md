@@ -178,14 +178,22 @@ fewer requests on a tree of many small directories.
 - A URL cannot contain `?`: it goes to
   [another filesystem](coexistence.md#which-filesystem-serves-a-url). To match
   a `?` in a name, write `%3F`.
-- These patterns fail: `**` in a longer component, such as `**.parquet`; `.` or
-  `..` as a component after the first wildcard; an unclosed `[` or `{`; a
-  reversed range, such as `[z-a]`.
-- `read_*` functions, `glob()`, `opendal_du` and `opendal_copy` use files only.
-  `opendal_ls` also returns the matching directories when the pattern ends with
-  `**`, and only directories when it ends with `/`.
-- [Differences from DuckDB's filesystems](coexistence.md#differences-from-duckdbs-filesystems)
-  compares this syntax with DuckDB's.
+- `opendal_ls` returns each file and directory that matches, as it does for a
+  path without a wildcard. `read_*` functions, `glob()`, `opendal_du` and
+  `opendal_copy` use the matching files only.
+
+A malformed pattern fails before any listing, with `invalid glob pattern` and
+the reason:
+
+| Pattern                | Problem                                | Fix                                                |
+| ---------------------- | -------------------------------------- | -------------------------------------------------- |
+| `**.parquet`           | `**` is part of a longer component     | Write `**/*.parquet`                               |
+| `data/*/../a.parquet`  | `.` or `..` after the first wildcard   | Remove the component                               |
+| `part=[1`, `part={1,2` | A `[` or `{` is not closed             | Close it, or write `%5B` or `%7B` for a literal    |
+| `[z-a]`                | The range is reversed                  | Write `[a-z]`                                      |
+
+[Differences from DuckDB's filesystems](coexistence.md#differences-from-duckdbs-filesystems)
+compares this syntax with DuckDB's.
 
 ## Entry metadata
 

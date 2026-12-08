@@ -1,0 +1,49 @@
+# name: test/sql/common/list_versions.test
+# description: versions and deleted in list mode and in glob mode
+# group: [common]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_VERSIONED_BASE
+
+# Do not skip service (HTTP/connection) errors.
+set ignore_error_messages
+
+# The second OVERWRITE keeps the removed part=1 file as a noncurrent version
+# under a delete marker.
+statement ok
+COPY (SELECT 1 AS id, 1 AS part) TO '{OPENDAL_VERSIONED_BASE}/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+statement ok
+COPY (SELECT 2 AS id, 2 AS part) TO '{OPENDAL_VERSIONED_BASE}/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+query TTIII
+WITH entries AS (
+    SELECT 'list' AS mode, 'none' AS option, * FROM opendal_ls('{OPENDAL_VERSIONED_BASE}/tree/', recursive := true)
+    UNION ALL
+    SELECT 'list', 'versions', * FROM opendal_ls('{OPENDAL_VERSIONED_BASE}/tree/', recursive := true, versions := true)
+    UNION ALL
+    SELECT 'list', 'deleted', * FROM opendal_ls('{OPENDAL_VERSIONED_BASE}/tree/', recursive := true, deleted := true)
+    UNION ALL
+    SELECT 'glob', 'none', * FROM opendal_ls('{OPENDAL_VERSIONED_BASE}/tree/*/*.parquet')
+    UNION ALL
+    SELECT 'glob', 'versions', * FROM opendal_ls('{OPENDAL_VERSIONED_BASE}/tree/*/*.parquet', versions := true)
+    UNION ALL
+    SELECT 'glob', 'deleted', * FROM opendal_ls('{OPENDAL_VERSIONED_BASE}/tree/*/*.parquet', deleted := true)
+)
+SELECT mode, option,
+    bool_or(path LIKE '%/part=1/%.parquet' AND NOT metadata.is_current AND NOT metadata.is_deleted) AS noncurrent,
+    bool_or(path LIKE '%/part=1/%.parquet' AND metadata.is_deleted) AS delete_marker,
+    bool_or(path LIKE '%/part=2/%.parquet' AND metadata.is_current AND NOT metadata.is_deleted) AS current
+FROM entries
+GROUP BY ALL
+ORDER BY ALL;
+----
+glob	deleted	false	true	true
+glob	none	false	false	true
+glob	versions	true	false	true
+list	deleted	false	true	true
+list	none	false	false	true
+list	versions	true	false	true

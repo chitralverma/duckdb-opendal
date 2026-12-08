@@ -189,8 +189,8 @@ SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree');
 ----
 60
 
-# `**` must be a whole path component.
+# A malformed pattern fails before any listing, with the reason.
 statement error
 SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**.parquet');
 ----
-`**` must occupy a whole glob path component
+invalid glob pattern: `**` must occupy a whole glob path component

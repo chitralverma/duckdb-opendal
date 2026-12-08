@@ -1,3 +1,5 @@
+use opendal::raw::GlobPattern;
+
 pub(crate) const GLOB_WILDCARDS: [u8; 4] = *b"*?[{";
 
 fn first_wildcard(pattern: &str) -> Option<usize> {
@@ -53,15 +55,14 @@ fn unescape(pattern: &str) -> String {
     literal
 }
 
-pub(crate) fn split_glob(pattern: &str) -> Option<(String, &str)> {
-    let wildcard = first_wildcard(pattern)?;
+pub(crate) fn split_glob(pattern: &str) -> Result<Option<(String, &str)>, String> {
+    let Some(wildcard) = first_wildcard(pattern) else {
+        return Ok(None);
+    };
     let root = pattern[..wildcard].rfind('/').map_or(0, |slash| slash + 1);
     let (root, glob) = pattern.split_at(root);
-    Some((unescape(root), glob))
-}
-
-pub(crate) fn keeps_directories(glob: &str) -> bool {
-    glob.ends_with('/') || glob.rsplit('/').next() == Some("**")
+    GlobPattern::new(glob).map_err(|error| format!("invalid glob pattern: {}", error.message()))?;
+    Ok(Some((unescape(root), glob)))
 }
 
 #[cfg(test)]
@@ -70,7 +71,11 @@ mod tests {
 
     #[test]
     fn splits_glob_at_last_slash_before_first_wildcard() {
-        let split = |pattern| split_glob(pattern).map(|(root, glob)| (root, glob.to_owned()));
+        let split = |pattern| {
+            split_glob(pattern)
+                .unwrap()
+                .map(|(root, glob)| (root, glob.to_owned()))
+        };
         let parts = |root: &str, glob: &str| Some((root.to_owned(), glob.to_owned()));
         assert_eq!(split("a/b/[0-9]*/c"), parts("a/b/", "[0-9]*/c"));
         assert_eq!(split("a/{x,y}/c"), parts("a/", "{x,y}/c"));
@@ -80,6 +85,10 @@ mod tests {
             parts("r[1]/", r"*/\*.parquet")
         );
         assert_eq!(split(r"a/r\[1\].parquet"), None);
+        assert_eq!(
+            split_glob("a/**.parquet"),
+            Err("invalid glob pattern: `**` must occupy a whole glob path component".to_owned())
+        );
     }
 
     #[test]

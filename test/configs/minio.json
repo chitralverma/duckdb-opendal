@@ -4,6 +4,9 @@
   "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
   "test_env": [
     { "env_name": "OPENDAL_BASE", "env_value": "minio://warehouse/odfs-minio" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "minio" },
+    { "env_name": "OPENDAL_COUNTED_BASE", "env_value": "minio://warehouse/counted" },
+    { "env_name": "OPENDAL_VERSIONED_BASE", "env_value": "minio://versioned/odfs-minio" },
     { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "minio://warehouse/external" },
     { "env_name": "OPENDAL_MINIO_ENDPOINT", "env_value": "http://127.0.0.1:19100" },
     { "env_name": "OPENDAL_MINIO_ACCESS_KEY_ID", "env_value": "minioadmin" },
