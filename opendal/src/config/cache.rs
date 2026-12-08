@@ -368,13 +368,13 @@ mod tests {
         let folder = cache_folder(S3, &CREDENTIALS, &[]);
         let endpoint = [&CREDENTIALS[..], &[("endpoint", "http://other")]].concat();
         let secret = [CREDENTIALS[0], CREDENTIALS[1], ("secret_access_key", "t")];
-        for (uri, config) in [
-            ("gcs://bucket", &CREDENTIALS[..]),
-            ("s3://other", &CREDENTIALS[..]),
-            (S3, &endpoint[..]),
-            (S3, &secret[..]),
+        for (case, uri, config) in [
+            ("scheme", "gcs://bucket", &CREDENTIALS[..]),
+            ("authority", "s3://other", &CREDENTIALS[..]),
+            ("endpoint", S3, &endpoint[..]),
+            ("secret", S3, &secret[..]),
         ] {
-            assert_ne!(cache_folder(uri, config, &[]), folder, "{uri} {config:?}");
+            assert_ne!(cache_folder(uri, config, &[]), folder, "{case}");
         }
         for key in SECTION.keys {
             let option = format!("{}.{key}", SECTION.key());
