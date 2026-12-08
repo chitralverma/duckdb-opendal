@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use opendal::layers::TimeoutLayer;
-use opendal::raw::Operation;
+use opendal::layers::{TimeoutLayer, TimeoutOperation};
 use opendal::Operator;
 
 use super::value::{unknown, HumanDuration};
@@ -62,7 +61,7 @@ impl TimeoutConfig {
             TimeoutLayer::new()
                 .with_timeout(self.operation_timeout.get())
                 .with_io_timeout(self.io_timeout.get())
-                .with_operation_timeout(Operation::List, self.list_timeout.get()),
+                .with_operation_timeout(TimeoutOperation::List, self.list_timeout.get()),
         )
     }
 }

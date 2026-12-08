@@ -43,7 +43,7 @@ pub unsafe extern "C" fn od_reader_open(
             return std::ptr::null_mut();
         }
         let odop = &*op;
-        if let Err((code, msg)) = require(&odop.scheme, odop.cap.read, "read") {
+        if let Err((code, msg)) = require(&odop.scheme, odop.cap.read(), "read") {
             set_error(err, code, msg);
             return std::ptr::null_mut();
         }

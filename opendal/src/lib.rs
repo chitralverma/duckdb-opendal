@@ -203,7 +203,7 @@ pub unsafe extern "C" fn od_init(worker_threads: usize, err: *mut OdError) -> i3
         crate::runtime::configure(worker_threads);
         match INIT.get_or_init(|| {
             opendal::init_default_registry();
-            opendal::Executor::install_default(opendal::executors::TokioExecutor::default());
+            opendal::Executor::install_default(opendal_executor_tokio::TokioExecutor::default());
             // Another extension may already have installed a process provider.
             if rustls::crypto::CryptoProvider::get_default().is_none()
                 && rustls::crypto::ring::default_provider()

@@ -352,7 +352,7 @@ pub unsafe extern "C" fn od_table_stat_open(
             }
         };
         let odop = &*op;
-        if let Err((code, message)) = require(&odop.scheme, odop.cap.stat, "stat") {
+        if let Err((code, message)) = require(&odop.scheme, odop.cap.stat(), "stat") {
             set_error(err, code, message);
             return std::ptr::null_mut();
         }
@@ -367,31 +367,31 @@ pub unsafe extern "C" fn od_table_stat_open(
             require_option(
                 &odop.scheme,
                 options.version.is_some(),
-                odop.cap.stat_with_version,
+                odop.cap.stat_with_version(),
                 "stat_with_version",
             ),
             require_option(
                 &odop.scheme,
                 options.if_match.is_some(),
-                odop.cap.stat_with_if_match,
+                odop.cap.stat_with_if_match(),
                 "stat_with_if_match",
             ),
             require_option(
                 &odop.scheme,
                 options.if_none_match.is_some(),
-                odop.cap.stat_with_if_none_match,
+                odop.cap.stat_with_if_none_match(),
                 "stat_with_if_none_match",
             ),
             require_option(
                 &odop.scheme,
                 options.if_modified_since.is_some(),
-                odop.cap.stat_with_if_modified_since,
+                odop.cap.stat_with_if_modified_since(),
                 "stat_with_if_modified_since",
             ),
             require_option(
                 &odop.scheme,
                 options.if_unmodified_since.is_some(),
-                odop.cap.stat_with_if_unmodified_since,
+                odop.cap.stat_with_if_unmodified_since(),
                 "stat_with_if_unmodified_since",
             ),
         ] {
@@ -454,7 +454,7 @@ pub unsafe extern "C" fn od_table_list_open(
             }
         };
         let odop = &*op;
-        if let Err((code, message)) = require(&odop.scheme, odop.cap.list, "list") {
+        if let Err((code, message)) = require(&odop.scheme, odop.cap.list(), "list") {
             set_error(err, code, message);
             return std::ptr::null_mut();
         }
@@ -470,19 +470,19 @@ pub unsafe extern "C" fn od_table_list_open(
             require_option(
                 &odop.scheme,
                 options.start_after.is_some(),
-                odop.cap.list_with_start_after,
+                odop.cap.list_with_start_after(),
                 "list_with_start_after",
             ),
             require_option(
                 &odop.scheme,
                 options.versions,
-                odop.cap.list_with_versions,
+                odop.cap.list_with_versions(),
                 "list_with_versions",
             ),
             require_option(
                 &odop.scheme,
                 options.deleted,
-                odop.cap.list_with_deleted,
+                odop.cap.list_with_deleted(),
                 "list_with_deleted",
             ),
         ] {
@@ -1019,85 +1019,85 @@ pub unsafe extern "C" fn od_table_copy_open(
         let destination_op_ptr = destination_op;
         let source_op = &*source_op;
         let destination_op = &*destination_op;
-        let same_op_copy = std::ptr::eq(source_op, destination_op) && source_op.cap.copy;
+        let same_op_copy = std::ptr::eq(source_op, destination_op) && source_op.cap.copy();
         // Per-operator capability guards, validated once for every planned file.
         let checks = if same_op_copy {
             vec![
                 require_option(
                     &source_op.scheme,
                     options.if_not_exists,
-                    source_op.cap.copy_with_if_not_exists,
+                    source_op.cap.copy_with_if_not_exists(),
                     "copy_with_if_not_exists",
                 ),
                 require_option(
                     &source_op.scheme,
                     options.if_match.is_some(),
-                    source_op.cap.copy_with_if_match,
+                    source_op.cap.copy_with_if_match(),
                     "copy_with_if_match",
                 ),
                 require_option(
                     &source_op.scheme,
                     options.if_none_match.is_some(),
-                    source_op.cap.copy_with_if_none_match,
+                    source_op.cap.copy_with_if_none_match(),
                     "copy_with_if_none_match",
                 ),
                 require_option(
                     &source_op.scheme,
                     options.if_version_match.is_some(),
-                    source_op.cap.copy_with_if_version_match,
+                    source_op.cap.copy_with_if_version_match(),
                     "copy_with_if_version_match",
                 ),
                 require_option(
                     &source_op.scheme,
                     options.if_version_not_match.is_some(),
-                    source_op.cap.copy_with_if_version_not_match,
+                    source_op.cap.copy_with_if_version_not_match(),
                     "copy_with_if_version_not_match",
                 ),
                 require_option(
                     &source_op.scheme,
                     options.source_version.is_some(),
-                    source_op.cap.copy_with_source_version,
+                    source_op.cap.copy_with_source_version(),
                     "copy_with_source_version",
                 ),
             ]
         } else {
             vec![
-                require(&source_op.scheme, source_op.cap.read, "read"),
-                require(&destination_op.scheme, destination_op.cap.write, "write"),
+                require(&source_op.scheme, source_op.cap.read(), "read"),
+                require(&destination_op.scheme, destination_op.cap.write(), "write"),
                 require_option(
                     &source_op.scheme,
                     options.source_version.is_some(),
-                    source_op.cap.read_with_version,
+                    source_op.cap.read_with_version(),
                     "read_with_version",
                 ),
                 require_option(
                     &destination_op.scheme,
                     options.if_not_exists,
-                    destination_op.cap.write_with_if_not_exists,
+                    destination_op.cap.write_with_if_not_exists(),
                     "write_with_if_not_exists",
                 ),
                 require_option(
                     &destination_op.scheme,
                     options.if_match.is_some(),
-                    destination_op.cap.write_with_if_match,
+                    destination_op.cap.write_with_if_match(),
                     "write_with_if_match",
                 ),
                 require_option(
                     &destination_op.scheme,
                     options.if_none_match.is_some(),
-                    destination_op.cap.write_with_if_none_match,
+                    destination_op.cap.write_with_if_none_match(),
                     "write_with_if_none_match",
                 ),
                 require_option(
                     &destination_op.scheme,
                     options.if_version_match.is_some(),
-                    destination_op.cap.write_with_if_version_match,
+                    destination_op.cap.write_with_if_version_match(),
                     "write_with_if_version_match",
                 ),
                 require_option(
                     &destination_op.scheme,
                     options.if_version_not_match.is_some(),
-                    destination_op.cap.write_with_if_version_not_match,
+                    destination_op.cap.write_with_if_version_not_match(),
                     "write_with_if_version_not_match",
                 ),
             ]
