@@ -164,8 +164,8 @@ jobs:
           path: ./ccache_dir
           key: ccache-sqltests-${{ runner.os }}-v2.0-cyanoptera-${{ steps.ccache_timestamp.outputs.timestamp }}
 
-      - name: Run the two-database test
-        run: make test-two-databases
+      - name: Run the C++ tests
+        run: make test-cpp
 
       - name: Run test tiers
         # Prints the plan, one log group per tier, then a results table (also in
