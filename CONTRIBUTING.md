@@ -80,7 +80,7 @@ that binds `{OPENDAL_BASE}` (and any service params) and creates its secret via
 if any) against one service by setting `DUCKDB_TEST_CONFIG=test/configs/<name>.json`.
 
 ```sh
-make test-local            # fs + memory + two databases (no infrastructure)
+make test-local            # every test that needs no infrastructure
 make test-common-fs        # a single service
 make test-common-memory
 make test-tiers            # every tier, like CI (needs Docker)

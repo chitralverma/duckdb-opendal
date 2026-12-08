@@ -128,8 +128,9 @@ data is there again.
 
 `PRAGMA opendal_reset_operators` closes the kept connections of the database
 that runs it, so the next use opens them again. Use it, for example, after
-credentials change outside DuckDB. It also deletes the `memory` data of that
-database. The [data cache](caching.md) keeps its data.
+credentials change outside DuckDB. After it, the `memory://` URLs of that
+database show no data. The old data stays in memory until the database closes.
+The [data cache](caching.md) keeps its data.
 
 The extension runs OpenDAL on its own thread pool. Its size follows DuckDB's
 `async_threads` setting when that is set in the configuration the database was
@@ -200,8 +201,9 @@ set wins over these defaults.
 or write. Bigger chunks favour throughput on large scans; smaller chunks favour
 latency on selective reads.
 
-`concurrent_limit` applies to each connection to the service, so each bucket or
-host has its own limit (see [Global defaults](#global-defaults)). A request is in
+`concurrent_limit` applies to each connection that the extension keeps (see
+[Global defaults](#global-defaults)), so each URL authority, secret and
+configuration has its own limit. A request is in
 flight from when it is sent until its response is read. Requests for
 credentials, for example to a cloud metadata service, also count. Open files and
 running listings do not count, so a low limit does not make a query wait
