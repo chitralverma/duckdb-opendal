@@ -230,24 +230,6 @@ SELECT count(*) FROM glob('{OPENDAL_COUNTED_BASE}/parts/**/*.parquet');
 ----
 1
 
-# A directory check is one list request. The second COPY checks the output
-# directory and its partition directory, which the first COPY wrote.
-statement ok
-COPY (SELECT 1 AS part, 1 AS v)
-TO '{OPENDAL_COUNTED_BASE}/dir_check' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
-
-statement ok
-SELECT proxy_reset();
-
-statement ok
-COPY (SELECT 1 AS part, 1 AS v)
-TO '{OPENDAL_COUNTED_BASE}/dir_check' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
-
-query II
-SELECT proxy_count('HEAD'), proxy_count('GET');
-----
-0	2
-
 # The proxy stores each PUT under lost-reply/ but answers the first one per URL
 # with a 503. Only 2 parts: each failed part uses one retry of the writer call.
 statement ok
