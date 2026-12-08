@@ -3,8 +3,8 @@
 # group: [common]
 
 #
-# Config-agnostic: it uses memory URLs under a scope that no test config uses,
-# and reads only the series of its own secret.
+# Config-agnostic: it uses memory URLs under a scope that no test config uses.
+# Each test file runs in a new database, which starts with no series.
 
 require opendal
 
@@ -55,15 +55,13 @@ true
 statement ok
 RESET opendal_metrics_config;
 
-# A reset removes the counters and histograms, and keeps the gauges.
 statement ok
 PRAGMA opendal_reset_metrics;
 
-query II
-SELECT count(*) FILTER (kind <> 'gauge'), count(*) FILTER (kind = 'gauge' AND value = 0) > 0
-FROM opendal_metrics();
+query I
+SELECT count(*) FROM opendal_metrics() WHERE kind <> 'gauge';
 ----
-0	true
+0
 
 # The series outlive the operators.
 query I

@@ -179,8 +179,12 @@ impl OperatorConfig {
         })
     }
 
-    /// `metrics` gets the operator's values when its metrics are on.
-    pub(crate) fn apply_layers(&self, mut op: Operator, metrics: &Metrics) -> AppliedConfig {
+    /// Calls `metrics` for the operator's sink only when its metrics are on.
+    pub(crate) fn apply_layers(
+        &self,
+        mut op: Operator,
+        metrics: impl FnOnce() -> Metrics,
+    ) -> AppliedConfig {
         let service = op.info().scheme();
         let remote = io::is_remote(service);
         let mut sections = Vec::new();
@@ -190,7 +194,7 @@ impl OperatorConfig {
                 options,
             })
         };
-        let metrics = self.metrics.active(true).map(|_| metrics.clone());
+        let metrics = self.metrics.active(true).map(|_| metrics());
         // Hedge inside timeout: the deadline of an attempt covers its hedges.
         if let Some(config) = self.hedge.active(false) {
             let mut options = Options::default();
@@ -296,7 +300,7 @@ mod tests {
     ) -> Result<Vec<(String, AppliedOptions)>, String> {
         let config = parse(options)?;
         Ok(config
-            .apply_layers(op, &metrics())
+            .apply_layers(op, metrics)
             .sections
             .into_iter()
             .map(|section| {
@@ -460,7 +464,7 @@ mod tests {
             let scheme = op.info().scheme();
             let store = OdMetricsStore::default();
             let metrics = store.metrics(&Labels::default());
-            let op = parse(&[]).unwrap().apply_layers(op, &metrics).op;
+            let op = parse(&[]).unwrap().apply_layers(op, || metrics).op;
             crate::runtime::block_on(async {
                 op.write("a", "data").await?;
                 op.read("a").await?;
@@ -478,7 +482,10 @@ mod tests {
 
     #[test]
     fn enabled_false_turns_off_metrics() {
-        assert_eq!(applied(&[("metrics.enabled", "false")]).unwrap(), ["io"]);
+        let config = parse(&[("metrics.enabled", "false")]).unwrap();
+        let applied = config.apply_layers(memory(), || unreachable!("metrics are off"));
+        let names: Vec<_> = applied.sections.iter().map(|s| s.name).collect();
+        assert_eq!(names, [io::SECTION.name]);
     }
 
     #[test]
@@ -526,7 +533,7 @@ mod tests {
         let config = parse(options).unwrap();
         let http = opendal::services::Http::default().endpoint(&endpoint);
         let op = config
-            .apply_layers(Operator::new(http).unwrap(), &metrics())
+            .apply_layers(Operator::new(http).unwrap(), metrics)
             .op;
         let (done, stat) = mpsc::channel();
         thread::spawn(move || {
@@ -586,7 +593,7 @@ mod tests {
         let http = opendal::services::Http::default().endpoint(&endpoint);
         let metrics = store.metrics(&Labels::default());
         let op = config
-            .apply_layers(Operator::new(http).unwrap(), &metrics)
+            .apply_layers(Operator::new(http).unwrap(), || metrics)
             .op;
         let (done, stat) = mpsc::channel();
         thread::spawn(move || {
@@ -615,7 +622,9 @@ mod tests {
         let config = parse(&[("io.concurrent_limit", "1"), ("retry.enabled", "false")]).unwrap();
         let metrics = store.metrics(&Labels::default());
         let op = config
-            .apply_layers(Operator::new(http).unwrap().with_context(context), &metrics)
+            .apply_layers(Operator::new(http).unwrap().with_context(context), || {
+                metrics
+            })
             .op;
         let (first, second) =
             crate::runtime::block_on(async { futures::join!(op.stat("a"), op.stat("b")) });
@@ -695,10 +704,7 @@ mod tests {
         ])
         .unwrap();
         let op = config
-            .apply_layers(
-                Operator::new(http).unwrap().with_context(context),
-                &metrics(),
-            )
+            .apply_layers(Operator::new(http).unwrap().with_context(context), metrics)
             .op;
         let reader = op.clone();
         crate::runtime::runtime().spawn(async move { reader.read("held").await });
@@ -736,9 +742,7 @@ mod tests {
             OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
         let options = [&[("retry.enabled", "false")], options].concat();
         let config = parse(&options).unwrap();
-        let op = config
-            .apply_layers(s3().with_context(context), &metrics())
-            .op;
+        let op = config.apply_layers(s3().with_context(context), metrics).op;
         crate::runtime::block_on(op.list("dir/"))
     }
 
@@ -794,7 +798,7 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         let disk_path = file.path().to_str().unwrap();
         let config = parse(&[("cache.disk_path", disk_path)]).unwrap();
-        let applied = config.apply_layers(memory(), &metrics());
+        let applied = config.apply_layers(memory(), metrics);
         assert!(applied.warning.is_some());
         assert!(applied
             .sections
@@ -808,7 +812,7 @@ mod tests {
         let op = Operator::from_uri("file:///tmp").unwrap();
         let config = parse(&[]).unwrap();
         assert!(config
-            .apply_layers(op, &metrics())
+            .apply_layers(op, metrics)
             .io
             .read
             .concurrent

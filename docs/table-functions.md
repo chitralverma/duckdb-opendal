@@ -133,8 +133,9 @@ outside this order. The `read.*` and `write.*` keys split each file read or
 write into requests, and each request then passes through all sections. The
 parts of one write share one retry count, as
 [`retry_config`](configuration.md#retry_config) explains. `concurrent_limit`
-applies to each HTTP request inside all sections (see
-[`io_config`](configuration.md#io_config)).
+applies to each HTTP request inside all sections except `metrics` (see
+[`io_config`](configuration.md#io_config)). So the
+[HTTP metrics](observability.md#metrics) include the wait for a free slot.
 
 For example, on an `s3` URL with `opendal_retry_config` set to
 `MAP{'max_times': '5'}`:
@@ -187,12 +188,12 @@ fewer requests on a tree of many small directories.
 A malformed pattern fails before any listing, with `invalid glob pattern` and
 the reason:
 
-| Pattern                | Problem                              | Fix                                             |
-| ---------------------- | ------------------------------------ | ----------------------------------------------- |
-| `**.parquet`           | `**` is part of a longer component   | Write `**/*.parquet`                            |
-| `data/*/../a.parquet`  | `.` or `..` after the first wildcard | Remove the component                            |
-| `part=[1`, `part={1,2` | A `[` or `{` is not closed           | Close it, or write `%5B` or `%7B` for a literal |
-| `[z-a]`                | The range is reversed                | Write `[a-z]`                                   |
+| Pattern                | Problem                                | Fix                                                |
+| ---------------------- | -------------------------------------- | -------------------------------------------------- |
+| `**.parquet`           | `**` is part of a longer component     | Write `**/*.parquet`                               |
+| `data/*/../a.parquet`  | `.` or `..` after the first wildcard   | Remove the component                               |
+| `part=[1`, `part={1,2` | A `[` or `{` is not closed             | Close it, or write `%5B` or `%7B` for a literal    |
+| `[z-a]`                | The range is reversed                  | Write `[a-z]`                                      |
 
 [Differences from DuckDB's filesystems](coexistence.md#differences-from-duckdbs-filesystems)
 compares this syntax with DuckDB's.

@@ -11,7 +11,6 @@ pub(super) const SECTION: Section = Section {
     selects_cache_folder: false,
 };
 
-/// Metrics have no options besides `enabled`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MetricsConfig;
 

@@ -582,10 +582,6 @@ static unique_ptr<GlobalTableFunctionState> MetricsInit(ClientContext &, TableFu
 	return std::move(state);
 }
 
-static Value OptionalText(const char *text) {
-	return text ? Value(text) : Value(LogicalType::VARCHAR);
-}
-
 static void MetricsFunc(ClientContext &, TableFunctionInput &data, DataChunk &output) {
 	auto &state = data.global_state->Cast<MetricsGlobalState>();
 	idx_t count = 0;
@@ -604,12 +600,12 @@ static void MetricsFunc(ClientContext &, TableFunctionInput &data, DataChunk &ou
 		}
 		output.data[0].Append(Value(row.scheme));
 		output.data[1].Append(Value(row.authority));
-		output.data[2].Append(OptionalText(row.secret_name));
+		output.data[2].Append(NullableString(row.secret_name));
 		output.data[3].Append(Value(row.metric));
 		output.data[4].Append(Value(row.kind));
 		output.data[5].Append(Value(row.operation));
-		output.data[6].Append(OptionalText(row.service_operation));
-		output.data[7].Append(OptionalText(row.error));
+		output.data[6].Append(NullableString(row.service_operation));
+		output.data[7].Append(NullableString(row.error));
 		output.data[8].Append(row.status_code ? Value::USMALLINT(row.status_code) : Value(LogicalType::USMALLINT));
 		output.data[9].Append(histogram ? Value(LogicalType::BIGINT) : Value::BIGINT(row.value));
 		output.data[10].Append(histogram ? Value::UBIGINT(row.count) : Value(LogicalType::UBIGINT));

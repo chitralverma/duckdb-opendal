@@ -257,7 +257,7 @@ pub(crate) fn cache_folder<S: AsRef<str>>(
     config: &[(S, S)],
     options: &[(S, S)],
 ) -> String {
-    let (scheme, authority) = uri.split_once("://").unwrap_or((uri, ""));
+    let (scheme, authority) = crate::uri::split_operator_uri(uri);
     let selects =
         |option: &str| split_option(option).is_none_or(|(section, _)| section.selects_cache_folder);
     let options = sorted(options).into_iter().filter(|(key, _)| selects(key));

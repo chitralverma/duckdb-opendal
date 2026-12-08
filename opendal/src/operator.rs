@@ -18,6 +18,7 @@ use crate::config::{cache_folder, AppliedSection, OperatorConfig, SECTIONS};
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
 use crate::metrics::{Labels, OdMetricsStore};
+use crate::uri::split_operator_uri;
 
 /// Opaque handle wrapping an `opendal::Operator`.
 pub struct OdOperator {
@@ -152,16 +153,16 @@ pub unsafe extern "C" fn od_operator_new(
             return std::ptr::null_mut();
         }
         let scheme = parsed.scheme().to_owned();
-        let (uri_scheme, authority) = uri_str.split_once("://").unwrap_or((uri_str, ""));
-        let metrics = (*metrics).metrics(&Labels {
+        let (uri_scheme, authority) = split_operator_uri(uri_str);
+        let labels = Labels {
             scheme: uri_scheme.to_string(),
             authority: authority.to_string(),
             secret_name: cstr(secret_name).map(str::to_string),
-        });
+        };
 
         match Operator::from_uri(parsed) {
             Ok(op) => {
-                let applied = config.apply_layers(op, &metrics);
+                let applied = config.apply_layers(op, || (*metrics).metrics(&labels));
                 let op = applied.op;
                 let info = op.info();
                 let cap = info.capability();

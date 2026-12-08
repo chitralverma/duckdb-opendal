@@ -86,6 +86,15 @@ Operation metrics show what DuckDB asked for, including reads that the
 | `operation_errors_total`     | counter   | Failed operations, by `error`                                              |
 | `operation_retries_total`    | counter   | [Retries](configuration.md#retry_config), by the `error` before each retry |
 
+A write, a listing and a batch delete last from their start until DuckDB
+closes them. So their `operation_duration_seconds` includes the time that
+DuckDB spends between its calls, and `operation_executing` counts them while
+they are open.
+
+Some errors are normal. DuckDB checks whether files exist, so `stat` with
+`NotFound` is common. A listing that DuckDB stops early, for example at a
+`LIMIT`, counts as `list` with `Unexpected`.
+
 A read streams on `fs` and `memory`. On remote services, a read streams only
 without [`read.chunk_size`](configuration.md#io_config).
 
@@ -137,7 +146,7 @@ For example, the share of stats that took more than 100 ms:
 
 ```sql
 SELECT scheme, authority,
-       1 - list_filter(buckets, b -> b.le = 0.1)[1].count / count AS slow_share
+       1 - list_filter(buckets, lambda b: b.le = 0.1)[1].count / count AS slow_share
 FROM opendal_metrics()
 WHERE metric = 'operation_duration_seconds' AND operation = 'stat';
 ```

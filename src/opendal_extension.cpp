@@ -63,7 +63,8 @@ static void OpendalResetOperatorsPragma(ClientContext &context, const FunctionPa
 	DUCKDB_LOG_INFO(context, "opendal: reset %llu cached operator(s)", dropped);
 }
 
-// The filesystem of the database that registered the pragma.
+// Each database registers the pragma with its own filesystem, so a reset changes
+// only the metrics of that database.
 struct OpenDalPragmaInfo : public PragmaFunctionInfo {
 	explicit OpenDalPragmaInfo(OpenDalFileSystem &fs_p) : fs(fs_p) {
 	}

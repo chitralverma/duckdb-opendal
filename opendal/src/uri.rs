@@ -8,6 +8,11 @@ use crate::glob::{glob_pattern, has_glob};
 
 pub(crate) type Resolved = (CString, CString, CString, Option<CString>);
 
+/// The scheme and authority of an operator URI, `scheme://authority`.
+pub(crate) fn split_operator_uri(uri: &str) -> (&str, &str) {
+    uri.split_once("://").unwrap_or((uri, ""))
+}
+
 pub(crate) unsafe fn resolve(
     url: *const c_char,
     want_pattern: bool,

@@ -99,7 +99,6 @@ public:
 	static void SetOverrideSchemes(const std::string &csv);
 	// Drop cached operators so the next access rebuilds from current settings.
 	idx_t ResetOperators();
-	// The metrics of this database's operators.
 	OdMetricsStore *Metrics() const {
 		return metrics_;
 	}
