@@ -114,7 +114,7 @@ pub unsafe extern "C" fn od_operator_new(
             }
         };
         let folder = cache_folder(uri_str, &cfg, &options);
-        let config = match OperatorConfig::parse(options, Some(folder)) {
+        let config = match OperatorConfig::parse(options, folder) {
             Ok(config) => config,
             Err(msg) => {
                 set_error(err, OdErrorCode::InvalidOption, msg);

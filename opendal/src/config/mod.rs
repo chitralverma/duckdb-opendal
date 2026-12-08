@@ -112,7 +112,7 @@ pub(crate) struct OperatorConfig {
     timeout: Toggle<timeout::TimeoutConfig>,
     hedge: Toggle<hedge::HedgeConfig>,
     cache: Toggle<cache::CacheConfig>,
-    cache_folder: Option<String>,
+    cache_folder: String,
 }
 
 pub(crate) struct AppliedConfig {
@@ -129,7 +129,7 @@ pub(crate) struct AppliedConfig {
 impl OperatorConfig {
     pub(crate) fn parse(
         values: Vec<(String, String)>,
-        cache_folder: Option<String>,
+        cache_folder: String,
     ) -> Result<Self, String> {
         let mut sections: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();
         for (option, value) in values {
@@ -204,7 +204,7 @@ impl OperatorConfig {
         let (cache, warning) = match self.cache.active(false) {
             Some(config) => {
                 let mut options = Options::default();
-                match config.apply(op.clone(), self.cache_folder.as_deref(), &mut options) {
+                match config.apply(op.clone(), &self.cache_folder, &mut options) {
                     Ok((layered, guard)) => {
                         op = layered;
                         applied(cache::SECTION, options);
@@ -246,6 +246,11 @@ mod tests {
             .collect()
     }
 
+    fn parse(options: &[(&str, &str)]) -> Result<OperatorConfig, String> {
+        let folder = cache_folder::<&str>("memory://", &[], options);
+        OperatorConfig::parse(values(options), folder)
+    }
+
     fn memory() -> Operator {
         Operator::new(opendal::services::Memory::default()).unwrap()
     }
@@ -263,7 +268,7 @@ mod tests {
         op: Operator,
         options: &[(&str, &str)],
     ) -> Result<Vec<(String, AppliedOptions)>, String> {
-        let config = OperatorConfig::parse(values(options), None)?;
+        let config = parse(options)?;
         Ok(config
             .apply_layers(op)
             .sections
@@ -324,17 +329,14 @@ mod tests {
 
     #[test]
     fn parses_sections_into_typed_config() {
-        let config = OperatorConfig::parse(
-            values(&[
-                ("io.read.concurrent", "2"),
-                ("io.read.chunk_size", "8 MiB"),
-                ("retry.min_delay", "100ms"),
-                ("retry.max_delay", "10s"),
-                ("timeout.operation_timeout", "1m"),
-                ("cache.memory_size", "256 MiB"),
-            ]),
-            Some("folder".to_string()),
-        )
+        let config = parse(&[
+            ("io.read.concurrent", "2"),
+            ("io.read.chunk_size", "8 MiB"),
+            ("retry.min_delay", "100ms"),
+            ("retry.max_delay", "10s"),
+            ("timeout.operation_timeout", "1m"),
+            ("cache.memory_size", "256 MiB"),
+        ])
         .unwrap();
         assert_eq!(config.io.read.concurrent.map(|value| value.get()), Some(2));
         assert_eq!(config.io.read_chunk(), Some(iec(8, Prefix::Mebi)));
@@ -347,7 +349,7 @@ mod tests {
     fn every_listed_section_is_parsed() {
         for section in SECTIONS {
             let key = format!("{}.no_such_key", section.key());
-            let error = match OperatorConfig::parse(values(&[(&key, "1")]), None) {
+            let error = match parse(&[(&key, "1")]) {
                 Ok(_) => panic!("ignored {key}"),
                 Err(error) => error,
             };
@@ -360,7 +362,7 @@ mod tests {
         for section in SECTIONS {
             for key in section.keys {
                 let option = format!("{}.{key}", section.key());
-                let error = match OperatorConfig::parse(values(&[(&option, "bad")]), None) {
+                let error = match parse(&[(&option, "bad")]) {
                     Ok(_) => panic!("accepted {option}=bad"),
                     Err(error) => error,
                 };
@@ -452,7 +454,7 @@ mod tests {
                 }
             }
         });
-        let config = OperatorConfig::parse(values(options), None).unwrap();
+        let config = parse(options).unwrap();
         let http = opendal::services::Http::default().endpoint(&endpoint);
         let op = config.apply_layers(Operator::new(http).unwrap()).op;
         let (done, stat) = mpsc::channel();
@@ -543,14 +545,11 @@ mod tests {
         let context =
             OperationContext::new().with_http_transport(HttpTransporter::new(HeldReads { held }));
         let http = opendal::services::Http::default().endpoint("http://held.invalid");
-        let config = OperatorConfig::parse(
-            values(&[
-                ("io.concurrent_limit", "1"),
-                ("timeout.operation_timeout", "100ms"),
-                ("retry.enabled", "false"),
-            ]),
-            None,
-        )
+        let config = parse(&[
+            ("io.concurrent_limit", "1"),
+            ("timeout.operation_timeout", "100ms"),
+            ("retry.enabled", "false"),
+        ])
         .unwrap();
         let op = config
             .apply_layers(Operator::new(http).unwrap().with_context(context))
@@ -610,8 +609,7 @@ mod tests {
     fn a_skipped_cache_is_not_listed() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let disk_path = file.path().to_str().unwrap();
-        let config =
-            OperatorConfig::parse(values(&[("cache.disk_path", disk_path)]), None).unwrap();
+        let config = parse(&[("cache.disk_path", disk_path)]).unwrap();
         let applied = config.apply_layers(memory());
         assert!(applied.warning.is_some());
         assert!(applied
@@ -624,13 +622,13 @@ mod tests {
     fn file_urls_get_the_local_io_defaults() {
         opendal::init_default_registry();
         let op = Operator::from_uri("file:///tmp").unwrap();
-        let config = OperatorConfig::parse(Vec::new(), None).unwrap();
+        let config = parse(&[]).unwrap();
         assert!(config.apply_layers(op).io.read.concurrent.is_none());
     }
 
     #[test]
     fn io_has_no_enabled_key() {
-        let error = match OperatorConfig::parse(values(&[("io.enabled", "false")]), None) {
+        let error = match parse(&[("io.enabled", "false")]) {
             Ok(_) => panic!("accepted io.enabled"),
             Err(error) => error,
         };
@@ -648,7 +646,7 @@ mod tests {
             "timeout.seconds",
             "retry.min_delay_ms",
         ] {
-            let error = match OperatorConfig::parse(values(&[(key, "x")]), None) {
+            let error = match parse(&[(key, "x")]) {
                 Ok(_) => panic!("accepted {key}"),
                 Err(error) => error,
             };
@@ -667,7 +665,7 @@ mod tests {
             "hedge.stat_delay",
             "hedge.read_delay",
         ] {
-            let error = match OperatorConfig::parse(values(&[(key, "0s")]), None) {
+            let error = match parse(&[(key, "0s")]) {
                 Ok(_) => panic!("accepted zero {key}"),
                 Err(error) => error,
             };

@@ -80,9 +80,16 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   `opendal` take effect immediately. One exception: when only modification
   time and size identify an object, an overwrite with the same size and
   modification time keeps the old chunks.
-- Without `disk_path`, each configuration gets its own cache, in memory only.
-  With `disk_path`, configurations that select the same subdirectory share one
-  cache, as [the disk tier](#the-disk-tier) describes.
+- The scheme, the bucket, container or host in the URL, the secret's `config`
+  (endpoint and credentials included) and all `cache_config` keys select the
+  cache, so identical paths in different places never collide. An endpoint or
+  credentials that the service reads from environment variables (such as
+  `AWS_ENDPOINT_URL`) or a profile do not.
+- `io_config`, `retry_config`, `timeout_config` and `hedge_config` are request
+  settings: they change only how requests are sent. Configurations that differ
+  only in request settings share one cache and its cached data. They also
+  share the downloads in progress, so a read can wait for, or fail with, a
+  download that uses the request settings of another configuration.
 - While a file is read through this cache, DuckDB's external file cache steps
   aside for it, so the bytes are not held twice.
 - Caching is best-effort: if the cache cannot be set up (an unwritable
@@ -99,19 +106,11 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
 - Cached data is stored unencrypted, in a directory readable only by its owner.
   Anyone with access to that account can read it, so do not point an encrypted
   or tightly scoped bucket at a shared or long-lived cache directory.
-- The disk tier keeps each cache in a subdirectory of `disk_path`, so
-  identical paths in different places never collide. The scheme, the bucket,
-  container or host in the URL, the secret's `config` (endpoint and
-  credentials included) and all `cache_config` keys select the subdirectory.
-  An endpoint or credentials that the service reads from environment
-  variables (such as `AWS_ENDPOINT_URL`) or a profile do not. Give processes
-  that use different ones different `disk_path` values.
-- `io_config`, `retry_config`, `timeout_config` and `hedge_config` are request
-  settings: they change only how requests are sent. Configurations that differ
-  only in request settings share one subdirectory and its cached data. In one
-  process, they also share the downloads in progress, so a read can wait for,
-  or fail with, a download that uses the request settings of another
-  configuration.
+- The disk tier keeps each cache in its own subdirectory of `disk_path`. In
+  [`opendal_info`](table-functions.md#opendal_info), the `disk_path` of the
+  `cache` section is that subdirectory.
+- Give processes that read a different endpoint or different credentials from
+  the environment different `disk_path` values.
 - One process uses a subdirectory at a time. A second DuckDB process that
   selects the same subdirectory runs uncached, with a warning, even if its
   request settings differ. It stays uncached until it restarts, or until it
