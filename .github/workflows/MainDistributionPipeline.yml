@@ -145,9 +145,6 @@ jobs:
       - name: Build extension
         run: make
 
-      - name: Run the two-database test
-        run: make test-two-databases
-
       # One secret, `KEY=value` per line, for every credential-gated tier
       # (format documented in CONTRIBUTING.md). Keeps CI service-agnostic.
       - name: Load service credentials
@@ -166,6 +163,9 @@ jobs:
         with:
           path: ./ccache_dir
           key: ccache-sqltests-${{ runner.os }}-v2.0-cyanoptera-${{ steps.ccache_timestamp.outputs.timestamp }}
+
+      - name: Run the two-database test
+        run: make test-two-databases
 
       - name: Run test tiers
         # Prints the plan, one log group per tier, then a results table (also in

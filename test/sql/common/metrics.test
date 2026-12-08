@@ -82,11 +82,3 @@ SELECT count FROM opendal_metrics()
 WHERE secret_name = 'metrics_memory' AND metric = 'operation_duration_seconds' AND operation = 'list';
 ----
 2
-
-# Another database has its own series.
-restart
-
-query I
-SELECT count(*) FROM opendal_metrics() WHERE secret_name = 'metrics_memory';
-----
-0
