@@ -132,8 +132,8 @@ impl Histogram {
     fn add(&self, value: f64) {
         let bucket = self.bounds.partition_point(|bound| *bound < value);
         self.counts[bucket].fetch_add(1, Relaxed);
-        let _ = self.sum.try_update(Relaxed, Relaxed, |sum| {
-            Some((f64::from_bits(sum) + value).to_bits())
+        self.sum.update(Relaxed, Relaxed, |sum| {
+            (f64::from_bits(sum) + value).to_bits()
         });
     }
 

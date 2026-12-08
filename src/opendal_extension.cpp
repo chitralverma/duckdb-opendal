@@ -141,7 +141,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	CreatePragmaFunctionInfo reset_metrics_info(std::move(reset_metrics));
 	FunctionDescription reset_metrics_description;
 	reset_metrics_description.description =
-	    "Sets the counters and histograms of opendal_metrics() in this database back to zero.";
+	    "Removes the counters and histograms of opendal_metrics() in this database. Each starts again from zero.";
 	reset_metrics_description.examples = {"PRAGMA opendal_reset_metrics"};
 	reset_metrics_description.categories = {"opendal"};
 	reset_metrics_info.descriptions.push_back(std::move(reset_metrics_description));

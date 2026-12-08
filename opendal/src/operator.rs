@@ -165,7 +165,7 @@ pub unsafe extern "C" fn od_operator_new(
                 let op = applied.op;
                 let info = op.info();
                 let cap = info.capability();
-                let info_root = CString::new(info.root()).unwrap_or_default();
+                let info_root = c_string(&info.root());
                 set_ok(err);
                 Box::into_raw(Box::new(OdOperator {
                     op,
