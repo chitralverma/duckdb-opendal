@@ -135,7 +135,7 @@ parts of one write share one retry count, as
 [`retry_config`](configuration.md#retry_config) explains. `concurrent_limit`
 applies to each HTTP request inside all sections except `metrics` (see
 [`io_config`](configuration.md#io_config) and
-[observability](observability.md#metrics)).
+[HTTP metrics](observability.md#http-metrics)).
 
 For example, on an `s3` URL with `opendal_retry_config` set to
 `MAP{'max_times': '5'}`:

@@ -10,18 +10,7 @@ counts with `opendal_metrics()`.
 | Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation` and `service_operation` |
 | File                                                            | Which files did DuckDB read or write? | DuckDB's `FileSystem` log: `CALL enable_logging('FileSystem')`   |
 
-```sql
--- Time and requests for each service and operation
-SELECT scheme, authority, metric, operation, count, round(sum, 3) AS seconds
-FROM opendal_metrics()
-WHERE metric IN ('operation_duration_seconds', 'http_request_duration_seconds')
-ORDER BY seconds DESC;
-
--- Errors, retries and HTTP error statuses
-SELECT scheme, authority, metric, operation, error, status_code, value
-FROM opendal_metrics()
-WHERE kind = 'counter';
-```
+[Examples](#examples) shows common queries.
 
 ## Turn metrics on or off
 
@@ -46,31 +35,96 @@ FROM opendal_metrics();
 One row for each series. A series is one combination of the label columns
 `scheme` to `status_code`. A row appears when its series gets its first value.
 
-| Column              | Type                                 | Meaning                                                                          |
-| ------------------- | ------------------------------------ | -------------------------------------------------------------------------------- |
-| `scheme`            | `VARCHAR`                            | The URL's scheme, as in [`opendal_info`](table-functions.md#opendal_info)        |
-| `authority`         | `VARCHAR`                            | The URL's authority, such as an `s3` bucket or an `http` host; empty for `fs://` |
-| `secret_name`       | `VARCHAR`                            | The secret that matched the URL, or `NULL`                                       |
-| `metric`            | `VARCHAR`                            | The [metric](#metrics)                                                           |
-| `kind`              | `VARCHAR`                            | `counter`, `gauge` or `histogram`                                                |
-| `operation`         | `VARCHAR`                            | The operation, such as `read`, `write`, `stat`, `list` or `delete`               |
-| `service_operation` | `VARCHAR`                            | The request type of the service, such as `GetObject`, or `NULL`                  |
-| `error`             | `VARCHAR`                            | The error kind of an error count, such as `NotFound` or `RateLimited`, or `NULL` |
-| `status_code`       | `USMALLINT`                          | The HTTP status of `http_status_errors_total`, or `NULL`                         |
-| `value`             | `BIGINT`                             | The value of a counter or gauge                                                  |
-| `count`             | `UBIGINT`                            | The number of values in a histogram                                              |
-| `sum`               | `DOUBLE`                             | The sum of the values in a histogram                                             |
-| `buckets`           | `STRUCT(le DOUBLE, count UBIGINT)[]` | The [buckets](#histograms) of a histogram                                        |
-
-A counter only goes up. A gauge goes up and down. A histogram counts values,
-such as durations, by size.
+| Column              | Type                                 | Meaning                                                                               |
+| ------------------- | ------------------------------------ | ------------------------------------------------------------------------------------- |
+| `scheme`            | `VARCHAR`                            | The URL's scheme, as in [`opendal_info`](table-functions.md#opendal_info)             |
+| `authority`         | `VARCHAR`                            | The URL's authority, such as an `s3` bucket or an `http` host; empty for `fs://`      |
+| `secret_name`       | `VARCHAR`                            | The secret that matched the URL, or `NULL`                                            |
+| `metric`            | `VARCHAR`                            | An [operation metric](#operation-metrics) or an [HTTP metric](#http-metrics)          |
+| `kind`              | `VARCHAR`                            | The [kind](#metric-kinds) of the metric: `counter`, `gauge` or `histogram`            |
+| `operation`         | `VARCHAR`                            | The operation, such as `read`, `write`, `stat`, `list` or `delete`                    |
+| `service_operation` | `VARCHAR`                            | The request type of the service, such as `GetObject`, or `NULL`                       |
+| `error`             | `VARCHAR`                            | The error kind of an error or a retry, such as `NotFound` or `RateLimited`, or `NULL` |
+| `status_code`       | `USMALLINT`                          | The HTTP status of `http_status_errors_total`, or `NULL`                              |
+| `value`             | `BIGINT`                             | The value of a [counter](#counters) or a [gauge](#gauges)                             |
+| `count`             | `UBIGINT`                            | The number of values in a [histogram](#histograms)                                    |
+| `sum`               | `DOUBLE`                             | The sum of the values in a histogram                                                  |
+| `buckets`           | `STRUCT(le DOUBLE, count UBIGINT)[]` | The [buckets](#histograms) of a histogram                                             |
 
 Each database has its own series. The connections and attached databases of
 one database share them. A second database in the same process, for example a
 second `duckdb.connect()` in Python, starts with no series. The series last
 until the database closes.
 
-## Metrics
+## Metric kinds
+
+The kind of a metric tells which columns hold its values:
+
+| Kind                     | Columns                   | Example                                                   |
+| ------------------------ | ------------------------- | --------------------------------------------------------- |
+| [Counter](#counters)     | `value`                   | `operation_errors_total`: the operations that failed      |
+| [Gauge](#gauges)         | `value`                   | `http_executing`: the requests that run now               |
+| [Histogram](#histograms) | `count`, `sum`, `buckets` | `http_request_duration_seconds`: the time of each request |
+
+### Counters
+
+A counter counts events, such as failed operations or retries. It only goes up,
+from its first event or from the last [reset](#reset). The label columns tell
+the events apart. For example, `operation_errors_total` has one row for each
+operation and error kind:
+
+```sql
+SELECT scheme, authority, operation, error, value AS failures
+FROM opendal_metrics()
+WHERE metric = 'operation_errors_total'
+ORDER BY failures DESC;
+```
+
+### Gauges
+
+A gauge counts the operations or requests that run now. It goes up when one
+starts and down when it ends, so it is `0` when nothing runs. Read it while a
+query runs, for example from a second connection:
+
+```sql
+SELECT scheme, authority, metric, operation, value AS running
+FROM opendal_metrics()
+WHERE kind = 'gauge' AND value > 0;
+```
+
+### Histograms
+
+A histogram gets one value for each operation or request, such as its duration
+or its bytes. It does not keep the values. It keeps:
+
+- `count`: the number of values. So the `count` of
+  `http_request_duration_seconds` is the number of requests.
+- `sum`: the sum of the values. So `sum / count` is the average.
+- `buckets`: a list of `{le, count}` entries. `count` is the number of values
+  less than or equal to `le`, so the counts grow along the list. The last
+  entry has `le = inf`, and its count equals the `count` column.
+
+The bounds of the buckets depend on the metric:
+
+| Metrics                  | Unit               | Bounds                                                                               |
+| ------------------------ | ------------------ | ------------------------------------------------------------------------------------ |
+| `*_duration_seconds`     | seconds            | 0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60                             |
+| `operation_ttfb_seconds` | seconds            | 0.001, 0.01, 0.025, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2                               |
+| `*_bytes`                | bytes              | 4 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB, 256 MiB, 1 GiB, 5 GiB          |
+| `*_bytes_rate`           | bytes per second   | 8 KiB, 32 KiB, 128 KiB, 1 MiB, 8 MiB, 32 MiB, 128 MiB, 512 MiB, 2 GiB, 8 GiB, 32 GiB |
+| `operation_entries`      | entries            | 1, 5, 10, 50, 100, 500, 1000, 5000, 10000                                            |
+| `operation_entries_rate` | entries per second | 1, 10, 50, 100, 500, 1000, 5000, 10000                                               |
+
+For example, the share of stats that took more than 100 ms:
+
+```sql
+SELECT scheme, authority,
+       1 - list_filter(buckets, lambda b: b.le = 0.1)[1].count / count AS slow_share
+FROM opendal_metrics()
+WHERE metric = 'operation_duration_seconds' AND operation = 'stat';
+```
+
+## Operation metrics
 
 Operation metrics show what DuckDB asked for, including reads that the
 [data cache](caching.md) serves. Every service has them.
@@ -102,6 +156,8 @@ Some errors are normal. DuckDB checks whether files exist, so `stat` with
 chunk is one request, and its `http_request_duration_seconds` is the time until
 its response starts.
 
+## HTTP metrics
+
 HTTP metrics show each request that the extension sends to the service, with
 retries, [hedges](configuration.md#hedge_config), cache fills and the parts of
 a multipart write. `fs` and `memory` send no HTTP requests, so they have no
@@ -130,29 +186,66 @@ and stops the other requests when a hedge wins. Each stopped request counts in
 A request without an operation, such as a request for credentials, has the
 operation `unknown`.
 
-### Histograms
+## Examples
 
-`buckets` is a list of `{le, count}` entries. `count` is the number of values
-less than or equal to `le`, so the counts grow along the list. The last entry
-has `le = inf`, and its count equals the `count` column. The bounds depend on
-the metric:
-
-| Metrics                  | Unit               | Bounds                                                                               |
-| ------------------------ | ------------------ | ------------------------------------------------------------------------------------ |
-| `*_duration_seconds`     | seconds            | 0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60                             |
-| `operation_ttfb_seconds` | seconds            | 0.001, 0.01, 0.025, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2                               |
-| `*_bytes`                | bytes              | 4 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB, 256 MiB, 1 GiB, 5 GiB          |
-| `*_bytes_rate`           | bytes per second   | 8 KiB, 32 KiB, 128 KiB, 1 MiB, 8 MiB, 32 MiB, 128 MiB, 512 MiB, 2 GiB, 8 GiB, 32 GiB |
-| `operation_entries`      | entries            | 1, 5, 10, 50, 100, 500, 1000, 5000, 10000                                            |
-| `operation_entries_rate` | entries per second | 1, 10, 50, 100, 500, 1000, 5000, 10000                                               |
-
-For example, the share of stats that took more than 100 ms:
+### Time and requests for each service and operation
 
 ```sql
-SELECT scheme, authority,
-       1 - list_filter(buckets, lambda b: b.le = 0.1)[1].count / count AS slow_share
+SELECT scheme, authority, metric, operation, service_operation, count,
+       round(sum, 3) AS seconds
 FROM opendal_metrics()
-WHERE metric = 'operation_duration_seconds' AND operation = 'stat';
+WHERE metric IN ('operation_duration_seconds', 'http_request_duration_seconds')
+ORDER BY seconds DESC;
+```
+
+### Errors, retries and HTTP error statuses
+
+```sql
+SELECT scheme, authority, metric, operation, error, status_code, value
+FROM opendal_metrics()
+WHERE kind = 'counter';
+```
+
+### Number and average time of each request type
+
+```sql
+SELECT scheme, authority, service_operation, count AS requests,
+       round(sum / count * 1000, 1) AS average_ms
+FROM opendal_metrics()
+WHERE metric = 'http_request_duration_seconds'
+ORDER BY requests DESC;
+```
+
+### Slowest operations
+
+The buckets give an upper bound for a percentile. For example, 95 % of the
+operations took at most `p95_seconds`:
+
+```sql
+SELECT scheme, authority, operation, count,
+       list_filter(buckets, lambda b: b.count >= 0.95 * count)[1].le AS p95_seconds
+FROM opendal_metrics()
+WHERE metric = 'operation_duration_seconds'
+ORDER BY p95_seconds DESC;
+```
+
+### Requests and bytes of one query
+
+Reset the metrics, run the query, then read them. Other queries that run at the
+same time also add to the metrics.
+
+```sql
+PRAGMA opendal_reset_metrics;
+
+SELECT count(*) FROM read_parquet('s3://warehouse/events/*.parquet');
+
+SELECT service_operation,
+       sum(count) FILTER (metric = 'http_request_duration_seconds') AS requests,
+       format_bytes(sum(sum) FILTER (metric = 'http_response_bytes')::BIGINT) AS downloaded
+FROM opendal_metrics()
+WHERE scheme = 's3' AND authority = 'warehouse'
+  AND metric IN ('http_request_duration_seconds', 'http_response_bytes')
+GROUP BY ALL;
 ```
 
 ## Cache effect

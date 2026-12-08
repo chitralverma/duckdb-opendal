@@ -46,8 +46,8 @@ SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via t
   container or host, the same secret `config` and the same `cache_config`. So
   the same path in two buckets, or with two sets of credentials, gets separate
   cached data.
-- `io_config`, `retry_config`, `timeout_config`, `hedge_config` and
-  `metrics_config` do not count. A change to them keeps the cache and its data.
+- The other sections do not count. A change to them keeps the cache and its
+  data.
 - The databases in one DuckDB process share these caches and their size
   limits. Reads that share a cache also share the downloads in progress. So a
   read can wait for a download that started with other request settings, and

@@ -1,7 +1,7 @@
 # Configuration
 
-Everything the extension needs — credentials, endpoints, concurrency, retries,
-timeouts, hedging, caching — is configured in one of two places:
+Credentials, endpoints and the handling of each request are configured in one
+of two places:
 
 - a **secret**, which applies to the URLs its `SCOPE` matches;
 - a **global setting**, which applies to every service and path.
@@ -26,19 +26,19 @@ CREATE SECRET warehouse (
 );
 ```
 
-A secret has seven independent sections. `config` is the service's own settings
-(see the [service guides](services/README.md)); the other six are the same for
-every service:
+A secret has these sections. `config` holds the settings of the service (see
+the [service guides](services/README.md)). The other sections are the same for
+every service, and the [option reference](#option-reference) gives their keys.
 
-| Section          | Controls                                                                   |
-| ---------------- | -------------------------------------------------------------------------- |
-| `config`         | Service credentials and options.                                           |
-| `io_config`      | Read/write concurrency and chunk sizes.                                    |
-| `retry_config`   | Retry attempts and backoff.                                                |
-| `timeout_config` | Operation and per-chunk timeouts.                                          |
-| `hedge_config`   | Sending a slow stat or read again.                                         |
-| `cache_config`   | Data caching (see [caching](caching.md)).                                  |
-| `metrics_config` | Counts of operations and requests (see [observability](observability.md)). |
+| Section                             | Controls                               |
+| ----------------------------------- | -------------------------------------- |
+| `config`                            | Service credentials and options        |
+| [`io_config`](#io_config)           | Read/write concurrency and chunk sizes |
+| [`retry_config`](#retry_config)     | Retry attempts and backoff             |
+| [`timeout_config`](#timeout_config) | Operation and per-chunk timeouts       |
+| [`hedge_config`](#hedge_config)     | Sending a slow stat or read again      |
+| [`cache_config`](#cache_config)     | Data caching                           |
+| [`metrics_config`](#metrics_config) | Counts of operations and requests      |
 
 ```sql
 CREATE SECRET warehouse_tuned (
@@ -57,20 +57,16 @@ CREATE SECRET warehouse_tuned (
 );
 ```
 
-All values are strings. `retry_config`, `timeout_config`, `hedge_config`,
-`cache_config` and `metrics_config` also take the key `enabled`: `true`,
-`false`, `1` or `0`. These rules apply to a section after the secret merges
-over the [global setting](#global-defaults):
+All values are strings. A section with the key `enabled` in the
+[option reference](#option-reference) can be turned on or off, with `true`,
+`false`, `1` or `0`. The reference also gives its default. These rules apply to
+a section after the secret merges over the [global setting](#global-defaults):
 
 - Without `enabled`, any key turns the section on. For example,
   `cache_config MAP{'memory_size': '1 GiB'}` turns the cache on.
-- `retry_config` and `timeout_config` are on by default for
-  [remote services](#option-reference).
-- `metrics_config` is on by default for every service.
 - `enabled = true` alone turns the section on with its defaults.
 - `enabled = false` turns the section off. Its other keys are still checked, so
   a bad value is still an error.
-- `io_config` has no `enabled` key.
 
 ### Which secret wins
 
@@ -90,15 +86,14 @@ SELECT scheme, secret_name, usable, message FROM opendal_info('s3://warehouse/ho
 
 ## Global defaults
 
-The six cross-service sections have matching global settings. For example:
+Each section except `config` has a global setting with the prefix `opendal_`.
+`config` has none, because its keys mean different things on each service. For
+example:
 
 ```sql
-SET GLOBAL opendal_io_config      = MAP{'read.concurrent':'4','read.chunk_size':'8 MiB'};
-SET GLOBAL opendal_retry_config   = MAP{'max_times':'5','max_delay':'30s'};
-SET GLOBAL opendal_timeout_config = MAP{'operation_timeout':'1m','io_timeout':'5m'};
-SET GLOBAL opendal_hedge_config   = MAP{'stat_delay':'500ms','operations':'stat'};
-SET GLOBAL opendal_cache_config   = MAP{'memory_size':'256 MiB','ttl':'5m'};
-SET GLOBAL opendal_metrics_config = MAP{'enabled':'false'};
+SET GLOBAL opendal_io_config    = MAP{'read.concurrent':'4','read.chunk_size':'8 MiB'};
+SET GLOBAL opendal_retry_config = MAP{'max_times':'5','max_delay':'30s'};
+SET GLOBAL opendal_cache_config = MAP{'memory_size':'256 MiB','ttl':'5m'};
 ```
 
 These settings are global only: `SET SESSION` rejects them. Clear a global with
@@ -120,8 +115,6 @@ CREATE SECRET raw_uncached (
 
 The `sections` column of [`opendal_info`](table-functions.md#opendal_info) shows
 the result for a URL.
-
-There is no global `config`: service keys mean different things per service.
 
 Changing a setting or secret affects operations started afterwards; files
 already open keep the configuration they were opened with. The extension keeps
