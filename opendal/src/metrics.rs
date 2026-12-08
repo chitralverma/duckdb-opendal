@@ -132,7 +132,7 @@ impl Histogram {
     fn add(&self, value: f64) {
         let bucket = self.bounds.partition_point(|bound| *bound < value);
         self.counts[bucket].fetch_add(1, Relaxed);
-        let _ = self.sum.fetch_update(Relaxed, Relaxed, |sum| {
+        let _ = self.sum.try_update(Relaxed, Relaxed, |sum| {
             Some((f64::from_bits(sum) + value).to_bits())
         });
     }
@@ -233,6 +233,8 @@ fn retry_operation(op: RetryOperation) -> &'static str {
     operation.into_static()
 }
 
+/// A retry section takes one interceptor. This one replaces OpenDAL's default,
+/// which logs each retry at warn level.
 pub(crate) struct RetryEvents {
     pub(crate) metrics: Option<Metrics>,
 }
