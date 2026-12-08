@@ -234,14 +234,14 @@ SELECT count(*) FROM glob('{OPENDAL_COUNTED_BASE}/parts/**/*.parquet');
 # directory and its partition directory, which the first COPY wrote.
 statement ok
 COPY (SELECT 1 AS part, 1 AS v)
-TO 's3://warehouse/counted/dir_check' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
+TO '{OPENDAL_COUNTED_BASE}/dir_check' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
 
 statement ok
 SELECT proxy_reset();
 
 statement ok
 COPY (SELECT 1 AS part, 1 AS v)
-TO 's3://warehouse/counted/dir_check' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
+TO '{OPENDAL_COUNTED_BASE}/dir_check' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
 
 query II
 SELECT proxy_count('HEAD'), proxy_count('GET');
