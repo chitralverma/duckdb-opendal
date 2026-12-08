@@ -131,8 +131,8 @@ written before the change. Change it back, and that data is there again.
 
 `PRAGMA opendal_reset_operators` closes the kept connections, so the next use
 opens them again. Use it, for example, after credentials change outside DuckDB.
-It also deletes all data in the `memory` service. The
-[data cache](caching.md#2-the-opendal-data-cache) keeps its data.
+It also deletes all data in the `memory` service. The [data cache](caching.md)
+keeps its data.
 
 The extension runs OpenDAL on its own thread pool. Its size follows DuckDB's
 `async_threads` setting when that is set in the configuration the database was
