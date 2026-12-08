@@ -3,7 +3,7 @@ use std::fs::{DirBuilder, File, TryLockError};
 use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 
 use foyer::{
     BlockEngineConfig, DeviceBuilder, FsDeviceBuilder, HybridCache, HybridCacheBuilder,
@@ -19,7 +19,7 @@ use crate::runtime::block_on;
 use super::value::{
     iec, invalid, non_empty_path, positive_usize, unknown, ByteSize, HumanDuration,
 };
-use super::{Options, Section, ENABLED};
+use super::{split_option, Options, Section, ENABLED};
 
 const MEMORY_SIZE: &str = "memory_size";
 const DISK_PATH: &str = "disk_path";
@@ -41,6 +41,7 @@ pub(super) const SECTION: Section = Section {
         TTL,
         SHARDS,
     ],
+    selects_cache_folder: true,
 };
 
 /// The smallest chunk for which a cache fill still reads 4 MiB per request.
@@ -52,14 +53,23 @@ const MIN_DISK_SIZE: usize = 8 * DISK_BLOCK;
 
 type Hybrid = HybridCache<FoyerKey, FoyerValue>;
 
-/// Open disk caches by directory, so operators with one configuration share one.
-static DISK_CACHES: Mutex<BTreeMap<PathBuf, Weak<DiskCache>>> = Mutex::new(BTreeMap::new());
+// Existing disk caches have folder names from these values. A change starts new, empty caches.
+const FOLDER_OFFSET: u64 = 1_469_598_103_934_665_603;
+const FOLDER_PRIME: u64 = 1_099_511_628_211;
+const FOLDER_SEPARATOR: u8 = 0xff;
+
+/// Open caches by disk folder, if any, and folder name. Operators whose
+/// configurations differ only in sections that do not select the folder share one.
+static CACHES: Mutex<BTreeMap<CacheKey, Weak<Cache>>> = Mutex::new(BTreeMap::new());
+static CLOSED: Condvar = Condvar::new();
+
+type CacheKey = (Option<PathBuf>, String);
 
 #[derive(Clone, Debug)]
 pub(crate) struct CacheConfig {
     /// In-memory tier size.
     memory_size: ByteSize,
-    /// Base directory of the disk tier; each configuration gets a subdirectory.
+    /// Parent of the disk tier's folders, one per [`cache_folder`].
     disk_path: Option<PathBuf>,
     /// Disk tier size.
     disk_size: ByteSize,
@@ -71,22 +81,32 @@ pub(crate) struct CacheConfig {
     shards: NonZeroUsize,
 }
 
-/// Keeps an operator's disk cache, and the lock on its directory, alive.
+/// Keeps an operator's cache, and the lock on its disk folder, alive.
 pub(crate) struct CacheGuard {
-    _disk: Option<Arc<DiskCache>>,
+    _cache: Arc<Cache>,
 }
 
-struct DiskCache {
+struct Cache {
+    key: CacheKey,
     layer: CacheLayer,
     hybrid: Hybrid,
-    _lock: File,
+    lock: Option<File>,
 }
 
-impl Drop for DiskCache {
+impl Drop for Cache {
     fn drop(&mut self) {
-        // Finish disk writes before the directory lock, dropped last, is released.
+        // Finish disk writes before the folder lock is released.
         let _ = block_on(self.hybrid.close());
+        if let Some(lock) = &self.lock {
+            let _ = lock.unlock();
+        }
+        caches().remove(&self.key);
+        CLOSED.notify_all();
     }
+}
+
+fn caches() -> MutexGuard<'static, BTreeMap<CacheKey, Weak<Cache>>> {
+    CACHES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl CacheConfig {
@@ -142,56 +162,41 @@ impl CacheConfig {
     pub(crate) fn apply(
         &self,
         op: Operator,
-        namespace: Option<&str>,
+        folder: &str,
         options: &mut Options,
     ) -> Result<(Operator, CacheGuard), String> {
+        let dir = self.disk_path.as_ref().map(|path| path.join(folder));
         options.set(MEMORY_SIZE, self.memory_size);
-        if let Some(path) = &self.disk_path {
-            options.set(DISK_PATH, path.display());
+        if let Some(dir) = &dir {
+            options.set(DISK_PATH, dir.display());
             options.set(DISK_SIZE, self.disk_size);
         }
         options.set(CHUNK_SIZE, self.chunk_size);
         options.set(TTL, self.ttl);
         options.set(SHARDS, self.shards);
-        let (layer, disk) = match &self.disk_path {
-            Some(path) => {
-                let disk = self.disk_cache(path.join(namespace.unwrap_or("default")))?;
-                (disk.layer.clone(), Some(disk))
-            }
-            None => (self.layer(self.build(None)?)?, None),
-        };
-        Ok((op.layer(layer), CacheGuard { _disk: disk }))
+        let cache = self.cache((dir, folder.to_string()))?;
+        Ok((op.layer(cache.layer.clone()), CacheGuard { _cache: cache }))
     }
 
-    fn disk_cache(&self, dir: PathBuf) -> Result<Arc<DiskCache>, String> {
-        let mut caches = DISK_CACHES.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(cache) = caches.get(&dir).and_then(Weak::upgrade) {
-            return Ok(cache);
+    fn cache(&self, key: CacheKey) -> Result<Arc<Cache>, String> {
+        let mut caches = caches();
+        loop {
+            match caches.get(&key).map(Weak::upgrade) {
+                Some(Some(cache)) => return Ok(cache),
+                // Wait until a closing cache unlocks its folder and leaves the map.
+                Some(None) => caches = CLOSED.wait(caches).unwrap_or_else(PoisonError::into_inner),
+                None => break,
+            }
         }
-        caches.retain(|_, cache| cache.strong_count() > 0);
-
-        let mut builder = DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder
-            .create(&dir)
-            .map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
-        // Foyer does not lock its files; one cache per directory keeps it intact.
-        let lock =
-            File::create(dir.join("LOCK")).map_err(|e| format!("lock {}: {e}", dir.display()))?;
-        lock.try_lock().map_err(|e| match e {
-            TryLockError::WouldBlock => format!("{} is in use by another process", dir.display()),
-            TryLockError::Error(e) => format!("lock {}: {e}", dir.display()),
-        })?;
-
-        let hybrid = self.build(Some(&dir))?;
-        let cache = Arc::new(DiskCache {
+        let lock = key.0.as_deref().map(lock_folder).transpose()?;
+        let hybrid = self.build(key.0.as_deref())?;
+        let cache = Arc::new(Cache {
+            key: key.clone(),
             layer: self.layer(hybrid.clone())?,
             hybrid,
-            _lock: lock,
+            lock,
         });
-        caches.insert(dir, Arc::downgrade(&cache));
+        caches.insert(key, Arc::downgrade(&cache));
         Ok(cache)
     }
 
@@ -247,6 +252,53 @@ impl CacheConfig {
     }
 }
 
+pub(crate) fn cache_folder<S: AsRef<str>>(
+    uri: &str,
+    config: &[(S, S)],
+    options: &[(S, S)],
+) -> String {
+    let (scheme, authority) = uri.split_once("://").unwrap_or((uri, ""));
+    let selects =
+        |option: &str| split_option(option).is_none_or(|(section, _)| section.selects_cache_folder);
+    let options = sorted(options).into_iter().filter(|(key, _)| selects(key));
+    let pairs = sorted(config).into_iter().chain(options);
+    let strings = [scheme, authority]
+        .into_iter()
+        .chain(pairs.flat_map(|(key, value)| [key, value]));
+    let mut digest = FOLDER_OFFSET;
+    for string in strings {
+        for byte in string.bytes().chain([FOLDER_SEPARATOR]) {
+            digest = (digest ^ u64::from(byte)).wrapping_mul(FOLDER_PRIME);
+        }
+    }
+    digest.to_string()
+}
+
+fn sorted<S: AsRef<str>>(pairs: &[(S, S)]) -> BTreeMap<&str, &str> {
+    pairs
+        .iter()
+        .map(|(key, value)| (key.as_ref(), value.as_ref()))
+        .collect()
+}
+
+fn lock_folder(dir: &Path) -> Result<File, String> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(dir)
+        .map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    // Foyer does not lock its files; one cache per folder keeps it intact.
+    let lock =
+        File::create(dir.join("LOCK")).map_err(|e| format!("lock {}: {e}", dir.display()))?;
+    lock.try_lock().map_err(|e| match e {
+        TryLockError::WouldBlock => format!("{} is in use by another process", dir.display()),
+        TryLockError::Error(e) => format!("lock {}: {e}", dir.display()),
+    })?;
+    Ok(lock)
+}
+
 fn disk_path(value: &str) -> Result<PathBuf, String> {
     let section = SECTION.key();
     let path = non_empty_path(section, DISK_PATH, value)?;
@@ -259,5 +311,125 @@ fn disk_path(value: &str) -> Result<PathBuf, String> {
             value,
             "expected an absolute path without '..'",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::config::{hedge, io, retry, timeout};
+
+    const S3: &str = "s3://bucket";
+    const CREDENTIALS: [(&str, &str); 3] = [
+        ("access_key_id", "k"),
+        ("region", "us-east-1"),
+        ("secret_access_key", "s"),
+    ];
+    const CACHE: [(&str, &str); 1] = [("cache.disk_path", "/var/cache/duckdb-opendal")];
+
+    #[test]
+    fn existing_folder_names_do_not_change() {
+        assert_eq!(cache_folder(S3, &CREDENTIALS, &CACHE), "844580711376317560");
+        let options = [
+            ("cache.ttl", "5m"),
+            ("cache.disk_path", "/var/cache/duckdb-opendal"),
+            ("cache.chunk_size", "1 MiB"),
+            ("cache.enabled", "true"),
+        ];
+        assert_eq!(
+            cache_folder("fs://", &[("root", "/data")], &options),
+            "6500697448617467420"
+        );
+    }
+
+    #[test]
+    fn request_sections_do_not_select_the_folder() {
+        let folder = cache_folder(S3, &CREDENTIALS, &CACHE);
+        for section in [
+            io::SECTION,
+            retry::SECTION,
+            timeout::SECTION,
+            hedge::SECTION,
+        ] {
+            for key in section.keys {
+                let option = format!("{}.{key}", section.key());
+                let options = [CACHE[0], (option.as_str(), "1")];
+                assert_eq!(cache_folder(S3, &CREDENTIALS, &options), folder, "{option}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_service_and_every_cache_key_select_the_folder() {
+        let folder = cache_folder(S3, &CREDENTIALS, &[]);
+        let endpoint = [&CREDENTIALS[..], &[("endpoint", "http://other")]].concat();
+        let secret = [CREDENTIALS[0], CREDENTIALS[1], ("secret_access_key", "t")];
+        for (case, uri, config) in [
+            ("scheme", "gcs://bucket", &CREDENTIALS[..]),
+            ("authority", "s3://other", &CREDENTIALS[..]),
+            ("endpoint", S3, &endpoint[..]),
+            ("secret", S3, &secret[..]),
+        ] {
+            assert_ne!(cache_folder(uri, config, &[]), folder, "{case}");
+        }
+        for key in SECTION.keys {
+            let option = format!("{}.{key}", SECTION.key());
+            let options = [(option.as_str(), "1")];
+            assert_ne!(cache_folder(S3, &CREDENTIALS, &options), folder, "{option}");
+        }
+    }
+
+    #[test]
+    fn a_memory_cache_is_shared_by_folder() {
+        let config = CacheConfig::parse(BTreeMap::new()).unwrap();
+        let key = || (None, "a_memory_cache_is_shared_by_folder".to_string());
+        let cache = config.cache(key()).unwrap();
+        assert!(Arc::ptr_eq(&cache, &config.cache(key()).unwrap()));
+    }
+
+    fn disk_config(dir: &Path) -> CacheConfig {
+        CacheConfig::parse(BTreeMap::from([
+            (DISK_PATH.to_string(), dir.display().to_string()),
+            (DISK_SIZE.to_string(), "128 MiB".to_string()),
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_applied_disk_path_is_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let op = Operator::new(opendal::services::Memory::default()).unwrap();
+        let mut options = Options::default();
+        disk_config(dir.path())
+            .apply(op, "folder", &mut options)
+            .unwrap();
+        let folder = dir.path().join("folder").display().to_string();
+        assert!(options.0.contains(&(DISK_PATH.to_string(), folder)));
+    }
+
+    #[test]
+    fn a_closing_disk_cache_is_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = disk_config(dir.path());
+        let key = (config.disk_path.clone(), "folder".to_string());
+        let cache = config.cache(key.clone()).unwrap();
+        let closing = Arc::downgrade(&cache);
+        let closer = thread::spawn(move || drop(cache));
+        while closing.strong_count() > 0 {
+            std::hint::spin_loop();
+        }
+        let (done, opened) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(config.cache(key).is_ok());
+        });
+        let opened = opened
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the open must not hang");
+        assert!(opened);
+        closer.join().unwrap();
     }
 }

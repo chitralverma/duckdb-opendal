@@ -1,52 +1,10 @@
 # Caching
 
-Repeated reads can be cached three ways. They stack, but you normally pick one,
-since caching the same bytes twice just wastes memory. None of them require
-changing your queries.
+The extension has a data cache for the object data that queries read. It keeps
+data in memory, and optionally on disk. Queries need no change.
 
-|                  | DuckDB external cache            | OpenDAL data cache              | `cache_httpfs`                        |
-| ---------------- | -------------------------------- | ------------------------------- | ------------------------------------- |
-| Setup            | none, on by default              | `cache_config`                  | `LOAD` + wrap                         |
-| Lives in         | RAM (buffer pool)                | RAM and/or disk                 | disk (default)                        |
-| Survives restart | no                               | with `disk_path`                | yes                                   |
-| Applies to       | `s3`, `gcs`, `http(s)` URLs      | `opendal` schemes, not `memory` | any filesystem, by name               |
-| Best for         | most workloads on those schemes  | Azure and `fs`, or a disk cache | large, repeatedly scanned remote data |
-
-Start with the first if your data is on S3, GCS or HTTP. Use the second for the
-Azure services and `fs`, which DuckDB does not cache, or when you want a
-persistent on-disk cache without another extension. Reach for `cache_httpfs`
-when you need its extra features (metadata caching, profiling).
-
-## 1. DuckDB's external file cache (default)
-
-DuckDB caches byte ranges of remote files in its buffer pool. It is on by
-default, and decides what is remote from the URL alone: the
-[claimed schemes](coexistence.md#claimed-schemes) of `httpfs` and `azure`
-qualify, except `abfs://`. The `azblob`, `azdls`, `azfile`, `minio` and `fs`
-schemes do not, so their reads are not cached unless you
-`SET cache_local_files = true`, which also caches every local file.
-
-```sql
-SELECT current_setting('enable_external_file_cache');   -- true
-
-SELECT * FROM read_parquet('s3://warehouse/data.parquet');
-
--- What's cached right now:
-SELECT path, count(*) AS ranges, sum(nr_bytes) AS bytes
-FROM duckdb_external_file_cache()
-GROUP BY path;
-```
-
-- Cached blocks live in DuckDB's buffer pool, bounded by its memory limit. Under
-  memory pressure they are dropped and re-fetched. Nothing is written to disk.
-- DuckDB re-checks size and mtime, and validates cached ranges against the
-  object's ETag when the service provides one.
-- Turn it off with `SET enable_external_file_cache = false;`.
-
-## 2. The OpenDAL data cache
-
-The extension can cache object data itself, in memory and optionally on disk.
-Configure it globally or per secret with `cache_config`.
+Set `cache_config` globally, or in a secret for one scope. The
+[configuration reference](configuration.md#cache_config) lists all keys.
 
 ```sql
 -- Everything, in memory:
@@ -66,49 +24,87 @@ CREATE SECRET azblob_cached (
 SELECT * FROM read_parquet('azblob://warehouse/data.parquet');   -- served via the cache
 ```
 
-- The cache stores fixed-size ranges of each object (`chunk_size`, 256 KiB by
-  default), and fetches only the ranges a query reads. Reading a Parquet footer
-  costs a few chunks, not the whole file. On a miss it fetches up to 4 MiB of
-  adjacent chunks in one request.
-- Memory only, until you set `disk_path`; that adds a persistent tier that
-  evicts by capacity and is reused after a restart.
-- Cached chunks are tied to the object's version, strong ETag, or modification
-  time and size. An object with none of these, or with only a `null` version,
-  is read uncached. `memory://` objects have none.
-- The cache checks that identity again after `ttl`, so a change made outside
-  `opendal` can take up to `ttl` to show. Writes, renames and deletes through
-  `opendal` take effect immediately. One exception: when only modification
-  time and size identify an object, an overwrite with the same size and
-  modification time keeps the old chunks.
-- Each distinct service configuration (endpoint, bucket, credentials, options)
-  gets its own cache, and its own subdirectory under `disk_path`, so identical
-  paths in different places never collide.
-- While a file is read through this cache, DuckDB's external file cache steps
-  aside for it, so the bytes are not held twice.
-- Caching is best-effort: if the cache cannot be set up (an unwritable
-  `disk_path`, or one in use by another process, say) the query still runs,
-  uncached, with a warning.
-- Object data only. No metadata or listing results are cached.
+## How it works
 
-### The disk tier
+- The cache stores objects in chunks of `chunk_size`, and fetches only the
+  chunks that a query reads. A Parquet footer costs a few chunks, not the whole
+  file. On a miss, one request fetches up to 4 MiB of adjacent chunks.
+- It caches object data only, not metadata or listings.
+- It identifies an object by its version, its strong ETag, or its modification
+  time and size. It caches an object only if it has one of these. A `null`
+  version does not count, and `memory://` objects have none.
+- Writes, renames and deletes through `opendal` show at once. Changes by other
+  tools show within `ttl`, when the cache checks the object again. If only the
+  modification time and size identify an object, an overwrite with the same
+  size and modification time keeps the old data.
+- If the cache cannot start, for example because `disk_path` is not writable,
+  the query runs without the cache and DuckDB logs a warning.
 
-- `disk_path` is a local directory. A relative path is resolved against the
-  working directory, and `~` against the home directory. When DuckDB restricts
-  file access (`enable_external_access = false`), it must be inside
+## Which reads share a cache
+
+- Reads share a cache when they have the same scheme, the same bucket,
+  container or host, the same secret `config` and the same `cache_config`. So
+  the same path in two buckets, or with two sets of credentials, gets separate
+  cached data.
+- The request settings `io_config`, `retry_config`, `timeout_config` and
+  `hedge_config` do not count. A change to them keeps the cache and its data.
+- The databases in one DuckDB process share these caches and their size
+  limits. Reads that share a cache also share the downloads in progress. So a
+  read can wait for a download that started with other request settings, and
+  fails if that download fails.
+- An endpoint or credentials from environment variables (such as
+  `AWS_ENDPOINT_URL`) or a profile do not count either. If they change while
+  DuckDB runs, old data can show for up to `ttl`. Give processes that use
+  different ones different `disk_path` values.
+
+## The disk tier
+
+- With `disk_path`, the cache also stores up to `disk_size` of data on disk.
+  This data stays after a restart.
+- `disk_path` is a local directory. DuckDB resolves a relative path from the
+  working directory, and `~` to the home directory. With
+  `enable_external_access = false`, `disk_path` must be inside
   `allowed_directories`, or the query fails.
-- Cached data is stored unencrypted, in a directory readable only by its owner.
-  Anyone with access to that account can read it, so do not point an encrypted
-  or tightly scoped bucket at a shared or long-lived cache directory.
-- One process uses a cache directory at a time. A second DuckDB process with the
-  same configuration runs uncached, with a warning, until the first closes.
+- The data on disk is not encrypted. Only the owner can open the directory, but
+  anyone with access to that account can read the data. So do not cache an
+  encrypted or restricted bucket in a shared or long-lived directory.
+- Each cache has its own subdirectory of `disk_path`. In
+  [`opendal_info`](table-functions.md#opendal_info), the `disk_path` of the
+  `cache` section shows it.
+- Only one process at a time can use a subdirectory. Another DuckDB process
+  that needs it runs without the cache, with a warning. That process starts to
+  use the cache when it restarts, or when it runs
+  `PRAGMA opendal_reset_operators` after the first process stops.
 
-All keys are listed in [configuration](configuration.md#cache_config).
+## Other options
 
-## 3. The `cache_httpfs` extension
+Two other caches also work with `opendal` URLs. They are not part of this
+extension. Do not cache the same data in two caches: it wastes memory.
+
+### DuckDB's external file cache
+
+DuckDB keeps byte ranges of remote files in memory. It is on by default.
+
+- It decides from the URL alone whether a file is remote: the
+  [claimed schemes](coexistence.md#claimed-schemes) of `httpfs` and `azure` are
+  remote, except `abfs://`. So it does not cache `azblob`, `azdls`, `azfile`,
+  `minio` and `fs` URLs. `SET cache_local_files = true` caches them too, but
+  also every local file.
+- It keeps data in DuckDB's buffer pool, within the memory limit, and drops
+  data when memory is low. It writes nothing to disk, so a restart empties it.
+- Before it uses a cached range, it checks the size and modification time of
+  the file, and its ETag if the service gives one.
+- It skips the files that the data cache of this extension reads.
+- `FROM duckdb_external_file_cache()` shows what it holds.
+  `SET enable_external_file_cache = false` turns it off.
+
+### The `cache_httpfs` extension
 
 [`cache_httpfs`](https://github.com/dentiny/duck-read-cache-fs) wraps any DuckDB
-filesystem by name, including this one, and adds a richer on-disk cache with
-metadata caching and profiling.
+filesystem by name, including this one. By default its cache is on disk and
+survives a restart. It can also cache in memory, cache file metadata and
+profile reads. It removes data that is least recently used or older than a set
+age.
 
 ```sql
 LOAD cache_httpfs;   -- INSTALL cache_httpfs FROM community; first, if needed
@@ -117,11 +113,9 @@ SELECT cache_httpfs_wrap_cache_filesystem('OpenDalFileSystem');
 SELECT * FROM read_parquet('fs:///data/big.parquet');   -- now cached by cache_httpfs
 ```
 
-- On-disk and persistent by default, with LRU/deadline eviction; in-memory and
-  metadata caching are also available.
-- It disables DuckDB's external file cache by default; re-enable with
-  `SET enable_external_file_cache = true;` if you want both.
 - `cache_httpfs` loads `httpfs`, so load it before `opendal`. The filesystems it
   wraps win over `opendal` on [shared schemes](coexistence.md#terms), even with
   `opendal_override_schemes`. See
   [which filesystem serves a URL](coexistence.md#which-filesystem-serves-a-url).
+- By default it turns off DuckDB's external file cache. To use both, run
+  `SET enable_external_file_cache = true;`.

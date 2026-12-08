@@ -31,6 +31,7 @@ pub(super) const SECTION: Section = Section {
     keys: &[
         ENABLED, DELAY, STAT_DELAY, READ_DELAY, MAX_HEDGES, OPERATIONS,
     ],
+    selects_cache_folder: false,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

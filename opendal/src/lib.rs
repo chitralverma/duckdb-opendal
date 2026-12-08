@@ -286,7 +286,6 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -350,7 +349,6 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -427,7 +425,6 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -554,7 +551,6 @@ mod tests {
                 lk_ptrs.as_ptr(),
                 lv_ptrs.as_ptr(),
                 lk_ptrs.len(),
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -587,7 +583,7 @@ mod tests {
     fn fs_operator_with_cache() {
         let root = tempfile::tempdir().unwrap();
         let options = [("cache.memory_size", "16 MiB"), ("cache.ttl", "1h")];
-        let op = cached_operator(root.path(), &options, None).unwrap();
+        let op = cached_operator(root.path(), &options).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(op) }, 1);
         // Spans two 256 KiB chunks; ranged reads cross chunk boundaries.
         let payload: Vec<u8> = (0..iec(600, Prefix::Kibi))
@@ -614,7 +610,7 @@ mod tests {
         assert_eq!(read_range(op, "cached.bin", 0, 16), vec![9u8; 16]);
         unsafe { od_operator_free(op) };
 
-        let plain = cached_operator(root.path(), &[], None).unwrap();
+        let plain = cached_operator(root.path(), &[]).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(plain) }, 0);
         unsafe { od_operator_free(plain) };
     }
@@ -678,7 +674,6 @@ mod tests {
                 ("io.concurrent_limit", "8"),
                 ("cache.memory_size", "16777216"),
             ],
-            None,
         )
         .map_err(|(_, message)| message)
         .unwrap();
@@ -766,7 +761,6 @@ mod tests {
         uri: &str,
         config: &[(&str, &str)],
         options: &[(&str, &str)],
-        namespace: Option<&str>,
     ) -> Result<*mut OdOperator, (OdErrorCode, String)> {
         init(); // install the executor the cache layer runs fills on
         let c_strings = |pairs: &[(&str, &str)]| -> (Vec<CString>, Vec<CString>) {
@@ -781,7 +775,6 @@ mod tests {
         let (option_keys, option_vals) = c_strings(options);
         let (key_ptrs, val_ptrs) = (pointers(&keys), pointers(&vals));
         let (option_key_ptrs, option_val_ptrs) = (pointers(&option_keys), pointers(&option_vals));
-        let namespace = namespace.map(|n| CString::new(n).unwrap());
         let mut err = OdError::ok();
         let op = unsafe {
             od_operator_new(
@@ -792,7 +785,6 @@ mod tests {
                 option_key_ptrs.as_ptr(),
                 option_val_ptrs.as_ptr(),
                 option_key_ptrs.len(),
-                namespace.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
                 &mut err,
             )
         };
@@ -811,11 +803,9 @@ mod tests {
     fn cached_operator(
         root: &std::path::Path,
         options: &[(&str, &str)],
-        namespace: Option<&str>,
     ) -> Result<*mut OdOperator, String> {
         let root = root.to_str().unwrap();
-        build_operator("fs://", &[("root", root)], options, namespace)
-            .map_err(|(_, message)| message)
+        build_operator("fs://", &[("root", root)], options).map_err(|(_, message)| message)
     }
 
     fn read_range(op: *mut OdOperator, path: &str, offset: usize, len: usize) -> Vec<u8> {
@@ -861,7 +851,6 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -887,23 +876,31 @@ mod tests {
             ("cache.disk_path", disk_path.as_str()),
             ("cache.disk_size", "128 MiB"),
         ];
-        let op = cached_operator(root.path(), &options, Some("ns")).unwrap();
+        let service = [("root", root.path().to_str().unwrap())];
+        let folder = |options: &[(&str, &str)]| {
+            dir.path()
+                .join(crate::config::cache_folder("fs://", &service, options))
+        };
+        let op = cached_operator(root.path(), &options).unwrap();
         crate::runtime::block_on(unsafe { &(*op).op }.write("disk.bin", vec![7u8; 4096])).unwrap();
         for _ in 0..3 {
             assert_eq!(read_range(op, "disk.bin", 0, 4096), vec![7u8; 4096]);
         }
-        // A rebuilt operator with the same configuration shares the open cache;
-        // opening the directory a second time would fail its lock.
-        let again = cached_operator(root.path(), &options, Some("ns")).unwrap();
+        // An operator that differs only in how it sends requests shares the open
+        // cache; opening the folder a second time would fail its lock.
+        let retried = [&options[..], &[("retry.max_times", "7")]].concat();
+        let again = cached_operator(root.path(), &retried).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(again) }, 1);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         unsafe { od_operator_free(again) };
 
-        // Another process holding the directory disables the cache with a warning.
-        let other = dir.path().join("other");
+        // Another process holding the folder disables the cache with a warning.
+        let other_options = [&options[..], &[("cache.ttl", "5m")]].concat();
+        let other = folder(&other_options);
         std::fs::create_dir(&other).unwrap();
         let lock = std::fs::File::create(other.join("LOCK")).unwrap();
         lock.lock().unwrap();
-        let locked = cached_operator(root.path(), &options, Some("other")).unwrap();
+        let locked = cached_operator(root.path(), &other_options).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(locked) }, 0);
         let warning = unsafe { CStr::from_ptr(crate::od_operator_warning(locked)) };
         assert!(warning.to_str().unwrap().contains("in use"), "{warning:?}");
@@ -911,11 +908,11 @@ mod tests {
         drop(lock);
 
         unsafe { od_operator_free(op) };
-        // Closing the last operator releases the directory for the next one.
-        let reopened = cached_operator(root.path(), &options, Some("ns")).unwrap();
+        // Closing the last operator releases the folder for the next one.
+        let reopened = cached_operator(root.path(), &options).unwrap();
         assert_eq!(unsafe { crate::od_operator_cached(reopened) }, 1);
         unsafe { od_operator_free(reopened) };
-        assert!(dir.path().join("ns").join("LOCK").exists());
+        assert!(folder(&options).join("LOCK").exists());
     }
 
     #[test]
@@ -931,7 +928,7 @@ mod tests {
             ("cache.ttl", "soon"),
         ] {
             assert!(
-                cached_operator(root.path(), &[(key, value)], None).is_err(),
+                cached_operator(root.path(), &[(key, value)]).is_err(),
                 "accepted {key}={value}"
             );
         }
@@ -939,7 +936,7 @@ mod tests {
             ("cache.chunk_size", "32 KiB", "between 64 KiB and 4 MiB"),
             ("cache.disk_size", "64 MiB", "at least 128 MiB"),
         ] {
-            let err = cached_operator(root.path(), &[(key, value)], None).unwrap_err();
+            let err = cached_operator(root.path(), &[(key, value)]).unwrap_err();
             assert!(err.contains(message), "{key}={value}: {err}");
         }
     }
@@ -959,7 +956,6 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -1056,7 +1052,6 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -1114,7 +1109,6 @@ mod tests {
                 lk_ptrs.as_ptr(),
                 lv_ptrs.as_ptr(),
                 lk_ptrs.len(),
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -1174,7 +1168,6 @@ mod tests {
                     keys.as_ptr(),
                     values.as_ptr(),
                     1,
-                    std::ptr::null(),
                     &mut err,
                 )
             };
@@ -1214,7 +1207,6 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                std::ptr::null(),
                 &mut err,
             )
         };
@@ -1231,8 +1223,7 @@ mod tests {
             "layer.retry.max_times",
             "context.http.proxy",
         ] {
-            let (code, message) =
-                build_operator("memory://", &[(key, "retry")], &[], None).unwrap_err();
+            let (code, message) = build_operator("memory://", &[(key, "retry")], &[]).unwrap_err();
             assert!(code == OdErrorCode::InvalidInput, "{key}: {message}");
             let quoted = format!("config key '{}' is not supported", key.to_ascii_lowercase());
             assert!(message.contains(&quoted), "{message}");
@@ -1272,7 +1263,7 @@ mod tests {
     }
 
     fn service_operator(uri: &str, config: &[(&str, &str)]) -> opendal::Operator {
-        let op = build_operator(uri, config, &[], None)
+        let op = build_operator(uri, config, &[])
             .unwrap_or_else(|(_, message)| panic!("{uri}: {message}"));
         let operator = unsafe { (*op).op.clone() };
         unsafe { od_operator_free(op) };
@@ -1385,7 +1376,7 @@ mod tests {
                 ("retry.enabled", "false"),
             ];
             let options = [&base[..], options].concat();
-            let op = build_operator("http://hedge.invalid", &[], &options, None)
+            let op = build_operator("http://hedge.invalid", &[], &options)
                 .map_err(|(_, message)| message)
                 .unwrap();
             let requests = StalledFirstBody::default();

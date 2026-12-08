@@ -267,14 +267,11 @@ static std::string CanonicalSchemeUrl(const std::string &url, const std::string 
 	return separator == std::string::npos ? url : scheme + url.substr(separator);
 }
 
-// Cache key for an operator: scheme://authority plus a 128-bit FNV-1a digest
-// of the resolved config and options. The digest replaces the former
-// concatenation of every key and value, so credentials never sit in a map key
-// and the per-call cost is one pass over the strings. `hash` is the first half,
-// used as the cache namespace.
+// Key of an operator in `operators_`: scheme://authority plus a 128-bit digest of
+// the resolved config and options, so credentials never sit in a map key.
 static std::string ConfigIdentity(const std::string &scheme, const std::string &authority,
                                   const std::map<std::string, std::string> &config,
-                                  const std::map<std::string, std::string> &options, uint64_t &hash) {
+                                  const std::map<std::string, std::string> &options) {
 	uint64_t h1 = 1469598103934665603ULL;
 	uint64_t h2 = 0x9E3779B97F4A7C15ULL;
 	auto add = [&](const std::string &value) {
@@ -296,7 +293,6 @@ static std::string ConfigIdentity(const std::string &scheme, const std::string &
 	add(authority);
 	append(config);
 	append(options);
-	hash = h1;
 	std::string identity;
 	identity.reserve(scheme.size() + authority.size() + 40);
 	identity += scheme;
@@ -370,9 +366,7 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 		}
 		disk_path->second = path;
 	}
-	uint64_t config_hash;
-	std::string key = ConfigIdentity(scheme, authority, config, options, config_hash);
-	std::string cache_namespace = std::to_string(config_hash);
+	std::string key = ConfigIdentity(scheme, authority, config, options);
 
 	{
 		std::lock_guard<std::mutex> lk(mu_);
@@ -409,7 +403,7 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 	OdOperator *op = od_operator_new(
 	    uri.c_str(), key_ptrs.empty() ? nullptr : key_ptrs.data(), val_ptrs.empty() ? nullptr : val_ptrs.data(),
 	    keys.size(), option_key_ptrs.empty() ? nullptr : option_key_ptrs.data(),
-	    option_val_ptrs.empty() ? nullptr : option_val_ptrs.data(), option_keys.size(), cache_namespace.c_str(), &err);
+	    option_val_ptrs.empty() ? nullptr : option_val_ptrs.data(), option_keys.size(), &err);
 	if (!op) {
 		std::string detail = err.message ? std::string(err.message) : std::string("unknown error");
 		ClearError(err);
