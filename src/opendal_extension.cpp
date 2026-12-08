@@ -147,7 +147,6 @@ static void LoadInternal(ExtensionLoader &loader) {
 	reset_metrics_info.descriptions.push_back(std::move(reset_metrics_description));
 	loader.RegisterFunction(std::move(reset_metrics_info));
 
-	// Table functions: opendal_ls(), opendal_stat(), opendal_du().
 	RegisterOpenDalTableFunctions(loader, fs_ptr);
 
 	// CREATE SECRET support for the OpenDAL service schemes (SCOPE-matched).
