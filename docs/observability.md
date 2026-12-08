@@ -96,8 +96,11 @@ Some errors are normal. DuckDB checks whether files exist, so `stat` with
 `NotFound` is common. A listing that DuckDB stops early, for example at a
 `LIMIT`, counts as `list` with `Unexpected`.
 
-A read streams on `fs` and `memory`. On remote services, a read streams only
-without [`read.chunk_size`](configuration.md#io_config).
+`operation_ttfb_seconds` has values only for reads that stream: on `fs` and
+`memory`, and on remote services without
+[`read.chunk_size`](configuration.md#io_config). With `read.chunk_size`, each
+chunk is one request, and its `http_request_duration_seconds` is the time until
+its response starts.
 
 HTTP metrics show each request that the extension sends to the service, with
 retries, [hedges](configuration.md#hedge_config), cache fills and the parts of
