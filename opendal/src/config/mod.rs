@@ -596,7 +596,7 @@ mod tests {
         let context =
             OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
         let options = [&[("retry.enabled", "false")], options].concat();
-        let config = OperatorConfig::parse(values(&options), None).unwrap();
+        let config = parse(&options).unwrap();
         let op = config.apply_layers(s3().with_context(context)).op;
         crate::runtime::block_on(op.list("dir/"))
     }
