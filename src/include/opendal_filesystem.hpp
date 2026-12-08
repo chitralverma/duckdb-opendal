@@ -102,9 +102,7 @@ public:
 	OdMetricsStore *Metrics() const {
 		return metrics_;
 	}
-	bool IsManuallySetForPath(const std::string &path) {
-		return CanHandleFile(path) && IsManuallySet();
-	}
+	static bool IsManuallySetForPath(const std::string &path);
 
 	string GetName() const override {
 		return "OpenDalFileSystem";

@@ -128,15 +128,15 @@ already open keep the configuration they were opened with. The extension keeps
 one connection to the service for each URL authority, such as an `s3` bucket or
 an `http` host, each secret and each distinct configuration.
 
-The `memory` service keeps separate data for each secret and configuration.
-After you change a setting or the matching secret, `memory://` URLs do not show
-the data written before the change. Change it back, and that data is there
-again.
+The `memory` service keeps separate data for each database, secret and
+configuration. After you change a setting or the matching secret, `memory://`
+URLs do not show the data written before the change. Change it back, and that
+data is there again.
 
-`PRAGMA opendal_reset_operators` closes the kept connections, so the next use
-opens them again. Use it, for example, after credentials change outside DuckDB.
-It also deletes all data in the `memory` service. The [data cache](caching.md)
-keeps its data.
+`PRAGMA opendal_reset_operators` closes the kept connections of the database
+that runs it, so the next use opens them again. Use it, for example, after
+credentials change outside DuckDB. It also deletes the `memory` data of that
+database. The [data cache](caching.md) keeps its data.
 
 The extension runs OpenDAL on its own thread pool. Its size follows DuckDB's
 `async_threads` setting when that is set in the configuration the database was

@@ -80,11 +80,14 @@ that binds `{OPENDAL_BASE}` (and any service params) and creates its secret via
 if any) against one service by setting `DUCKDB_TEST_CONFIG=test/configs/<name>.json`.
 
 ```sh
-make test-local            # fs + memory (no infrastructure)
+make test-local            # fs + memory + two databases (no infrastructure)
 make test-common-fs        # a single service
 make test-common-memory
 make test-tiers            # every tier, like CI (needs Docker)
 ```
+
+`make test-two-databases` runs `test/two_databases.py`. Put tests that need two
+databases in one process there.
 
 > Note: plain `make test` (from extension-ci-tools) runs `test/*` with no config,
 > so the common tests **skip** (they require `{OPENDAL_BASE}`). Use

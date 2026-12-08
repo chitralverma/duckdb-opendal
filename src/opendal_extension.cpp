@@ -53,32 +53,31 @@ inline void OpendalVersionScalarFun(DataChunk &args, ExpressionState &state, Vec
 	result.SetValue(0, Value(version));
 }
 
-static OpenDalFileSystem *g_opendal_filesystem = nullptr;
-
-static void OpendalResetOperatorsPragma(ClientContext &context, const FunctionParameters &) {
-	if (!g_opendal_filesystem) {
-		return;
-	}
-	auto dropped = g_opendal_filesystem->ResetOperators();
-	DUCKDB_LOG_INFO(context, "opendal: reset %llu cached operator(s)", dropped);
-}
-
-// Each database registers the pragma with its own filesystem, so a reset changes
-// only the metrics of that database.
+// Each database registers its pragmas with its own filesystem, so a pragma
+// changes only that database.
 struct OpenDalPragmaInfo : public PragmaFunctionInfo {
 	explicit OpenDalPragmaInfo(OpenDalFileSystem &fs_p) : fs(fs_p) {
 	}
 	OpenDalFileSystem &fs;
 };
 
+static OpenDalFileSystem &PragmaFileSystem(const FunctionParameters &parameters) {
+	return parameters.function->function_info->Cast<OpenDalPragmaInfo>().fs;
+}
+
+static void OpendalResetOperatorsPragma(ClientContext &context, const FunctionParameters &parameters) {
+	auto dropped = PragmaFileSystem(parameters).ResetOperators();
+	DUCKDB_LOG_INFO(context, "opendal: reset %llu cached operator(s)", dropped);
+}
+
 static void OpendalResetMetricsPragma(ClientContext &, const FunctionParameters &parameters) {
-	od_metrics_reset(parameters.function->function_info->Cast<OpenDalPragmaInfo>().fs.Metrics());
+	od_metrics_reset(PragmaFileSystem(parameters).Metrics());
 }
 
 inline void OpendalIsManuallySetScalarFun(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &input = args.data[0];
 	UnaryExecutor::Execute<string_t, bool>(input, result, args.size(), [&](string_t path) {
-		return g_opendal_filesystem && g_opendal_filesystem->IsManuallySetForPath(path.GetString());
+		return OpenDalFileSystem::IsManuallySetForPath(path.GetString());
 	});
 }
 
@@ -100,10 +99,9 @@ static void LoadInternal(ExtensionLoader &loader) {
 
 	// Register the OpenDAL filesystem as a DuckDB subsystem. From here, any URL
 	// with a supported OpenDAL scheme (fs://, memory://, …) is served through
-	// the Rust core. Keep a raw pointer (owned by the VFS) for table functions.
+	// the Rust core. Keep a raw pointer (owned by the VFS) for the functions.
 	auto fs_uptr = make_uniq<OpenDalFileSystem>();
 	auto *fs_ptr = fs_uptr.get();
-	g_opendal_filesystem = fs_ptr;
 	db.GetFileSystem().RegisterSubSystem(std::move(fs_uptr));
 
 	// Scalar functions carry a FunctionDescription so duckdb_functions() can
@@ -133,10 +131,13 @@ static void LoadInternal(ExtensionLoader &loader) {
 	                "Returns true if opendal_override_schemes routes the URL's scheme to OpenDAL instead of the "
 	                "default DuckDB filesystem.",
 	                "opendal_is_manually_set('s3://bucket/file.parquet')");
-	loader.RegisterFunction(PragmaFunction::PragmaStatement("opendal_reset_operators", OpendalResetOperatorsPragma));
+	auto pragma_info = make_shared_ptr<OpenDalPragmaInfo>(*fs_ptr);
+	auto reset_operators = PragmaFunction::PragmaStatement("opendal_reset_operators", OpendalResetOperatorsPragma);
+	reset_operators.function_info = pragma_info;
+	loader.RegisterFunction(std::move(reset_operators));
 
 	auto reset_metrics = PragmaFunction::PragmaStatement("opendal_reset_metrics", OpendalResetMetricsPragma);
-	reset_metrics.function_info = make_shared_ptr<OpenDalPragmaInfo>(*fs_ptr);
+	reset_metrics.function_info = pragma_info;
 	CreatePragmaFunctionInfo reset_metrics_info(std::move(reset_metrics));
 	FunctionDescription reset_metrics_description;
 	reset_metrics_description.description =

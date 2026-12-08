@@ -471,6 +471,11 @@ bool OpenDalFileSystem::IsManuallySet() {
 	return SchemeIsOverridden(t_last_scheme);
 }
 
+bool OpenDalFileSystem::IsManuallySetForPath(const std::string &path) {
+	std::string scheme, authority, rel;
+	return ParseUrl(path, scheme, authority, rel) && SchemeIsOverridden(scheme);
+}
+
 static void ValidateOpenFlags(FileOpenFlags flags, const std::string &path) {
 	if (!flags.OpenForReading() && !flags.OpenForWriting()) {
 		throw IOException("opendal: open: requires read or write access: " + path);
