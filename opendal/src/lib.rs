@@ -414,50 +414,57 @@ mod tests {
 
     #[test]
     fn memory_exists_and_dir_exists() {
-        let scheme = CString::new("memory").unwrap();
-        let mut err = OdError::ok();
-        let op = unsafe {
-            od_operator_new(
-                scheme.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                &mut err,
-            )
-        };
-        assert!(!op.is_null());
-
-        // Seed a couple files under a/ .
+        let op = build_operator("memory://", &[], &[])
+            .map_err(|(_, message)| message)
+            .unwrap();
         {
             let inner = unsafe { &(*op).op };
-            crate::runtime::block_on(inner.write("a/one.txt", b"11".to_vec())).unwrap();
-            crate::runtime::block_on(inner.write("a/two.txt", b"222".to_vec())).unwrap();
+            for path in ["a/one.txt", "x", "x/y"] {
+                crate::runtime::block_on(inner.write(path, b"1".to_vec())).unwrap();
+            }
         }
 
-        // exists
         let p_one = CString::new("a/one.txt").unwrap();
         let p_missing = CString::new("a/nope.txt").unwrap();
         let mut e = OdError::ok();
         assert_eq!(unsafe { od_exists(op, p_one.as_ptr(), &mut e) }, 1);
         assert_eq!(unsafe { od_exists(op, p_missing.as_ptr(), &mut e) }, 0);
 
-        // dir_exists: non-empty prefix (± trailing slash) is a dir; file and
-        // missing prefix are not.
-        let dir_slash = CString::new("a/").unwrap();
-        let dir_bare = CString::new("a").unwrap();
-        let missing_dir = CString::new("nope/").unwrap();
-        assert_eq!(unsafe { od_dir_exists(op, dir_slash.as_ptr(), &mut e) }, 1);
-        assert_eq!(unsafe { od_dir_exists(op, dir_bare.as_ptr(), &mut e) }, 1);
-        assert_eq!(unsafe { od_dir_exists(op, p_one.as_ptr(), &mut e) }, 0);
-        assert_eq!(
-            unsafe { od_dir_exists(op, missing_dir.as_ptr(), &mut e) },
-            0
-        );
-
+        let cases = [
+            ("", 1),
+            ("a", 1),
+            ("a/", 1),
+            ("a/one.txt", 0),
+            ("nope", 0),
+            ("x", 1),
+        ];
+        assert_dir_exists(op, &cases);
         unsafe { od_operator_free(op) };
+    }
+
+    #[test]
+    fn fs_dir_exists() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("d")).unwrap();
+        std::fs::write(root.path().join("d/f.csv"), b"1").unwrap();
+        let root_option = [("root", root.path().to_str().unwrap())];
+        let op = build_operator("fs://", &root_option, &[])
+            .map_err(|(_, message)| message)
+            .unwrap();
+
+        let cases = [("d", 1), ("d/", 1), ("d/f.csv", 0), ("missing", 0)];
+        assert_dir_exists(op, &cases);
+        unsafe { od_operator_free(op) };
+    }
+
+    fn assert_dir_exists(op: *mut OdOperator, cases: &[(&str, i8)]) {
+        for &(path, expected) in cases {
+            let c_path = CString::new(path).unwrap();
+            let mut err = OdError::ok();
+            let actual = unsafe { od_dir_exists(op, c_path.as_ptr(), &mut err) };
+            assert_eq!(err.code as i32, OdErrorCode::Ok as i32, "{path:?}");
+            assert_eq!(actual, expected, "{path:?}");
+        }
     }
 
     #[test]

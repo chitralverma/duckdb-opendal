@@ -67,6 +67,13 @@ SELECT * FROM opendal_copy('{OPENDAL_HTTP_BASE}/ext_seed.csv', '{OPENDAL_HTTP_BA
 ----
 does not support
 
+# http cannot list, so a directory check stats the path as given. A missing
+# path is not a directory, so a partitioned COPY stops at create_dir.
+statement error
+COPY (SELECT 1 AS p, 1 AS v) TO '{OPENDAL_HTTP_BASE}/no_such_dir' (FORMAT parquet, PARTITION_BY p);
+----
+service 'http' does not support create_dir
+
 # A missing object is a NotFound, not a hang or an empty result.
 statement error
 SELECT * FROM opendal_stat('{OPENDAL_HTTP_BASE}/does-not-exist.csv');
