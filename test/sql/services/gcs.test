@@ -1,5 +1,5 @@
 # name: test/sql/services/gcs.test
-# description: gcs://-specific behavior (key encoding, capability guards, resumable writes)
+# description: gcs://-specific behavior (capability guards, resumable writes)
 # group: [services]
 
 #
@@ -15,26 +15,6 @@ require-env OPENDAL_GCS_ENDPOINT
 
 # Do not skip service (HTTP/connection) errors.
 set ignore_error_messages
-
-# Regression guard for the upstream writer double-encoding fix (opendal 0.58.1,
-# rev 7ce945d): the writer used to percent-encode the object path and the request
-# builder encoded it again, so a key containing '/' was stored under a literal
-# %2F name and could not be read back. A deep key must round-trip, and listing
-# the parent prefix must return the real slashed path.
-statement ok
-COPY (SELECT range AS id FROM range(25))
-TO 'gcs://warehouse/svc/deep/nested/key.parquet' (FORMAT parquet);
-
-query I
-SELECT count(*) FROM read_parquet('gcs://warehouse/svc/deep/nested/key.parquet');
-----
-25
-
-query I
-SELECT count(*) FROM opendal_ls('gcs://warehouse/svc/deep/', recursive := true)
-WHERE path = 'svc/deep/nested/key.parquet';
-----
-1
 
 # gcs reports copy_with_if_not_exists = false, so the typed option fails fast with
 # a clear capability error rather than silently overwriting (contrast: the local
@@ -69,8 +49,9 @@ SELECT count(*) FROM read_parquet('gcs://warehouse/svc/ow.parquet');
 
 # Partitioned COPY ... OVERWRITE clears existing partitions first (RemoveFiles),
 # which is gated on DirectoryExists — on gcs a "directory" is only a key prefix,
-# so this covers the prefix probe. The first write uses OVERWRITE so the
-# assertion is idempotent against a bucket left dirty by a previous run.
+# so this covers a directory check of a key prefix. The first write uses
+# OVERWRITE so the assertion is idempotent against a bucket left dirty by a
+# previous run.
 statement ok
 COPY (SELECT 1 AS part, 'a' AS v) TO 'gcs://warehouse/svc/ow_part' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
 

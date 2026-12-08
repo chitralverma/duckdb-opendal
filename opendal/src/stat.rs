@@ -4,9 +4,6 @@
 //! `GetFileSize` / `GetLastModifiedTime` / `GetFileType`.
 
 use std::ffi::c_char;
-use std::future::IntoFuture;
-
-use futures::StreamExt;
 
 use crate::capability::require;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
@@ -104,9 +101,8 @@ pub unsafe extern "C" fn od_stat(
 /// Check whether `path` names a directory. Returns 1 if it does, 0 if not, -1 on
 /// error (with `*err` populated).
 ///
-/// On object stores a directory is a key prefix, so `stat` on the bare prefix is
-/// NotFound; fall back to a one-child list probe. Workaround for
-/// apache/opendal#6761; simplify to a single stat once that lands.
+/// Without OpenDAL directory stat (`http`), stat `path` as given: an `http` stat
+/// of `path/` returns a directory for a 404 or 403 answer.
 ///
 /// # Safety
 /// - `op` must be a live handle from `od_operator_new`.
@@ -136,43 +132,16 @@ pub unsafe extern "C" fn od_dir_exists(
             }
         };
 
-        // stat resolves real directory markers (local fs).
-        match block_on(odop.op.stat(path)) {
+        let target = if odop.op.info().hints().dir_stat() && !path.ends_with('/') {
+            format!("{path}/")
+        } else {
+            path.to_owned()
+        };
+        match block_on(odop.op.stat(&target)) {
             Ok(meta) => {
                 set_ok(err);
-                return if meta.is_dir() { 1 } else { 0 };
+                i8::from(meta.is_dir())
             }
-            Err(e) if e.kind() == opendal::ErrorKind::NotFound => {}
-            Err(e) => {
-                set_opendal_error(err, &e);
-                return -1;
-            }
-        }
-
-        // Prefix probe: a directory is a non-empty key prefix.
-        if !odop.cap.list() {
-            set_ok(err);
-            return 0;
-        }
-        let mut prefix = path.to_string();
-        if !prefix.is_empty() && !prefix.ends_with('/') {
-            prefix.push('/');
-        }
-        match block_on(odop.op.lister_with(&prefix).into_future()) {
-            Ok(mut lister) => match block_on(lister.next()) {
-                Some(Ok(_)) => {
-                    set_ok(err);
-                    1
-                }
-                Some(Err(e)) => {
-                    set_opendal_error(err, &e);
-                    -1
-                }
-                None => {
-                    set_ok(err);
-                    0
-                }
-            },
             Err(e) if e.kind() == opendal::ErrorKind::NotFound => {
                 set_ok(err);
                 0

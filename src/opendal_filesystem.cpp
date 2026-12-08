@@ -877,7 +877,6 @@ bool OpenDalFileSystem::DirectoryExists(const string &directory, optional_ptr<Fi
 	}
 	OdOperator *op = OperatorFor(scheme, auth, directory, opener);
 	OdError err = {};
-	// Prefix-aware (object stores have no real dirs); see apache/opendal#6761.
 	int8_t exists = od_dir_exists(op, rel.c_str(), &err);
 	ThrowIfError(err, "opendal: dir_exists: " + directory);
 	return exists == 1;
