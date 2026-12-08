@@ -249,12 +249,12 @@ your value when it would conflict.
 
 ### `timeout_config`
 
-| Key                 | Default                | Meaning                                                                 |
-| ------------------- | ---------------------- | ----------------------------------------------------------------------- |
-| `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                       |
-| `operation_timeout` | `30s`                  | Limit for each attempt of a stat, rename or directory creation          |
-| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, delete or copy |
-| `list_timeout`      | `io_timeout`           | Limit for each attempt to get the next entry of a listing               |
+| Key                 | Default                | Meaning                                                                         |
+| ------------------- | ---------------------- | ------------------------------------------------------------------------------- |
+| `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                               |
+| `operation_timeout` | `30s`                  | Limit for each attempt of a stat, directory check, rename or directory creation |
+| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, delete or copy         |
+| `list_timeout`      | `io_timeout`           | Limit for each attempt to get the next entry of a listing                       |
 
 `io_timeout` limits a whole call, not each wait for data, and parallel reads
 and writes share the link. On a slow link, raise `io_timeout`, or set smaller
