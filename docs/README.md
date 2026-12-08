@@ -10,8 +10,8 @@ tour, start with the [README](../README.md).
 | [Services](services/README.md)        | Connect to a storage service — one page per scheme, each with a working `CREATE SECRET`.             |
 | [Configuration](configuration.md)     | Understand secrets and scopes, set global defaults, tune concurrency, retries, timeouts and hedging. |
 | [Caching](caching.md)                 | Speed up repeated reads, or add a persistent on-disk cache.                                          |
-| [Table functions](table-functions.md) | List, stat, measure or copy objects from SQL.                                                        |
-| [Coexistence](coexistence.md)         | Use `opendal` with `httpfs`, `azure` or DuckDB core on the same storage.                             |
+| [Table functions](table-functions.md) | List, stat, measure or copy objects, or write a [glob](table-functions.md#glob-patterns).            |
+| [Coexistence](coexistence.md)         | Use `opendal` with `httpfs`, `azure` or DuckDB core, and see how they differ.                        |
 
 ## Quick orientation
 

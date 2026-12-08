@@ -106,7 +106,7 @@ if(APPLE)
 elseif(UNIX)
   set(RUST_SYSTEM_LIBS pthread dl m)
 elseif(WIN32)
-  set(RUST_SYSTEM_LIBS ntdll bcrypt userenv ws2_32)
+  set(RUST_SYSTEM_LIBS ntdll bcrypt userenv ws2_32 crypt32)
 endif()
 
 # Link Rust library and platform-specific libs

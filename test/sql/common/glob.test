@@ -96,3 +96,101 @@ query I
 SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**/*.parquet');
 ----
 2
+
+# ── Brace alternatives and malformed patterns ───────────────────────────────
+# A pattern whose only wildcard is a brace must reach the glob, through both
+# glob() and a read_* function.
+statement ok
+COPY (SELECT range AS id FROM range(2)) TO '{OPENDAL_BASE}/glob/brace/a.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS id FROM range(3)) TO '{OPENDAL_BASE}/glob/brace/b.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS id FROM range(5)) TO '{OPENDAL_BASE}/glob/brace/c.parquet' (FORMAT parquet);
+
+query I
+SELECT string_agg(regexp_replace(file, '.*/', ''), ',' ORDER BY file)
+FROM glob('{OPENDAL_BASE}/glob/brace/{a,b}.parquet');
+----
+a.parquet,b.parquet
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/brace/{a,b}.parquet');
+----
+5
+
+# A percent-encoded wildcard keeps a path without wildcards literal.
+statement ok
+COPY (SELECT range AS id FROM range(4)) TO '{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+4
+
+query I
+SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+1
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+1
+
+# After the first wildcard, a percent-encoded character stays literal.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/*/r%5B1%5D.parquet');
+----
+4
+
+# A glob() result reads back as the same file.
+statement ok
+SET VARIABLE literal_files = (SELECT list(file) FROM glob('{OPENDAL_BASE}/glob/literal/*.parquet'));
+
+query I
+SELECT count(*) FROM read_parquet(getvariable('literal_files'));
+----
+4
+
+query I
+SELECT count(*) FROM opendal_copy('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet', '{OPENDAL_BASE}/glob_copied/r%5B1%5D.parquet');
+----
+1
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob_copied/r%5B1%5D.parquet');
+----
+4
+
+# A set that starts with `^` is negated.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree/part=[^0]/*.parquet');
+----
+40
+
+# Matching is case-sensitive.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/tree/PART=*/*.parquet');
+----
+0
+
+# glob() returns files only, so a pattern that matches only directories
+# returns nothing.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/tree/*/');
+----
+0
+
+# A directory without a wildcard reads every file below it.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree');
+----
+60
+
+# A malformed pattern fails before any listing, with the reason.
+statement error
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**.parquet');
+----
+invalid glob pattern: `**` must occupy a whole glob path component

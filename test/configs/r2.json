@@ -4,6 +4,8 @@
   "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
   "test_env": [
     { "env_name": "OPENDAL_BASE", "env_value": "r2://warehouse/odfs-r2" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "r2" },
+    { "env_name": "OPENDAL_COUNTED_BASE", "env_value": "r2://warehouse/counted" },
     { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "r2://warehouse/external" },
     { "env_name": "OPENDAL_R2_ENDPOINT", "env_value": "http://127.0.0.1:19120/cdn-cgi/local/r2/s3" },
     { "env_name": "OPENDAL_R2_ACCESS_KEY_ID", "env_value": "r2-test-access-key" },

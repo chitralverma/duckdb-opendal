@@ -79,11 +79,11 @@ pub unsafe extern "C" fn od_writer_open(
             return std::ptr::null_mut();
         }
         let odop = &*op;
-        if let Err((code, msg)) = require(&odop.scheme, odop.cap.write, "write") {
+        if let Err((code, msg)) = require(&odop.scheme, odop.cap.write(), "write") {
             set_error(err, code, msg);
             return std::ptr::null_mut();
         }
-        if if_not_exists != 0 && !odop.cap.write_with_if_not_exists {
+        if if_not_exists != 0 && !odop.cap.write_with_if_not_exists() {
             set_error(
                 err,
                 OdErrorCode::Unsupported,

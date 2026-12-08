@@ -259,7 +259,9 @@ mod tests {
         Operator::new(
             opendal::services::S3::default()
                 .bucket("bucket")
-                .region("us-east-1"),
+                .region("us-east-1")
+                .access_key_id("key")
+                .secret_access_key("secret"),
         )
         .unwrap()
     }
@@ -320,10 +322,14 @@ mod tests {
     }
 
     fn documented_defaults(section: Section) -> AppliedOptions {
-        documented_rows(section)
+        let rows: AppliedOptions = documented_rows(section)
             .into_iter()
             .filter(|row| row[0] != ENABLED)
             .map(|row| (row[0].clone(), row[1].clone()))
+            .collect();
+        let value_of = |key: &str| rows.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+        rows.iter()
+            .map(|(key, default)| (key.clone(), value_of(default).unwrap_or(default).clone()))
             .collect()
     }
 
@@ -506,19 +512,20 @@ mod tests {
     fn hedge_comes_first_with_the_documented_defaults() {
         let applied = sections(s3(), &[("hedge.enabled", "true")]).unwrap();
         assert_eq!(names(&applied), ["hedge", "timeout", "io", "retry"]);
-        let documented = documented_defaults(hedge::SECTION);
-        let value_of = |key: &str| documented.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-        let expected: AppliedOptions = documented
-            .iter()
-            .map(|(key, default)| (key.clone(), value_of(default).unwrap_or(default).clone()))
-            .collect();
-        assert_eq!(options_of(&applied, hedge::SECTION), &expected);
+        assert_eq!(
+            options_of(&applied, hedge::SECTION),
+            &documented_defaults(hedge::SECTION)
+        );
     }
 
-    pub(super) fn empty_ok() -> http::Response<HttpBody> {
+    pub(super) fn ok(body: Buffer) -> http::Response<HttpBody> {
+        let length = body.len();
         http::Response::builder()
-            .header(http::header::CONTENT_LENGTH, 0)
-            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+            .header(http::header::CONTENT_LENGTH, length)
+            .body(HttpBody::new(
+                futures::stream::iter([Ok(body)]),
+                Some(length as u64),
+            ))
             .unwrap()
     }
 
@@ -535,7 +542,7 @@ mod tests {
                 let _ = self.held.send(());
                 futures::future::pending::<()>().await;
             }
-            Ok(empty_ok())
+            Ok(ok(Buffer::new()))
         }
     }
 
@@ -568,6 +575,42 @@ mod tests {
             .expect("stat must time out, not wait for the slot")
             .expect_err("stat must fail");
         assert!(error.to_string().contains("timeout"), "{error}");
+    }
+
+    /// Answers each request with an empty S3 listing after 200ms.
+    struct SlowListing;
+
+    impl HttpTransport for SlowListing {
+        async fn fetch(
+            &self,
+            _: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Ok(ok(Buffer::from(
+                "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+            )))
+        }
+    }
+
+    fn list_slowly(options: &[(&str, &str)]) -> opendal::Result<Vec<opendal::Entry>> {
+        let context =
+            OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
+        let options = [&[("retry.enabled", "false")], options].concat();
+        let config = parse(&options).unwrap();
+        let op = config.apply_layers(s3().with_context(context)).op;
+        crate::runtime::block_on(op.list("dir/"))
+    }
+
+    #[test]
+    fn list_timeout_replaces_io_timeout_for_a_listing() {
+        let error = list_slowly(&[("timeout.io_timeout", "50ms")])
+            .expect_err("io_timeout did not end a listing");
+        assert!(error.to_string().contains("timeout"), "{error}");
+        list_slowly(&[
+            ("timeout.io_timeout", "50ms"),
+            ("timeout.list_timeout", "10s"),
+        ])
+        .expect("io_timeout ended a listing with list_timeout set");
     }
 
     #[test]
@@ -659,6 +702,7 @@ mod tests {
         for key in [
             "timeout.operation_timeout",
             "timeout.io_timeout",
+            "timeout.list_timeout",
             "retry.min_delay",
             "retry.max_delay",
             "hedge.delay",

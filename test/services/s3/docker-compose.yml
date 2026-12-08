@@ -41,6 +41,7 @@ services:
         mc alias set local http://minio:9000 minioadmin minioadmin
         mc mb --ignore-existing local/warehouse
         mc mb --ignore-existing local/vault
+        mc mb --ignore-existing --with-versioning local/versioned
         # Upload external-read fixtures (written by mc, not opendal) if present.
         if [ -d /fixtures ] && [ -n "$$(ls -A /fixtures 2>/dev/null)" ]; then
           mc cp --recursive /fixtures/ local/warehouse/external/

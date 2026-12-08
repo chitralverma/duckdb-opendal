@@ -31,7 +31,7 @@ pub unsafe extern "C" fn od_create_dir(
             Some(s) => s,
             None => return Err(MutErr::Invalid("path is null or not UTF-8".into())),
         };
-        guard(&o.scheme, o.cap.create_dir, "create_dir")?;
+        guard(&o.scheme, o.cap.create_dir(), "create_dir")?;
         // OpenDAL requires a trailing slash to denote a directory.
         let p = if p.ends_with('/') {
             p.to_string()
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn od_remove(
             None => return Err(MutErr::Invalid("path is null or not UTF-8".into())),
         };
         let cap = o.cap;
-        guard(&o.scheme, cap.delete, "delete")?;
+        guard(&o.scheme, cap.delete(), "delete")?;
         if recursive != 0 {
             // Recursion is provided by OpenDAL's raw layer even when a service
             // does not advertise `delete_with_recursive`, so we guard only
@@ -90,7 +90,7 @@ pub unsafe extern "C" fn od_remove_many(
     err: *mut OdError,
 ) -> i32 {
     run(op, err, |o| {
-        guard(&o.scheme, o.cap.delete, "delete")?;
+        guard(&o.scheme, o.cap.delete(), "delete")?;
         if len == 0 {
             return Ok(());
         }
@@ -130,7 +130,7 @@ pub unsafe extern "C" fn od_rename(
             Some(s) => s,
             None => return Err(MutErr::Invalid("to is null or not UTF-8".into())),
         };
-        guard(&o.scheme, o.cap.rename, "rename")?;
+        guard(&o.scheme, o.cap.rename(), "rename")?;
         block_on(o.op.rename(f, t)).map_err(MutErr::Opendal)
     })
 }
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn od_copy(
             Some(s) => s,
             None => return Err(MutErr::Invalid("to is null or not UTF-8".into())),
         };
-        guard(&o.scheme, o.cap.copy, "copy")?;
+        guard(&o.scheme, o.cap.copy(), "copy")?;
         block_on(o.op.copy(f, t))
             .map(|_meta| ())
             .map_err(MutErr::Opendal)

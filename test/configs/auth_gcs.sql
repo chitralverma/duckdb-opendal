@@ -37,3 +37,15 @@ CREATE SECRET gcs_cached (
     },
     cache_config MAP{'memory_size': '64 MiB'}
 );
+
+-- test/sql/common/glob_requests.test counts the requests of a glob through the
+-- counting proxy.
+CREATE SECRET gcs_counted (
+    TYPE gcs, SCOPE '{OPENDAL_COUNTED_BASE}',
+    config MAP{
+        'endpoint': '{OPENDAL_PROXY}',
+        'skip_signature': 'true',
+        'disable_config_load': 'true',
+        'disable_vm_metadata': 'true'
+    }
+);

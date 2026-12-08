@@ -27,3 +27,14 @@ CREATE SECRET azblob_cached (
     },
     cache_config MAP{'memory_size': '64 MiB'}
 );
+
+-- test/sql/common/glob_requests.test counts the requests of a glob through the
+-- counting proxy.
+CREATE SECRET azblob_counted (
+    TYPE azblob, SCOPE '{OPENDAL_COUNTED_BASE}',
+    config MAP{
+        'endpoint': '{OPENDAL_PROXY}/{OPENDAL_AZBLOB_ACCOUNT_NAME}',
+        'account_name': '{OPENDAL_AZBLOB_ACCOUNT_NAME}',
+        'account_key': '{OPENDAL_AZBLOB_ACCOUNT_KEY}'
+    }
+);

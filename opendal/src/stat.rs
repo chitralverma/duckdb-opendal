@@ -66,7 +66,7 @@ pub unsafe extern "C" fn od_stat(
         }
         *out_meta = OdMetadata::empty();
         let odop = &*op;
-        if let Err((code, msg)) = require(&odop.scheme, odop.cap.stat, "stat") {
+        if let Err((code, msg)) = require(&odop.scheme, odop.cap.stat(), "stat") {
             set_error(err, code, msg);
             return;
         }
@@ -124,7 +124,7 @@ pub unsafe extern "C" fn od_dir_exists(
             return -1;
         }
         let odop = &*op;
-        if let Err((code, msg)) = require(&odop.scheme, odop.cap.stat, "stat") {
+        if let Err((code, msg)) = require(&odop.scheme, odop.cap.stat(), "stat") {
             set_error(err, code, msg);
             return -1;
         }
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn od_dir_exists(
         }
 
         // Prefix probe: a directory is a non-empty key prefix.
-        if !odop.cap.list {
+        if !odop.cap.list() {
             set_ok(err);
             return 0;
         }
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn od_exists(
             return -1;
         }
         let odop = &*op;
-        if let Err((code, msg)) = require(&odop.scheme, odop.cap.stat, "stat") {
+        if let Err((code, msg)) = require(&odop.scheme, odop.cap.stat(), "stat") {
             set_error(err, code, msg);
             return -1;
         }

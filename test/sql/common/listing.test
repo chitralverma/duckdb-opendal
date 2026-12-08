@@ -25,6 +25,12 @@ SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/') WHERE metadata.m
 ----
 3
 
+# A path with an empty component lists the same directory, without its own entry.
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing//tree/');
+----
+3
+
 # opendal_ls (recursive) sees the leaf parquet files (one per partition).
 query I
 SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/', recursive := true) WHERE metadata.mode = 'file';
@@ -43,12 +49,37 @@ FROM opendal_stat('{OPENDAL_BASE}/listing/single.parquet');
 ----
 single.parquet	true
 
+# opendal_ls of a file path returns the file.
+query T
+SELECT name FROM opendal_ls('{OPENDAL_BASE}/listing/single.parquet');
+----
+single.parquet
+
 # opendal_ls in glob mode matches full paths and returns file entries.
 query I
 SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/**/*.parquet')
 WHERE metadata.mode = 'file';
 ----
 3
+
+# In glob mode, opendal_ls returns each file and directory that matches.
+query TI
+SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)
+FROM opendal_ls('{OPENDAL_BASE}/listing/tree/*');
+----
+directory	3
+
+query TI
+SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)
+FROM opendal_ls('{OPENDAL_BASE}/listing/tree/**');
+----
+directory,file	6
+
+query TI
+SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)
+FROM opendal_ls('{OPENDAL_BASE}/listing/tree/*/');
+----
+directory	3
 
 # opendal_du rolls up recursively by immediate parent prefix.
 query I

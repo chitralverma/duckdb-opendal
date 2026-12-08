@@ -15,7 +15,7 @@ mod capability;
 mod config;
 mod error;
 mod ffi;
-mod lister;
+mod glob;
 mod mutate;
 mod operator;
 mod reader;
@@ -31,7 +31,6 @@ pub use capability::{
     od_operator_supports, OdCapability, OdCapabilityList,
 };
 pub use error::{OdError, OdErrorCode};
-pub use lister::{od_list, od_list_entry, od_list_free, od_list_len, OdEntry, OdEntryList};
 pub use mutate::{od_copy, od_create_dir, od_remove, od_rename};
 pub use operator::{
     od_operator_cached, od_operator_free, od_operator_new, od_operator_root,
@@ -56,14 +55,33 @@ pub use writer::{
 use std::ffi::{c_char, CString};
 use std::panic::catch_unwind;
 
-const URL_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
-    .add(b' ')
-    .add(b'"')
-    .add(b'#')
-    .add(b'%')
-    .add(b'?');
+const fn add_bytes(
+    mut set: percent_encoding::AsciiSet,
+    bytes: &[u8],
+) -> percent_encoding::AsciiSet {
+    let mut index = 0;
+    while index < bytes.len() {
+        set = set.add(bytes[index]);
+        index += 1;
+    }
+    set
+}
+
+const URL_PATH_ENCODE_SET: &percent_encoding::AsciiSet = &add_bytes(
+    percent_encoding::CONTROLS
+        .add(b' ')
+        .add(b'"')
+        .add(b'#')
+        .add(b'%')
+        .add(b'\\'),
+    &crate::glob::GLOB_WILDCARDS,
+);
 
 /// Resolve a public URL into registered scheme, authority, and operation path.
+///
+/// When `out_pattern` is not null, it gets the path as a glob pattern, with a `\`
+/// before each percent-decoded ASCII character, or null when the URL path has
+/// no wildcard.
 ///
 /// # Safety
 /// `url` must be a valid C string; `out`/`err` must be null or writable.
@@ -73,6 +91,7 @@ pub unsafe extern "C" fn od_url_resolve(
     out_scheme: *mut *mut c_char,
     out_authority: *mut *mut c_char,
     out_path: *mut *mut c_char,
+    out_pattern: *mut *mut c_char,
     err: *mut OdError,
 ) -> i32 {
     crate::ffi::ffi_guard!(err, -1, "od_url_resolve", {
@@ -83,11 +102,18 @@ pub unsafe extern "C" fn od_url_resolve(
         *out_scheme = std::ptr::null_mut();
         *out_authority = std::ptr::null_mut();
         *out_path = std::ptr::null_mut();
-        match crate::uri::resolve(url) {
-            Ok((scheme, authority, path)) => {
+        let want_pattern = !out_pattern.is_null();
+        if want_pattern {
+            *out_pattern = std::ptr::null_mut();
+        }
+        match crate::uri::resolve(url, want_pattern) {
+            Ok((scheme, authority, path, pattern)) => {
                 *out_scheme = scheme.into_raw();
                 *out_authority = authority.into_raw();
                 *out_path = path.into_raw();
+                if let Some(pattern) = pattern {
+                    *out_pattern = pattern.into_raw();
+                }
                 crate::error::set_ok(err);
                 0
             }
@@ -99,20 +125,8 @@ pub unsafe extern "C" fn od_url_resolve(
     })
 }
 
-/// Match an OpenDAL-relative path against the extension's full-path glob syntax.
-///
-/// # Safety
-/// `pattern` and `path` must be valid C strings.
-#[no_mangle]
-pub unsafe extern "C" fn od_glob_match(pattern: *const c_char, path: *const c_char) -> u8 {
-    catch_unwind(|| {
-        let pattern = crate::ffi::cstr(pattern)?;
-        let path = crate::ffi::cstr(path)?;
-        Some(crate::table::glob_matches(pattern.as_bytes(), path.as_bytes()) as u8)
-    })
-    .ok()
-    .flatten()
-    .unwrap_or(0)
+fn encode_name(name: &str) -> String {
+    percent_encoding::utf8_percent_encode(name, URL_PATH_ENCODE_SET).to_string()
 }
 
 /// Build a public URL from resolved scheme/authority and operation path.
@@ -133,14 +147,29 @@ pub unsafe extern "C" fn od_url_build(
         let path = crate::ffi::cstr(path)?;
         let encoded = path
             .split('/')
-            .map(|segment| {
-                percent_encoding::utf8_percent_encode(segment, URL_PATH_ENCODE_SET).to_string()
-            })
+            .map(encode_name)
             .collect::<Vec<_>>()
             .join("/");
         CString::new(format!("{scheme}://{authority}/{encoded}"))
             .ok()
             .map(CString::into_raw)
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Percent-encode one path component the way [`od_url_build`] does.
+///
+/// # Safety
+///
+/// `name` must be a valid, non-null, NUL-terminated C string. The returned
+/// pointer must be freed with [`od_string_free`].
+#[no_mangle]
+pub unsafe extern "C" fn od_url_encode_name(name: *const c_char) -> *mut c_char {
+    catch_unwind(|| {
+        let name = crate::ffi::cstr(name)?;
+        CString::new(encode_name(name)).ok().map(CString::into_raw)
     })
     .ok()
     .flatten()
@@ -174,7 +203,7 @@ pub unsafe extern "C" fn od_init(worker_threads: usize, err: *mut OdError) -> i3
         crate::runtime::configure(worker_threads);
         match INIT.get_or_init(|| {
             opendal::init_default_registry();
-            opendal::Executor::install_default(opendal::executors::TokioExecutor::default());
+            opendal::Executor::install_default(opendal_executor_tokio::TokioExecutor::default());
             // Another extension may already have installed a process provider.
             if rustls::crypto::CryptoProvider::get_default().is_none()
                 && rustls::crypto::ring::default_provider()
@@ -272,6 +301,53 @@ mod tests {
     }
 
     #[test]
+    fn url_resolve_accepts_a_null_pattern_output() {
+        let url = CString::new("memory:///a/*.parquet").unwrap();
+        let (mut scheme, mut authority, mut path) = (
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        let mut err = OdError::ok();
+        let status = unsafe {
+            od_url_resolve(
+                url.as_ptr(),
+                &mut scheme,
+                &mut authority,
+                &mut path,
+                std::ptr::null_mut(),
+                &mut err,
+            )
+        };
+        assert_eq!(status, 0);
+        assert_eq!(unsafe { CStr::from_ptr(path) }.to_str(), Ok("a/*.parquet"));
+        unsafe {
+            od_string_free(scheme);
+            od_string_free(authority);
+            od_string_free(path);
+        }
+    }
+
+    #[test]
+    fn built_urls_resolve_to_the_same_path() {
+        let path = r"a b/p%41/h#x/q?/s*/r[1]/b{c}/back\slash";
+        let (scheme, authority, path_c) = (
+            CString::new("memory").unwrap(),
+            CString::new("").unwrap(),
+            CString::new(path).unwrap(),
+        );
+        let url = unsafe { od_url_build(scheme.as_ptr(), authority.as_ptr(), path_c.as_ptr()) };
+        assert!(!url.is_null());
+        let resolved = unsafe { crate::uri::resolve(url, true) };
+        unsafe { od_string_free(url) };
+        let Ok((_, _, resolved_path, pattern)) = resolved else {
+            panic!("a built URL did not resolve");
+        };
+        assert_eq!(resolved_path.to_str(), Ok(path));
+        assert!(pattern.is_none());
+    }
+
+    #[test]
     fn memory_operator_write_stat_read() {
         // Build a memory operator, write via the async API on the runtime, then
         // exercise the FFI stat + reader paths end to end.
@@ -337,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_list_and_exists() {
+    fn memory_exists_and_dir_exists() {
         let scheme = CString::new("memory").unwrap();
         let mut err = OdError::ok();
         let op = unsafe {
@@ -381,34 +457,6 @@ mod tests {
             0
         );
 
-        // list a/ recursively
-        let dir = CString::new("a/").unwrap();
-        let mut lerr = OdError::ok();
-        let list = unsafe { od_list(op, dir.as_ptr(), 1, &mut lerr) };
-        assert!(!list.is_null());
-        let n = unsafe { od_list_len(list) };
-        // Expect our two files (dir markers may or may not appear depending on service).
-        let mut files = 0;
-        for i in 0..n {
-            let mut ent = OdEntry {
-                path: std::ptr::null(),
-                name: std::ptr::null(),
-                etag: std::ptr::null(),
-                content_length: 0,
-                last_modified_ms: 0,
-                is_dir: 0,
-            };
-            let mut err = OdError::ok();
-            assert_eq!(unsafe { od_list_entry(list, i, &mut ent, &mut err) }, 1);
-            if ent.is_dir == 0 {
-                files += 1;
-                let name = unsafe { CStr::from_ptr(ent.name) }.to_str().unwrap();
-                assert!(name == "one.txt" || name == "two.txt");
-            }
-        }
-        assert_eq!(files, 2);
-
-        unsafe { od_list_free(list) };
         unsafe { od_operator_free(op) };
     }
 
@@ -710,7 +758,11 @@ mod tests {
         let expected: Vec<(&str, Vec<(&str, &str)>)> = vec![
             (
                 "timeout",
-                vec![("operation_timeout", "30s"), ("io_timeout", "15s")],
+                vec![
+                    ("operation_timeout", "30s"),
+                    ("io_timeout", "15s"),
+                    ("list_timeout", "15s"),
+                ],
             ),
             (
                 "io",
