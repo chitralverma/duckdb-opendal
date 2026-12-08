@@ -4,9 +4,12 @@ use std::fmt::Display;
 
 use opendal::Operator;
 
+use crate::metrics::{Metrics, MetricsLayer};
+
 mod cache;
 mod hedge;
 mod io;
+mod metrics;
 mod retry;
 mod timeout;
 mod value;
@@ -36,12 +39,13 @@ impl Section {
     }
 }
 
-pub(crate) const SECTIONS: [Section; 5] = [
+pub(crate) const SECTIONS: [Section; 6] = [
     io::SECTION,
     retry::SECTION,
     timeout::SECTION,
     hedge::SECTION,
     cache::SECTION,
+    metrics::SECTION,
 ];
 
 fn split_option(option: &str) -> Option<(Section, &str)> {
@@ -112,6 +116,7 @@ pub(crate) struct OperatorConfig {
     timeout: Toggle<timeout::TimeoutConfig>,
     hedge: Toggle<hedge::HedgeConfig>,
     cache: Toggle<cache::CacheConfig>,
+    metrics: Toggle<metrics::MetricsConfig>,
     cache_folder: String,
 }
 
@@ -165,11 +170,17 @@ impl OperatorConfig {
                 take(cache::SECTION),
                 cache::CacheConfig::parse,
             )?,
+            metrics: Toggle::parse(
+                metrics::SECTION,
+                take(metrics::SECTION),
+                metrics::MetricsConfig::parse,
+            )?,
             cache_folder,
         })
     }
 
-    pub(crate) fn apply_layers(&self, mut op: Operator) -> AppliedConfig {
+    /// `metrics` gets the operator's values when its metrics are on.
+    pub(crate) fn apply_layers(&self, mut op: Operator, metrics: &Metrics) -> AppliedConfig {
         let service = op.info().scheme();
         let remote = io::is_remote(service);
         let mut sections = Vec::new();
@@ -179,6 +190,7 @@ impl OperatorConfig {
                 options,
             })
         };
+        let metrics = self.metrics.active(true).map(|_| metrics.clone());
         // Hedge inside timeout: the deadline of an attempt covers its hedges.
         if let Some(config) = self.hedge.active(false) {
             let mut options = Options::default();
@@ -198,7 +210,7 @@ impl OperatorConfig {
         applied(io::SECTION, options);
         if let Some(config) = self.retry.active(remote) {
             let mut options = Options::default();
-            op = config.apply(op, &mut options);
+            op = config.apply(op, metrics.clone(), &mut options);
             applied(retry::SECTION, options);
         }
         let (cache, warning) = match self.cache.active(false) {
@@ -215,6 +227,12 @@ impl OperatorConfig {
             }
             None => (None, None),
         };
+        // Outermost: operation values include cache hits, and HTTP values
+        // include every request of the inner sections.
+        if let Some(metrics) = metrics {
+            op = op.layer(MetricsLayer::new(metrics));
+            applied(metrics::SECTION, Options::default());
+        }
         AppliedConfig {
             op,
             io,
@@ -227,12 +245,14 @@ impl OperatorConfig {
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
 
     use super::*;
+    use crate::metrics::{Labels, OdMetricsStore};
     use human_units::iec::Prefix;
     use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext};
     use value::unknown;
@@ -255,6 +275,10 @@ mod tests {
         Operator::new(opendal::services::Memory::default()).unwrap()
     }
 
+    fn metrics() -> Metrics {
+        OdMetricsStore::default().metrics(&Labels::default())
+    }
+
     fn s3() -> Operator {
         Operator::new(
             opendal::services::S3::default()
@@ -272,7 +296,7 @@ mod tests {
     ) -> Result<Vec<(String, AppliedOptions)>, String> {
         let config = parse(options)?;
         Ok(config
-            .apply_layers(op)
+            .apply_layers(op, &metrics())
             .sections
             .into_iter()
             .map(|section| {
@@ -391,7 +415,7 @@ mod tests {
     #[test]
     fn remote_services_get_the_documented_retry_and_timeout() {
         let applied = sections(s3(), &[]).unwrap();
-        assert_eq!(names(&applied), ["timeout", "io", "retry"]);
+        assert_eq!(names(&applied), ["timeout", "io", "retry", "metrics"]);
         for section in [retry::SECTION, timeout::SECTION] {
             assert_eq!(
                 options_of(&applied, section),
@@ -411,7 +435,11 @@ mod tests {
             Operator::from_uri("file:///tmp").unwrap(),
         ] {
             let scheme = op.info().scheme();
-            assert_eq!(names(&sections(op, &[]).unwrap()), ["io"], "{scheme}");
+            assert_eq!(
+                names(&sections(op, &[]).unwrap()),
+                ["io", "metrics"],
+                "{scheme}"
+            );
         }
     }
 
@@ -421,7 +449,36 @@ mod tests {
             s3(),
             &[("retry.enabled", "false"), ("timeout.enabled", "false")],
         );
-        assert_eq!(names(&applied.unwrap()), ["io"]);
+        assert_eq!(names(&applied.unwrap()), ["io", "metrics"]);
+    }
+
+    #[test]
+    fn local_services_have_operation_metrics_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = opendal::services::Fs::default().root(dir.path().to_str().unwrap());
+        for op in [memory(), Operator::new(fs).unwrap()] {
+            let scheme = op.info().scheme();
+            let store = OdMetricsStore::default();
+            let metrics = store.metrics(&Labels::default());
+            let op = parse(&[]).unwrap().apply_layers(op, &metrics).op;
+            crate::runtime::block_on(async {
+                op.write("a", "data").await?;
+                op.read("a").await?;
+                op.stat("a").await
+            })
+            .unwrap();
+            let names = store.metric_names();
+            assert!(names.contains(&"operation_duration_seconds"), "{scheme}");
+            assert!(
+                names.iter().all(|name| name.starts_with("operation_")),
+                "{scheme}: {names:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn enabled_false_turns_off_metrics() {
+        assert_eq!(applied(&[("metrics.enabled", "false")]).unwrap(), ["io"]);
     }
 
     #[test]
@@ -447,12 +504,12 @@ mod tests {
         .is_err());
     }
 
-    fn assert_stat_times_out_after(options: &[(&str, &str)], connections: usize) {
-        crate::tests::init();
+    /// Accepts connections on a local port and sends each to the channel,
+    /// which keeps it open.
+    fn listen() -> (String, mpsc::Receiver<std::io::Result<TcpStream>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let (accepted, opened) = mpsc::channel();
-        // Keeps each connection open in the channel and never answers.
         thread::spawn(move || {
             for stream in listener.incoming() {
                 if accepted.send(stream).is_err() {
@@ -460,9 +517,17 @@ mod tests {
                 }
             }
         });
+        (endpoint, opened)
+    }
+
+    fn assert_stat_times_out_after(options: &[(&str, &str)], connections: usize) {
+        crate::tests::init();
+        let (endpoint, opened) = listen();
         let config = parse(options).unwrap();
         let http = opendal::services::Http::default().endpoint(&endpoint);
-        let op = config.apply_layers(Operator::new(http).unwrap()).op;
+        let op = config
+            .apply_layers(Operator::new(http).unwrap(), &metrics())
+            .op;
         let (done, stat) = mpsc::channel();
         thread::spawn(move || {
             let _ = done.send(crate::runtime::block_on(op.stat("never-answered")));
@@ -494,6 +559,74 @@ mod tests {
         assert_stat_times_out_after(&options, 3);
     }
 
+    /// Reads the head of the next request and answers with `status` and no body.
+    fn answer(opened: &mpsc::Receiver<std::io::Result<TcpStream>>, status: &str) {
+        let mut stream = opened
+            .recv_timeout(Duration::from_secs(10))
+            .expect("no request")
+            .expect("the listener failed to accept");
+        let mut head = Vec::new();
+        let mut byte = [0];
+        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+            head.push(byte[0]);
+        }
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_retried_request_is_counted() {
+        crate::tests::init();
+        let (endpoint, opened) = listen();
+        let store = OdMetricsStore::default();
+        let config = parse(&[("retry.min_delay", "10ms"), ("retry.jitter", "false")]).unwrap();
+        let http = opendal::services::Http::default().endpoint(&endpoint);
+        let metrics = store.metrics(&Labels::default());
+        let op = config
+            .apply_layers(Operator::new(http).unwrap(), &metrics)
+            .op;
+        let (done, stat) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = done.send(crate::runtime::block_on(op.stat("retried")));
+        });
+        answer(&opened, "503 Service Unavailable");
+        answer(&opened, "200 OK");
+        stat.recv_timeout(Duration::from_secs(10))
+            .expect("stat must not hang")
+            .expect("the retry must succeed");
+        assert!(opened.try_recv().is_err(), "more than one retry");
+        let total = |metric| store.total(metric, "stat");
+        assert_eq!(total("operation_retries_total").0, 1);
+        assert_eq!(total("http_status_errors_total").0, 1);
+        assert_eq!(total("http_request_duration_seconds").0, 2);
+        assert_eq!(total("operation_duration_seconds").0, 1);
+        assert_eq!(total("operation_errors_total").0, 0);
+    }
+
+    #[test]
+    fn an_http_duration_includes_the_wait_for_a_slot() {
+        let store = OdMetricsStore::default();
+        let context =
+            OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
+        let http = opendal::services::Http::default().endpoint("http://slow.invalid");
+        let config = parse(&[("io.concurrent_limit", "1"), ("retry.enabled", "false")]).unwrap();
+        let metrics = store.metrics(&Labels::default());
+        let op = config
+            .apply_layers(Operator::new(http).unwrap().with_context(context), &metrics)
+            .op;
+        let (first, second) =
+            crate::runtime::block_on(async { futures::join!(op.stat("a"), op.stat("b")) });
+        first.unwrap();
+        second.unwrap();
+        let (count, seconds) = store.total("http_request_duration_seconds", "stat");
+        assert_eq!(count, 2);
+        // 200ms for the first request, then a 200ms wait and 200ms for the second.
+        assert!(seconds >= 0.55, "{seconds}");
+    }
+
     #[test]
     fn a_slow_stat_gets_a_hedge() {
         let options = [
@@ -511,7 +644,10 @@ mod tests {
     #[test]
     fn hedge_comes_first_with_the_documented_defaults() {
         let applied = sections(s3(), &[("hedge.enabled", "true")]).unwrap();
-        assert_eq!(names(&applied), ["hedge", "timeout", "io", "retry"]);
+        assert_eq!(
+            names(&applied),
+            ["hedge", "timeout", "io", "retry", "metrics"]
+        );
         assert_eq!(
             options_of(&applied, hedge::SECTION),
             &documented_defaults(hedge::SECTION)
@@ -559,7 +695,10 @@ mod tests {
         ])
         .unwrap();
         let op = config
-            .apply_layers(Operator::new(http).unwrap().with_context(context))
+            .apply_layers(
+                Operator::new(http).unwrap().with_context(context),
+                &metrics(),
+            )
             .op;
         let reader = op.clone();
         crate::runtime::runtime().spawn(async move { reader.read("held").await });
@@ -597,7 +736,9 @@ mod tests {
             OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
         let options = [&[("retry.enabled", "false")], options].concat();
         let config = parse(&options).unwrap();
-        let op = config.apply_layers(s3().with_context(context)).op;
+        let op = config
+            .apply_layers(s3().with_context(context), &metrics())
+            .op;
         crate::runtime::block_on(op.list("dir/"))
     }
 
@@ -653,7 +794,7 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         let disk_path = file.path().to_str().unwrap();
         let config = parse(&[("cache.disk_path", disk_path)]).unwrap();
-        let applied = config.apply_layers(memory());
+        let applied = config.apply_layers(memory(), &metrics());
         assert!(applied.warning.is_some());
         assert!(applied
             .sections
@@ -666,7 +807,12 @@ mod tests {
         opendal::init_default_registry();
         let op = Operator::from_uri("file:///tmp").unwrap();
         let config = parse(&[]).unwrap();
-        assert!(config.apply_layers(op).io.read.concurrent.is_none());
+        assert!(config
+            .apply_layers(op, &metrics())
+            .io
+            .read
+            .concurrent
+            .is_none());
     }
 
     #[test]

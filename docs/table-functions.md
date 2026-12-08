@@ -3,15 +3,16 @@
 Inspect and manage storage from SQL. Every function takes URLs in the usual
 `scheme://authority/path` form and uses the same secrets as reads and writes.
 
-| Function                              | Use it to                                          |
-| ------------------------------------- | -------------------------------------------------- |
-| [`opendal_ls`](#opendal_ls)           | List a directory, or match a glob                  |
-| [`opendal_stat`](#opendal_stat)       | Get metadata for one object                        |
-| [`opendal_du`](#opendal_du)           | Total up sizes per directory                       |
-| [`opendal_copy`](#opendal_copy)       | Copy files within or across services               |
-| [`opendal_info`](#opendal_info)       | Check whether a URL is usable                      |
-| [`opendal_schemes`](#opendal_schemes) | See which services this build supports             |
-| `opendal_version()`                   | Extension and OpenDAL versions (a scalar function) |
+| Function                                              | Use it to                                          |
+| ----------------------------------------------------- | -------------------------------------------------- |
+| [`opendal_ls`](#opendal_ls)                           | List a directory, or match a glob                  |
+| [`opendal_stat`](#opendal_stat)                       | Get metadata for one object                        |
+| [`opendal_du`](#opendal_du)                           | Total up sizes per directory                       |
+| [`opendal_copy`](#opendal_copy)                       | Copy files within or across services               |
+| [`opendal_info`](#opendal_info)                       | Check whether a URL is usable                      |
+| [`opendal_schemes`](#opendal_schemes)                 | See which services this build supports             |
+| [`opendal_metrics`](observability.md#opendal_metrics) | Count operations, requests and retries             |
+| `opendal_version()`                                   | Extension and OpenDAL versions (a scalar function) |
 
 ## `opendal_ls`
 
@@ -119,7 +120,8 @@ The first thing to run when a URL misbehaves:
 `sections` shows the options in effect for the URL, after the secret merges
 over the global settings. It maps each section name, such as `retry` or `cache`,
 to that section's keys and values. `io` is always in the map. A section that is
-off is not. A key that is not in the map keeps its default from the
+off is not. `metrics` has no keys besides `enabled`, so it shows as
+`metrics={}`. A key that is not in the map keeps its default from the
 [option reference](configuration.md#option-reference), if it has one.
 
 The sections are in a fixed order, the same for every service. From the service
@@ -139,7 +141,7 @@ For example, on an `s3` URL with `opendal_retry_config` set to
 
 ```sql
 SELECT sections FROM opendal_info('s3://warehouse/data/');
--- {timeout={operation_timeout=30s, io_timeout=2m, list_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=5, factor=4, jitter=true, min_delay=100ms, max_delay=10s}}
+-- {timeout={operation_timeout=30s, io_timeout=2m, list_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=5, factor=4, jitter=true, min_delay=100ms, max_delay=10s}, metrics={}}
 ```
 
 ## `opendal_schemes`
@@ -185,12 +187,12 @@ fewer requests on a tree of many small directories.
 A malformed pattern fails before any listing, with `invalid glob pattern` and
 the reason:
 
-| Pattern                | Problem                                | Fix                                                |
-| ---------------------- | -------------------------------------- | -------------------------------------------------- |
-| `**.parquet`           | `**` is part of a longer component     | Write `**/*.parquet`                               |
-| `data/*/../a.parquet`  | `.` or `..` after the first wildcard   | Remove the component                               |
-| `part=[1`, `part={1,2` | A `[` or `{` is not closed             | Close it, or write `%5B` or `%7B` for a literal    |
-| `[z-a]`                | The range is reversed                  | Write `[a-z]`                                      |
+| Pattern                | Problem                              | Fix                                             |
+| ---------------------- | ------------------------------------ | ----------------------------------------------- |
+| `**.parquet`           | `**` is part of a longer component   | Write `**/*.parquet`                            |
+| `data/*/../a.parquet`  | `.` or `..` after the first wildcard | Remove the component                            |
+| `part=[1`, `part={1,2` | A `[` or `{` is not closed           | Close it, or write `%5B` or `%7B` for a literal |
+| `[z-a]`                | The range is reversed                | Write `[a-z]`                                   |
 
 [Differences from DuckDB's filesystems](coexistence.md#differences-from-duckdbs-filesystems)
 compares this syntax with DuckDB's.

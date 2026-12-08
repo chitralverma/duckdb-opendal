@@ -26,18 +26,19 @@ CREATE SECRET warehouse (
 );
 ```
 
-A secret has six independent sections. `config` is the service's own settings
-(see the [service guides](services/README.md)); the other five are the same for
+A secret has seven independent sections. `config` is the service's own settings
+(see the [service guides](services/README.md)); the other six are the same for
 every service:
 
-| Section          | Controls                                  |
-| ---------------- | ----------------------------------------- |
-| `config`         | Service credentials and options.          |
-| `io_config`      | Read/write concurrency and chunk sizes.   |
-| `retry_config`   | Retry attempts and backoff.               |
-| `timeout_config` | Operation and per-chunk timeouts.         |
-| `hedge_config`   | Sending a slow stat or read again.        |
-| `cache_config`   | Data caching (see [caching](caching.md)). |
+| Section          | Controls                                                                   |
+| ---------------- | -------------------------------------------------------------------------- |
+| `config`         | Service credentials and options.                                           |
+| `io_config`      | Read/write concurrency and chunk sizes.                                    |
+| `retry_config`   | Retry attempts and backoff.                                                |
+| `timeout_config` | Operation and per-chunk timeouts.                                          |
+| `hedge_config`   | Sending a slow stat or read again.                                         |
+| `cache_config`   | Data caching (see [caching](caching.md)).                                  |
+| `metrics_config` | Counts of operations and requests (see [observability](observability.md)). |
 
 ```sql
 CREATE SECRET warehouse_tuned (
@@ -56,15 +57,16 @@ CREATE SECRET warehouse_tuned (
 );
 ```
 
-All values are strings. `retry_config`, `timeout_config`, `hedge_config` and
-`cache_config` also take the key `enabled`: `true`, `false`, `1` or `0`. These
-rules apply to a section after the secret merges over the
-[global setting](#global-defaults):
+All values are strings. `retry_config`, `timeout_config`, `hedge_config`,
+`cache_config` and `metrics_config` also take the key `enabled`: `true`,
+`false`, `1` or `0`. These rules apply to a section after the secret merges
+over the [global setting](#global-defaults):
 
 - Without `enabled`, any key turns the section on. For example,
   `cache_config MAP{'memory_size': '1 GiB'}` turns the cache on.
 - `retry_config` and `timeout_config` are on by default for
   [remote services](#option-reference).
+- `metrics_config` is on by default for every service.
 - `enabled = true` alone turns the section on with its defaults.
 - `enabled = false` turns the section off. Its other keys are still checked, so
   a bad value is still an error.
@@ -88,7 +90,7 @@ SELECT scheme, secret_name, usable, message FROM opendal_info('s3://warehouse/ho
 
 ## Global defaults
 
-The five cross-service sections have matching global settings. For example:
+The six cross-service sections have matching global settings. For example:
 
 ```sql
 SET GLOBAL opendal_io_config      = MAP{'read.concurrent':'4','read.chunk_size':'8 MiB'};
@@ -96,6 +98,7 @@ SET GLOBAL opendal_retry_config   = MAP{'max_times':'5','max_delay':'30s'};
 SET GLOBAL opendal_timeout_config = MAP{'operation_timeout':'1m','io_timeout':'5m'};
 SET GLOBAL opendal_hedge_config   = MAP{'stat_delay':'500ms','operations':'stat'};
 SET GLOBAL opendal_cache_config   = MAP{'memory_size':'256 MiB','ttl':'5m'};
+SET GLOBAL opendal_metrics_config = MAP{'enabled':'false'};
 ```
 
 These settings are global only: `SET SESSION` rejects them. Clear a global with
@@ -123,11 +126,12 @@ There is no global `config`: service keys mean different things per service.
 Changing a setting or secret affects operations started afterwards; files
 already open keep the configuration they were opened with. The extension keeps
 one connection to the service for each URL authority, such as an `s3` bucket or
-an `http` host, and each distinct configuration.
+an `http` host, each secret and each distinct configuration.
 
-The `memory` service keeps separate data for each configuration. After you
-change a setting or the matching secret, `memory://` URLs do not show the data
-written before the change. Change it back, and that data is there again.
+The `memory` service keeps separate data for each secret and configuration.
+After you change a setting or the matching secret, `memory://` URLs do not show
+the data written before the change. Change it back, and that data is there
+again.
 
 `PRAGMA opendal_reset_operators` closes the kept connections, so the next use
 opens them again. Use it, for example, after credentials change outside DuckDB.
@@ -341,6 +345,14 @@ See [caching](caching.md) for the full guide.
 Smaller chunks waste less on scattered reads; larger ones mean fewer cache
 entries for long scans. Disk blocks and admission by object size are managed
 for you, so `block_size`, `min_file_size` and `max_file_size` are rejected.
+
+### `metrics_config`
+
+See [observability](observability.md) for the metrics and how to read them.
+
+| Key       | Default | Meaning                                          |
+| --------- | ------- | ------------------------------------------------ |
+| `enabled` | On      | Turn metrics on or off (see [Secrets](#secrets)) |
 
 ## Errors and validation
 

@@ -530,6 +530,97 @@ static void SchemesFunc(ClientContext &, TableFunctionInput &data, DataChunk &ou
 	output.CheckCardinality(count);
 }
 
+// ── opendal_metrics() — one row per series of this database's operators ──────
+struct MetricsBindData : public TableFunctionData {
+	OpenDalFileSystem *fs;
+};
+
+struct MetricsGlobalState : public GlobalTableFunctionState {
+	std::unique_ptr<OdMetrics, void (*)(OdMetrics *)> list {nullptr, od_metrics_free};
+	idx_t count = 0;
+	idx_t offset = 0;
+};
+
+static LogicalType MetricBucketType() {
+	return LogicalType::STRUCT({{"le", LogicalType::DOUBLE}, {"count", LogicalType::UBIGINT}});
+}
+
+static unique_ptr<FunctionData> MetricsBind(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &types,
+                                            vector<Identifier> &names) {
+	auto result = make_uniq<MetricsBindData>();
+	result->fs = input.info->Cast<OpenDalTableInfo>().fs;
+	names = {"scheme", "authority",   "secret_name", "metric", "kind", "operation", "service_operation",
+	         "error",  "status_code", "value",       "count",  "sum",  "buckets"};
+	types = {LogicalType::VARCHAR,
+	         LogicalType::VARCHAR,
+	         LogicalType::VARCHAR,
+	         LogicalType::VARCHAR,
+	         LogicalType::VARCHAR,
+	         LogicalType::VARCHAR,
+	         LogicalType::VARCHAR,
+	         LogicalType::VARCHAR,
+	         LogicalType::USMALLINT,
+	         LogicalType::BIGINT,
+	         LogicalType::UBIGINT,
+	         LogicalType::DOUBLE,
+	         LogicalType::LIST(MetricBucketType())};
+	return std::move(result);
+}
+
+static unique_ptr<GlobalTableFunctionState> MetricsInit(ClientContext &, TableFunctionInitInput &input) {
+	auto &bind = input.bind_data->Cast<MetricsBindData>();
+	auto state = make_uniq<MetricsGlobalState>();
+	OdError err = {};
+	OdMetrics *list = od_metrics(bind.fs->Metrics(), &err);
+	if (!list) {
+		ThrowIfError(err, "metrics", "");
+		throw IOException("opendal metrics: null metrics list");
+	}
+	ClearError(err);
+	state->list.reset(list);
+	state->count = od_metrics_len(list);
+	return std::move(state);
+}
+
+static Value OptionalText(const char *text) {
+	return text ? Value(text) : Value(LogicalType::VARCHAR);
+}
+
+static void MetricsFunc(ClientContext &, TableFunctionInput &data, DataChunk &output) {
+	auto &state = data.global_state->Cast<MetricsGlobalState>();
+	idx_t count = 0;
+	while (state.offset < state.count && count < STANDARD_VECTOR_SIZE) {
+		OdMetricRow row = {};
+		OdError err = {};
+		if (!od_metrics_entry(state.list.get(), state.offset++, &row, &err)) {
+			ThrowIfError(err, "metrics", "");
+			continue;
+		}
+		bool histogram = row.buckets_len > 0;
+		vector<Value> buckets;
+		for (idx_t index = 0; index < row.buckets_len; index++) {
+			buckets.push_back(Value::STRUCT({{"le", Value::DOUBLE(row.bucket_bounds[index])},
+			                                 {"count", Value::UBIGINT(row.bucket_counts[index])}}));
+		}
+		output.data[0].Append(Value(row.scheme));
+		output.data[1].Append(Value(row.authority));
+		output.data[2].Append(OptionalText(row.secret_name));
+		output.data[3].Append(Value(row.metric));
+		output.data[4].Append(Value(row.kind));
+		output.data[5].Append(Value(row.operation));
+		output.data[6].Append(OptionalText(row.service_operation));
+		output.data[7].Append(OptionalText(row.error));
+		output.data[8].Append(row.status_code ? Value::USMALLINT(row.status_code) : Value(LogicalType::USMALLINT));
+		output.data[9].Append(histogram ? Value(LogicalType::BIGINT) : Value::BIGINT(row.value));
+		output.data[10].Append(histogram ? Value::UBIGINT(row.count) : Value(LogicalType::UBIGINT));
+		output.data[11].Append(histogram ? Value::DOUBLE(row.sum) : Value(LogicalType::DOUBLE));
+		output.data[12].Append(histogram ? Value::LIST(MetricBucketType(), std::move(buckets))
+		                                 : Value(LogicalType::LIST(MetricBucketType())));
+		count++;
+	}
+	output.CheckCardinality(count);
+}
+
 // ── opendal_info(path) — descriptor: support, secret, root, capabilities, sections
 struct InfoBindData : public TableFunctionData {
 	OpenDalFileSystem *fs;
@@ -756,6 +847,13 @@ void RegisterOpenDalTableFunctions(ExtensionLoader &loader, OpenDalFileSystem *f
 	RegisterDescribed(loader, std::move(schemes), {},
 	                  "Lists the URL schemes of the OpenDAL services compiled into this build.",
 	                  "SELECT * FROM opendal_schemes()");
+
+	TableFunction metrics("opendal_metrics", {}, MetricsFunc, MetricsBind, MetricsInit);
+	metrics.function_info = info;
+	RegisterDescribed(loader, std::move(metrics), {},
+	                  "Returns the counts of operations, HTTP requests and retries that this database sent to each "
+	                  "storage service, one row per series.",
+	                  "SELECT * FROM opendal_metrics()");
 
 	TableFunction info_function("opendal_info", {LogicalType::VARCHAR}, InfoFunc, InfoBind, InfoInit);
 	info_function.function_info = info;

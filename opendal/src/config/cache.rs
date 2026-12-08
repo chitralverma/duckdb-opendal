@@ -321,7 +321,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::config::{hedge, io, retry, timeout};
+    use crate::config::{hedge, io, metrics, retry, timeout};
 
     const S3: &str = "s3://bucket";
     const CREDENTIALS: [(&str, &str); 3] = [
@@ -354,6 +354,7 @@ mod tests {
             retry::SECTION,
             timeout::SECTION,
             hedge::SECTION,
+            metrics::SECTION,
         ] {
             for key in section.keys {
                 let option = format!("{}.{key}", section.key());

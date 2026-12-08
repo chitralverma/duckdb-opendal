@@ -17,6 +17,7 @@ class OpenDalFileSystem;
 //   opendal_schemes()             — schemes compiled into this build.
 //   opendal_info(url)             — support, secret, root, capabilities and
 //                                   option sections of a URL.
+//   opendal_metrics()             — this database's operation and HTTP metrics.
 void RegisterOpenDalTableFunctions(ExtensionLoader &loader, OpenDalFileSystem *fs);
 
 } // namespace duckdb

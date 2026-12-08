@@ -1,0 +1,28 @@
+# name: test/sql/common/metrics_requests.test
+# description: The HTTP requests of a read show in opendal_metrics()
+# group: [common]
+
+#
+# {OPENDAL_CACHED_FILE} is on every HTTP tier, behind its own secret.
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_CACHED_FILE
+
+# Do not skip service (HTTP/connection) errors.
+set ignore_error_messages
+
+query I
+SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
+----
+250000
+
+query II
+SELECT count(*) FILTER (metric = 'operation_duration_seconds' AND operation = 'read') > 0,
+       count(*) FILTER (metric = 'http_request_duration_seconds' AND operation = 'read') > 0
+FROM opendal_metrics()
+WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_CACHED_FILE}'));
+----
+true	true

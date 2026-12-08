@@ -4,6 +4,8 @@ use std::time::Duration;
 use opendal::layers::RetryLayer;
 use opendal::Operator;
 
+use crate::metrics::{Metrics, RetryEvents};
+
 use super::value::{boolean, float, invalid, unknown, usize_value, HumanDuration};
 use super::{Options, Section, ENABLED};
 
@@ -96,7 +98,12 @@ impl RetryConfig {
         Ok(config)
     }
 
-    pub(crate) fn apply(&self, op: Operator, options: &mut Options) -> Operator {
+    pub(crate) fn apply(
+        &self,
+        op: Operator,
+        metrics: Option<Metrics>,
+        options: &mut Options,
+    ) -> Operator {
         options.set(MAX_TIMES, self.max_times);
         options.set(FACTOR, self.factor);
         options.set(JITTER, self.jitter);
@@ -106,7 +113,8 @@ impl RetryConfig {
             .with_max_times(self.max_times)
             .with_factor(self.factor)
             .with_min_delay(self.min_delay.get())
-            .with_max_delay(self.max_delay.get());
+            .with_max_delay(self.max_delay.get())
+            .with_notify(RetryEvents { metrics });
         if self.jitter {
             layer = layer.with_jitter();
         }

@@ -27,6 +27,7 @@ LOAD opendal;
 - **Scoped Secrets**: Configure credentials, custom endpoints, and regions with bucket/path specificity using DuckDB's native secret manager.
 - **Tuning**: Retry behavior, timeout ceilings, concurrent request limits, and data caching per secret or globally.
 - **Built-in Data Caching**: In-memory and on-disk caching of the byte ranges queries actually read, without any query changes. See [Caching](docs/caching.md).
+- **Observability**: Counts of the operations, HTTP requests, errors and retries for each service, in SQL. See [Observability](docs/observability.md).
 - **Coexistence**: Use `opendal` next to `httpfs`, `azure` and DuckDB core. See [Coexistence](docs/coexistence.md).
 
 ---

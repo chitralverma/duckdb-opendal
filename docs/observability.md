@@ -1,0 +1,181 @@
+# Observability
+
+The extension counts what it does on each storage service: the operations that
+DuckDB asks for, the HTTP requests that it sends, and its retries. Read these
+counts with `opendal_metrics()`.
+
+| Level                                                           | Question it answers                   | Where to look                                                    |
+| --------------------------------------------------------------- | ------------------------------------- | ---------------------------------------------------------------- |
+| Service: `scheme`, `authority`, `secret_name`                   | What did this database send to it?    | `opendal_metrics()`                                              |
+| Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation` and `service_operation` |
+| File                                                            | Which files did DuckDB read or write? | DuckDB's `FileSystem` log: `CALL enable_logging('FileSystem')`   |
+
+```sql
+-- Time and requests for each service and operation
+SELECT scheme, authority, metric, operation, count, round(sum, 3) AS seconds
+FROM opendal_metrics()
+WHERE metric IN ('operation_duration_seconds', 'http_request_duration_seconds')
+ORDER BY seconds DESC;
+
+-- Errors, retries and HTTP error statuses
+SELECT scheme, authority, metric, operation, error, status_code, value
+FROM opendal_metrics()
+WHERE kind = 'counter';
+```
+
+## Turn metrics on or off
+
+Metrics are on for every service. Turn them off with the key `enabled` of
+[`metrics_config`](configuration.md#metrics_config), globally or in a secret:
+
+```sql
+SET GLOBAL opendal_metrics_config = MAP{'enabled': 'false'};
+```
+
+Metrics add a little time to each operation. A query that stats and reads
+2,000 small files takes about 5% longer on `memory`. On `fs` the change is
+smaller than the noise, and on remote services the network takes much longer.
+
+## `opendal_metrics`
+
+```sql
+FROM opendal_metrics();
+```
+
+One row for each series. A series is one combination of the label columns
+`scheme` to `status_code`. A row appears when its series gets its first value.
+
+| Column              | Type                                 | Meaning                                                                          |
+| ------------------- | ------------------------------------ | -------------------------------------------------------------------------------- |
+| `scheme`            | `VARCHAR`                            | The URL's scheme, as in [`opendal_info`](table-functions.md#opendal_info)        |
+| `authority`         | `VARCHAR`                            | The URL's authority, such as an `s3` bucket or an `http` host; empty for `fs://` |
+| `secret_name`       | `VARCHAR`                            | The secret that matched the URL, or `NULL`                                       |
+| `metric`            | `VARCHAR`                            | The [metric](#metrics)                                                           |
+| `kind`              | `VARCHAR`                            | `counter`, `gauge` or `histogram`                                                |
+| `operation`         | `VARCHAR`                            | The operation, such as `read`, `write`, `stat`, `list` or `delete`               |
+| `service_operation` | `VARCHAR`                            | The request type of the service, such as `GetObject`, or `NULL`                  |
+| `error`             | `VARCHAR`                            | The error kind of an error count, such as `NotFound` or `RateLimited`, or `NULL` |
+| `status_code`       | `USMALLINT`                          | The HTTP status of `http_status_errors_total`, or `NULL`                         |
+| `value`             | `BIGINT`                             | The value of a counter or gauge                                                  |
+| `count`             | `UBIGINT`                            | The number of values in a histogram                                              |
+| `sum`               | `DOUBLE`                             | The sum of the values in a histogram                                             |
+| `buckets`           | `STRUCT(le DOUBLE, count UBIGINT)[]` | The [buckets](#histograms) of a histogram                                        |
+
+A counter only goes up. A gauge goes up and down. A histogram counts values,
+such as durations, by size.
+
+Each database has its own series. The connections and attached databases of
+one database share them. A second database in the same process, for example a
+second `duckdb.connect()` in Python, starts with no series. The series last
+until the database closes.
+
+## Metrics
+
+Operation metrics show what DuckDB asked for, including reads that the
+[data cache](caching.md) serves. Every service has them.
+
+| Metric                       | Kind      | Measures                                                                   |
+| ---------------------------- | --------- | -------------------------------------------------------------------------- |
+| `operation_executing`        | gauge     | Operations that run now                                                    |
+| `operation_duration_seconds` | histogram | The time of each operation                                                 |
+| `operation_ttfb_seconds`     | histogram | The time until a streamed read gets its first data                         |
+| `operation_bytes`            | histogram | The bytes of each read, write or copy                                      |
+| `operation_bytes_rate`       | histogram | The bytes per second of each read, write or copy                           |
+| `operation_entries`          | histogram | The entries of each listing or batch delete                                |
+| `operation_entries_rate`     | histogram | The entries per second of each listing or batch delete                     |
+| `operation_errors_total`     | counter   | Failed operations, by `error`                                              |
+| `operation_retries_total`    | counter   | [Retries](configuration.md#retry_config), by the `error` before each retry |
+
+A read streams on `fs` and `memory`. On remote services, a read streams only
+without [`read.chunk_size`](configuration.md#io_config).
+
+HTTP metrics show each request that the extension sends to the service, with
+retries, [hedges](configuration.md#hedge_config), cache fills and the parts of
+a multipart write. `fs` and `memory` send no HTTP requests, so they have no
+HTTP metrics.
+
+| Metric                           | Kind      | Measures                                                                 |
+| -------------------------------- | --------- | ------------------------------------------------------------------------ |
+| `http_executing`                 | gauge     | Requests that run now                                                    |
+| `http_request_duration_seconds`  | histogram | The time from the start of a request until its response starts to arrive |
+| `http_response_duration_seconds` | histogram | The time from the start of a response until its last byte                |
+| `http_request_bytes`             | histogram | The body bytes of each request                                           |
+| `http_request_bytes_rate`        | histogram | The body bytes per second of each request                                |
+| `http_response_bytes`            | histogram | The body bytes of each response                                          |
+| `http_response_bytes_rate`       | histogram | The body bytes per second of each response                               |
+| `http_status_errors_total`       | counter   | Responses with a 4xx or 5xx status, by `status_code`                     |
+| `http_connection_errors_total`   | counter   | Requests without a complete response, also when the extension stops one  |
+
+With [`concurrent_limit`](configuration.md#io_config), a request can wait for
+a free slot. This wait is part of `http_request_duration_seconds`, and a
+waiting request counts in `http_executing`.
+
+The extension stops a request at a [timeout](configuration.md#timeout_config),
+and stops the other requests when a hedge wins. Each stopped request counts in
+`http_connection_errors_total`.
+
+A request without an operation, such as a request for credentials, has the
+operation `unknown`.
+
+### Histograms
+
+`buckets` is a list of `{le, count}` entries. `count` is the number of values
+less than or equal to `le`, so the counts grow along the list. The last entry
+has `le = inf`, and its count equals the `count` column. The bounds depend on
+the metric:
+
+| Metrics                  | Unit               | Bounds                                                                               |
+| ------------------------ | ------------------ | ------------------------------------------------------------------------------------ |
+| `*_duration_seconds`     | seconds            | 0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60                             |
+| `operation_ttfb_seconds` | seconds            | 0.001, 0.01, 0.025, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2                               |
+| `*_bytes`                | bytes              | 4 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB, 64 MiB, 256 MiB, 1 GiB, 5 GiB          |
+| `*_bytes_rate`           | bytes per second   | 8 KiB, 32 KiB, 128 KiB, 1 MiB, 8 MiB, 32 MiB, 128 MiB, 512 MiB, 2 GiB, 8 GiB, 32 GiB |
+| `operation_entries`      | entries            | 1, 5, 10, 50, 100, 500, 1000, 5000, 10000                                            |
+| `operation_entries_rate` | entries per second | 1, 10, 50, 100, 500, 1000, 5000, 10000                                               |
+
+For example, the share of stats that took more than 100 ms:
+
+```sql
+SELECT scheme, authority,
+       1 - list_filter(buckets, b -> b.le = 0.1)[1].count / count AS slow_share
+FROM opendal_metrics()
+WHERE metric = 'operation_duration_seconds' AND operation = 'stat';
+```
+
+## Cache effect
+
+Reads that the [data cache](caching.md) serves count in `operation_bytes`, but
+send no request. So compare the bytes of the reads with the bytes that the
+service sent:
+
+```sql
+SELECT scheme, authority,
+       sum(sum) FILTER (metric = 'operation_bytes') AS read_bytes,
+       sum(sum) FILTER (metric = 'http_response_bytes') AS downloaded_bytes
+FROM opendal_metrics()
+WHERE operation = 'read'
+GROUP BY ALL;
+```
+
+There is no exact count of cache hits and misses.
+
+URLs with different secrets [share a cache](caching.md#which-reads-share-a-cache)
+when their other settings are the same. The read that starts a download counts
+its requests. A read that waits for that download, or finds its data in the
+cache, counts only its operation.
+
+## Reset
+
+`PRAGMA opendal_reset_metrics` sets the counters and histograms of this
+database back to zero, also while queries run. They appear again with their
+next value. `operation_executing` and `http_executing` keep their values,
+because they count the work that runs now.
+
+`PRAGMA opendal_reset_operators` keeps the series. The next operations add to
+them.
+
+## Limits
+
+- There are no metrics for each file. Use DuckDB's `FileSystem` log.
+- The series stay in the database. There is no export, for example to
+  Prometheus.

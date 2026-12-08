@@ -99,6 +99,10 @@ public:
 	static void SetOverrideSchemes(const std::string &csv);
 	// Drop cached operators so the next access rebuilds from current settings.
 	idx_t ResetOperators();
+	// The metrics of this database's operators.
+	OdMetricsStore *Metrics() const {
+		return metrics_;
+	}
 	bool IsManuallySetForPath(const std::string &path) {
 		return CanHandleFile(path) && IsManuallySet();
 	}
@@ -166,6 +170,7 @@ private:
 	std::unordered_map<std::string, OdOperator *> operators_;
 	std::vector<OdOperator *> retired_operators_;
 	std::mutex mu_;
+	OdMetricsStore *metrics_;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

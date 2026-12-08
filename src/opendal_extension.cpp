@@ -7,6 +7,7 @@
 #include "duckdb/function/pragma_function.hpp"
 #include "duckdb/logging/logger.hpp"
 #include "duckdb/main/database.hpp"
+#include <duckdb/parser/parsed_data/create_pragma_function_info.hpp>
 #include <duckdb/parser/parsed_data/create_scalar_function_info.hpp>
 
 #include "opendal_filesystem.hpp"
@@ -60,6 +61,17 @@ static void OpendalResetOperatorsPragma(ClientContext &context, const FunctionPa
 	}
 	auto dropped = g_opendal_filesystem->ResetOperators();
 	DUCKDB_LOG_INFO(context, "opendal: reset %llu cached operator(s)", dropped);
+}
+
+// The filesystem of the database that registered the pragma.
+struct OpenDalPragmaInfo : public PragmaFunctionInfo {
+	explicit OpenDalPragmaInfo(OpenDalFileSystem &fs_p) : fs(fs_p) {
+	}
+	OpenDalFileSystem &fs;
+};
+
+static void OpendalResetMetricsPragma(ClientContext &, const FunctionParameters &parameters) {
+	od_metrics_reset(parameters.function->function_info->Cast<OpenDalPragmaInfo>().fs.Metrics());
 }
 
 inline void OpendalIsManuallySetScalarFun(DataChunk &args, ExpressionState &state, Vector &result) {
@@ -121,6 +133,17 @@ static void LoadInternal(ExtensionLoader &loader) {
 	                "default DuckDB filesystem.",
 	                "opendal_is_manually_set('s3://bucket/file.parquet')");
 	loader.RegisterFunction(PragmaFunction::PragmaStatement("opendal_reset_operators", OpendalResetOperatorsPragma));
+
+	auto reset_metrics = PragmaFunction::PragmaStatement("opendal_reset_metrics", OpendalResetMetricsPragma);
+	reset_metrics.function_info = make_shared_ptr<OpenDalPragmaInfo>(*fs_ptr);
+	CreatePragmaFunctionInfo reset_metrics_info(std::move(reset_metrics));
+	FunctionDescription reset_metrics_description;
+	reset_metrics_description.description =
+	    "Sets the counters and histograms of opendal_metrics() in this database back to zero.";
+	reset_metrics_description.examples = {"PRAGMA opendal_reset_metrics"};
+	reset_metrics_description.categories = {"opendal"};
+	reset_metrics_info.descriptions.push_back(std::move(reset_metrics_description));
+	loader.RegisterFunction(std::move(reset_metrics_info));
 
 	// Table functions: opendal_ls(), opendal_stat(), opendal_du().
 	RegisterOpenDalTableFunctions(loader, fs_ptr);
