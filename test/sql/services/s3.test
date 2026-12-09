@@ -150,6 +150,12 @@ SELECT count(*) FROM read_parquet('fs:///{TEST_DIR}/svc/s3_to_fs.parquet');
 ----
 100
 
+# A same-service copy with if_not_exists does not replace an existing object.
+statement error
+SELECT * FROM opendal_copy('s3://warehouse/svc/xsrc.parquet', 's3://warehouse/svc/tuned.parquet', if_not_exists := true);
+----
+ConditionNotMatch
+
 # Typed service config values are validated by OpenDAL and propagated as input
 # errors (this fails at operator build, before any network call).
 statement ok

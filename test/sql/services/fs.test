@@ -41,7 +41,6 @@ SELECT count(*) FROM read_parquet('fs:///{TEST_DIR}/svc/ow.parquet');
 5
 
 # opendal_copy with if_not_exists refuses to overwrite an existing destination.
-# The local service supports copy_with_if_not_exists (unlike the MinIO emulator).
 statement ok
 COPY (SELECT range AS id FROM range(10)) TO 'fs:///{TEST_DIR}/svc/cp_src.parquet' (FORMAT parquet);
 
