@@ -1,0 +1,21 @@
+# name: test/sql/temp_directory.test
+# description: A spill to a `temp_directory` on an OpenDAL scheme fails with a clear error
+# group: [sql]
+
+require opendal
+
+require-env OPENDAL_BASE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+SET temp_directory = '{OPENDAL_BASE}/tmp';
+
+statement ok
+SET memory_limit = '10MB';
+
+statement error
+CREATE TABLE spill AS SELECT range AS i, repeat('x', 200) AS s FROM range(300000);
+----
+temp_directory is set to

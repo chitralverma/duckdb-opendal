@@ -1,0 +1,17 @@
+# name: test/sql/capabilities.test
+# description: `opendal_version()` gives the extension version and the OpenDAL version
+# group: [sql]
+
+require opendal
+
+query I
+SELECT opendal_version() ILIKE 'opendal % (built with opendal-core %)';
+----
+true
+
+query I
+SELECT opendal_version() =
+       'opendal ' || (SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'opendal')
+       || ' (built with opendal-core ' || regexp_extract(opendal_version(), 'opendal-core (.*)\)', 1) || ')';
+----
+true

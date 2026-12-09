@@ -1,0 +1,59 @@
+# name: test/sql/coexistence.test
+# description: `opendal_override_schemes` and `opendal_is_manually_set`
+# group: [sql]
+
+# The file sends no I/O, so it runs under every service config.
+
+require opendal
+
+# The setting is process-global. Reset it so that earlier files have no effect.
+statement ok
+SET opendal_override_schemes = '';
+
+query I
+SELECT current_setting('opendal_override_schemes') = '';
+----
+true
+
+query II
+SELECT opendal_is_manually_set('s3://bucket/file'),
+       opendal_is_manually_set('azblob://container/file');
+----
+false	false
+
+query I
+SELECT opendal_is_manually_set('https://example.com/file');
+----
+false
+
+statement ok
+SET opendal_override_schemes = 's3';
+
+query I
+SELECT current_setting('opendal_override_schemes');
+----
+s3
+
+query II
+SELECT opendal_is_manually_set('s3://bucket/file'),
+       opendal_is_manually_set('memory:///x');
+----
+true	false
+
+# The list can name a scheme that no DuckDB extension owns, such as `azblob`.
+statement ok
+SET opendal_override_schemes = 's3,azblob';
+
+query II
+SELECT opendal_is_manually_set('azblob://container/file'),
+       opendal_is_manually_set('azdls://account.dfs.core.windows.net/fs/file');
+----
+true	false
+
+statement ok
+SET opendal_override_schemes = '';
+
+query I
+SELECT opendal_is_manually_set('s3://bucket/file');
+----
+false

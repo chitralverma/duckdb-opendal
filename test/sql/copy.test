@@ -1,0 +1,85 @@
+# name: test/sql/copy.test
+# description: opendal_copy (same-operator copy) over any OpenDAL service
+# group: [sql]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+COPY (SELECT range AS id FROM range(1000))
+TO '{OPENDAL_BASE}/copy/src.parquet' (FORMAT parquet);
+
+# A service without server-side copy falls back to a read and a write.
+# The result row comes after the commit.
+query II
+SELECT bytes_copied > 0, metadata.mode
+FROM opendal_copy(
+    '{OPENDAL_BASE}/copy/src.parquet',
+    '{OPENDAL_BASE}/copy/dst.parquet'
+);
+----
+true	file
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/copy/dst.parquet');
+----
+1000
+
+# The copy runs in the scan, not in bind or init. `LIMIT 0` copies nothing.
+statement ok
+SELECT count(*) FROM opendal_copy(
+    '{OPENDAL_BASE}/copy/src.parquet',
+    '{OPENDAL_BASE}/copy/not_copied.parquet'
+) LIMIT 0;
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/copy/not_copied*.parquet');
+----
+0
+
+# A wrong length hint fails the copy. It does not truncate the destination.
+statement error
+SELECT * FROM opendal_copy(
+    '{OPENDAL_BASE}/copy/src.parquet',
+    '{OPENDAL_BASE}/copy/hint.parquet',
+    source_content_length_hint := 1
+);
+----
+does not match source size
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/copy/hint*.parquet');
+----
+0
+
+# A directory copy keeps each path relative to the source directory.
+statement ok
+COPY (SELECT range AS id, (range % 3) AS part FROM range(60))
+TO '{OPENDAL_BASE}/copy/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
+
+query I
+SELECT count(*) FROM opendal_copy('{OPENDAL_BASE}/copy/tree/', '{OPENDAL_BASE}/copy/tree_dst/');
+----
+3
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/copy/tree_dst/**/*.parquet') WHERE metadata.mode = 'file';
+----
+3
+
+# A glob copy keeps each path relative to the static prefix of the glob.
+query I
+SELECT count(*) FROM opendal_copy('{OPENDAL_BASE}/copy/tree/**/*.parquet', '{OPENDAL_BASE}/copy/glob_dst/');
+----
+3
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/copy/glob_dst/**/*.parquet');
+----
+60

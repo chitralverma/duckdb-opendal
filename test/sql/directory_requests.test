@@ -1,0 +1,39 @@
+# name: test/sql/directory_requests.test
+# description: The requests that a directory check sends
+# group: [sql]
+
+require opendal
+
+require-env OPENDAL_BASE
+
+# `fs` and `memory` send no HTTP requests.
+# No emulator runs `azdls` or `azfile`, so their counts are not checked.
+require-env OPENDAL_SERVICE s3 minio azblob gcs r2
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CREATE MACRO requests() AS TABLE
+    SELECT operation, sum(count) AS requests
+    FROM opendal_metrics()
+    WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_BASE}'))
+      AND metric = 'http_request_duration_seconds'
+    GROUP BY operation
+    ORDER BY operation;
+
+statement ok
+EXPORT DATABASE '{OPENDAL_BASE}/directory_requests';
+
+# `EXPORT DATABASE` checks its directory once, before it writes. The check is one
+# list request.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+EXPORT DATABASE '{OPENDAL_BASE}/directory_requests';
+
+query II
+FROM requests() WHERE operation <> 'write';
+----
+list	1

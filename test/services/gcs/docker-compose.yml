@@ -1,44 +1,22 @@
-# fake-gcs-server for the gcs:// test tier. The shared fixtures dir is mounted as
-# warehouse/external/ (which also creates the bucket); runtime writes go to the
-# in-memory store. The image has no shell, so readiness is ready.sh, not a
-# compose healthcheck (see CONTRIBUTING.md, "Service tiers").
+# Floci GCP (Google Cloud emulator) for the `gcs://` test tier.
 
 name: opendal-gcs-test
 
 services:
-  fake-gcs:
-    image: fsouza/fake-gcs-server:1.52.2
+  floci-gcp:
+    image: docker.io/floci/floci-gcp:0.14.0@sha256:30ebee6fd89537e7be300a2d0111549c6c8a8bae5a3284ec95397db700d1f760
     ports:
-      - "19200:4443"
-    volumes:
-      - ../fixtures:/data/warehouse/external:ro
-    command:
-      - "-scheme"
-      - "http"
-      - "-port"
-      - "4443"
-      - "-backend"
-      - "memory"
-      - "-public-host"
-      - "127.0.0.1:19200"
-      - "-external-url"
-      - "http://127.0.0.1:19200"
+      - "19200:4588"
 
-  # Counts requests (see ../proxy.py).
-  proxy:
-    image: python:3.12-alpine
-    ports:
-      - "19201:9101"
+  init:
+    image: docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    profiles: ["init"]
+    depends_on:
+      floci-gcp:
+        condition: service_healthy
     volumes:
-      - ../proxy.py:/app/proxy.py:ro
+      - ../fixtures:/fixtures:ro
+      - ./init.sh:/init.sh:ro
     environment:
-      PROXY_UPSTREAM_HOST: fake-gcs
-      PROXY_UPSTREAM_PORT: "4443"
-      PROXY_BIND_HOST: "0.0.0.0"
-      PROXY_BIND_PORT: "9101"
-    command: ["python3", "/app/proxy.py"]
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 9101), 2)"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
+      ENDPOINT: http://floci-gcp:4588
+    entrypoint: ["/bin/sh", "/init.sh"]

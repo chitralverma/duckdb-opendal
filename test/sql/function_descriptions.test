@@ -1,0 +1,34 @@
+# name: test/sql/function_descriptions.test
+# description: `duckdb_functions()` documents every opendal function
+# group: [sql]
+
+require opendal
+
+query I
+SELECT list(DISTINCT function_type ORDER BY function_type) FROM duckdb_functions()
+WHERE function_name LIKE 'opendal\_%' ESCAPE '\';
+----
+[pragma, scalar, table]
+
+# DuckDB names a parameter without a name `col0`, `col1` and so on.
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE function_name LIKE 'opendal\_%' ESCAPE '\'
+  AND (description IS NULL OR len(examples) = 0
+       OR list_contains(categories, 'opendal') IS NOT TRUE
+       OR len(list_filter(parameters, lambda p: regexp_matches(p, '^col[0-9]+$'))) > 0);
+----
+0
+
+query II
+SELECT function_name, parameters[1:2] FROM duckdb_functions()
+WHERE function_name = 'opendal_copy';
+----
+opendal_copy	[source, destination]
+
+# A parameter name does not make the parameter a keyword: the call stays positional.
+# OpenDAL never serves this scheme, so the result does not depend on the test config.
+query I
+SELECT opendal_is_manually_set('unknown-scheme://example/file');
+----
+false

@@ -1,10 +1,5 @@
-# nginx for the http:// test tier: a plain static file server, which is all the
-# OpenDAL http service talks to. The shared fixtures are mounted (no `init`
-# service needed) under both an anonymous and a Basic-auth prefix.
-#
-# https:// is the same service against a TLS endpoint. It is not exercised here:
-# a self-signed certificate fails verification, and trusting a test CA would
-# have to happen in the OS store on every developer machine as well as CI.
+# The tier sends no https:// request. A self-signed certificate needs a test CA
+# that the extension trusts on each machine; on macOS that is a keychain change.
 
 name: opendal-http-test
 
@@ -18,15 +13,12 @@ services:
       - ./htpasswd:/etc/nginx/htpasswd:ro
       - ../fixtures:/usr/share/nginx/html/public:ro
       - ../fixtures:/usr/share/nginx/html/protected:ro
-      # The same fixture under two Hive partition paths, so the tier can cover
-      # reading a partitioned dataset by explicit file list (this service cannot
-      # glob one — no list capability). Kept outside the read-only /public mount,
-      # which cannot host nested mountpoints.
+      # One fixture at two Hive partition paths. The http service cannot list, so
+      # the test reads the dataset from an explicit file list. The paths are outside
+      # the read-only /public mount, which cannot hold nested mount points.
       #
-      # Long syntax with create_host_path: false — a short-syntax bind whose
-      # source file is missing (fixtures not generated yet) makes Docker create a
-      # *directory* there, and test/services/fixtures/ is gitignored, so the
-      # breakage is invisible until `make fixtures` fails writing over it.
+      # `create_host_path: false` stops Docker from creating a directory at a missing
+      # source file. `make fixtures` cannot write the file over such a directory.
       - type: bind
         source: ../fixtures/ext_seed.parquet
         target: /usr/share/nginx/html/hive/year=2025/data.parquet
@@ -41,28 +33,6 @@ services:
           create_host_path: false
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
-
-  # Counts requests (see ../proxy.py).
-  proxy:
-    image: python:3.12-alpine
-    depends_on:
-      nginx:
-        condition: service_healthy
-    ports:
-      - "19301:9101"
-    volumes:
-      - ../proxy.py:/app/proxy.py:ro
-    environment:
-      PROXY_UPSTREAM_HOST: nginx
-      PROXY_UPSTREAM_PORT: "80"
-      PROXY_BIND_HOST: "0.0.0.0"
-      PROXY_BIND_PORT: "9101"
-    command: ["python3", "/app/proxy.py"]
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 9101), 2)"]
       interval: 2s
       timeout: 5s
       retries: 30

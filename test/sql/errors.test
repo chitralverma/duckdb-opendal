@@ -1,0 +1,60 @@
+# name: test/sql/errors.test
+# description: An invalid option causes an error and is never ignored
+# group: [sql]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+COPY (SELECT range AS id FROM range(100)) TO '{OPENDAL_BASE}/errors/data.parquet' (FORMAT parquet);
+
+# `SET` accepts an invalid value. The first operator build rejects it.
+statement ok
+SET GLOBAL opendal_retry_config = MAP{'max_times':'banana'};
+
+statement error
+SELECT * FROM opendal_stat('{OPENDAL_BASE}/errors/data.parquet');
+----
+invalid retry.max_times='banana'
+
+# A glob of a literal path returns the operator error, not "No files found" or an empty result.
+statement error
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/errors/data.parquet');
+----
+invalid retry.max_times='banana'
+
+statement error
+SELECT count(*) FROM glob('{OPENDAL_BASE}/errors/data.parquet');
+----
+invalid retry.max_times='banana'
+
+statement ok
+RESET opendal_retry_config;
+
+statement ok
+SET GLOBAL opendal_cache_config = MAP{'shradz':'4'};
+
+statement error
+SELECT * FROM opendal_stat('{OPENDAL_BASE}/errors/data.parquet');
+----
+unknown OpenDAL option 'cache.shradz'; use one of enabled, memory_size, disk_path, disk_size, chunk_size, ttl, shards
+
+statement ok
+RESET opendal_cache_config;
+
+statement ok
+SET GLOBAL opendal_cache_config = MAP{'block_size':'4 MiB'};
+
+statement error
+SELECT * FROM opendal_stat('{OPENDAL_BASE}/errors/data.parquet');
+----
+cache.block_size is no longer supported
+
+statement ok
+RESET opendal_cache_config;

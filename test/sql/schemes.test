@@ -1,0 +1,16 @@
+# name: test/sql/schemes.test
+# description: `opendal_schemes()` lists the compiled-in schemes
+# group: [sql]
+
+require opendal
+
+# OpenDAL always builds `memory`. A feature gates each other service, so a subset build can omit it.
+query I
+SELECT list_contains(list(scheme), 'memory') FROM opendal_schemes();
+----
+true
+
+query I
+SELECT count(*) >= 1 AND count(*) = count(DISTINCT scheme) FROM opendal_schemes();
+----
+true

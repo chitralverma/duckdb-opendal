@@ -12,10 +12,7 @@ DUCKDB_SRCDIR := ./duckdb/
 # stays the default goal, so a bare `make` still builds the extension.
 include extension-ci-tools/makefiles/duckdb_extension.Makefile
 
-# ── SQLLogicTest targets: common suite run per service (see CONTRIBUTING.md) ──
-# No target below names a service: everything a tier needs lives in
-# test/services/<svc>/ (docker-compose.yml, optional ready.sh / verify.sh, an
-# optional one-shot compose service named `init`).
+# ── Test targets (see CONTRIBUTING.md, Testing) ─────────────────────────────
 .PHONY: test-local test-tiers test-cpp fixtures
 UNITTEST_BIN := ./build/release/test/unittest
 SERVICES_DIR := test/services
@@ -28,42 +25,38 @@ NEED_COMPOSE = test -f $(SERVICE_DIR)/docker-compose.yml || \
 fixtures: ## Generate the shared external-object test fixtures
 	mkdir -p $(FIXTURES_DIR)
 	./build/release/duckdb -c "COPY (SELECT range AS id, range * 2 AS d FROM range(100)) TO '$(FIXTURES_DIR)/ext_seed.parquet' (FORMAT parquet); COPY (SELECT range AS id, 'v' || range AS v FROM range(50)) TO '$(FIXTURES_DIR)/ext_seed.csv' (FORMAT csv, HEADER);"
-	@# ~24 MB of incompressible rows in several row groups, so a footer or
-	@# one-column read is far smaller than the object (test/sql/common/cache.test).
+	@# ~27 MB of uncompressed rows in 5 row groups, so a footer or
+	@# one-column read is far smaller than the object (test/sql/cache.test).
 	@test -f $(FIXTURES_DIR)/ext_big.parquet || ./build/release/duckdb -c "COPY (SELECT range AS id, md5(range::VARCHAR) || md5((range + 1)::VARCHAR) || md5((range + 2)::VARCHAR) AS pad FROM range(250000)) TO '$(FIXTURES_DIR)/ext_big.parquet' (FORMAT parquet, COMPRESSION uncompressed, ROW_GROUP_SIZE 50000);"
 
-# The recipe is @-silent because it has to resolve the config first (see
-# test/services/render_config.py), so it echoes each unittest invocation itself —
-# copy-pasteable to rerun a failing tier directly.
-test-common-%: ## Run the common suite for a service (e.g. test-common-fs)
+# Echoes each unittest command, so that a failed tier can be run again directly.
+test-common-%: ## Run the common suite and the service tests for a service (e.g. test-common-fs)
 	@cfg=$$(python3 $(SERVICES_DIR)/render_config.py $*) || exit $$?; \
+	  [ -n "$$cfg" ] || exit 0; \
+	  env_file=$(SERVICE_DIR)/client.env; \
+	  if [ -f "$$env_file" ]; then echo "set -a; . ./$$env_file; set +a"; set -a; . "./$$env_file"; set +a; fi; \
 	  run() { echo "DUCKDB_TEST_CONFIG=$$cfg $(UNITTEST_BIN) '$$1'"; \
 	          DUCKDB_TEST_CONFIG=$$cfg $(UNITTEST_BIN) "$$1"; }; \
-	  run "test/sql/common/*" || exit $$?; \
-	  if [ -f test/sql/services/$*.test ]; then run "test/sql/services/$*.test" || exit $$?; fi
+	  run "test/sql/*" || exit $$?; \
+	  if [ -f $(SERVICE_DIR)/$*.test ]; then run "$(SERVICE_DIR)/$*.test" || exit $$?; fi
 
-test-local: test-common-fs test-common-memory test-cpp ## Run all infra-free tests
+test-local: test-common-fs test-common-memory test-cpp ## Run the fs, memory and C++ tests (no Docker)
 
 test-cpp: ## Build and run the C++ tests in test/unittest
 	cmake --build build/release --target unittest_opendal
 	./build/release/test/unittest_opendal
 
-test-tiers: ## Run every tier in the plan like CI does (needs Docker), then print results
+test-tiers: ## Run every tier like CI does (needs Docker), then print results
 	python3 $(SERVICES_DIR)/run_tiers.py
 
 %-up: fixtures ## Start + provision a service tier (e.g. s3-up)
 	@$(NEED_COMPOSE)
 	$(COMPOSE) up -d --wait
-	@if [ -f $(SERVICE_DIR)/ready.sh ]; then sh $(SERVICE_DIR)/ready.sh; fi
 	@if $(COMPOSE) config --profiles | grep -qx init; then $(COMPOSE) run --rm init; fi
 
 %-down: ## Stop and remove a service tier (e.g. s3-down)
 	@$(NEED_COMPOSE)
 	$(COMPOSE) down -v
-
-%-verify: ## Run a service's post-test checks, if it has any (e.g. s3-verify)
-	@if [ -f $(SERVICE_DIR)/verify.sh ]; then sh $(SERVICE_DIR)/verify.sh; \
-	 else echo "$*: no post-test checks"; fi
 
 # ── Rust convenience targets (crate lives in opendal/core) ───────────────────
 .PHONY: rust-build rust-test rust-fmt rust-fmt-check cpp-fmt format-all rust-lint rust-clean cargo-clean clean-all help
@@ -81,7 +74,7 @@ rust-fmt: ## Format the Rust sources
 rust-fmt-check: ## Check Rust formatting without modifying files (CI)
 	cargo fmt --manifest-path $(CARGO_MANIFEST) --all -- --check
 
-format-all: format rust-fmt ## Format both C++ and Rust sources
+format-all: format-fix rust-fmt ## Format both C++ and Rust sources
 
 rust-lint: ## Lint the Rust sources (clippy, warnings as errors)
 	cargo clippy --release --manifest-path $(CARGO_MANIFEST) -- -D warnings

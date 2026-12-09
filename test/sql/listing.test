@@ -1,0 +1,100 @@
+# name: test/sql/listing.test
+# description: `opendal_ls`, `opendal_stat` and `opendal_du`, with and without globs
+# group: [sql]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+COPY (SELECT range AS id, (range % 3) AS part FROM range(60))
+TO '{OPENDAL_BASE}/listing/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
+
+statement ok
+COPY (SELECT range AS id FROM range(1000))
+TO '{OPENDAL_BASE}/listing/single.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/') WHERE metadata.mode = 'directory';
+----
+3
+
+# An empty path component lists the same directory, without an entry for it.
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing//tree/');
+----
+3
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/', recursive := true) WHERE metadata.mode = 'file';
+----
+3
+
+query I
+SELECT count(*) FROM opendal_stat('{OPENDAL_BASE}/listing/single.parquet');
+----
+1
+
+query II
+SELECT name, metadata.content_length > 0
+FROM opendal_stat('{OPENDAL_BASE}/listing/single.parquet');
+----
+single.parquet	true
+
+query T
+SELECT name FROM opendal_ls('{OPENDAL_BASE}/listing/single.parquet');
+----
+single.parquet
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/**/*.parquet')
+WHERE metadata.mode = 'file';
+----
+3
+
+# In glob mode, `opendal_ls` returns each matching directory as well as each file.
+query TI
+SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)
+FROM opendal_ls('{OPENDAL_BASE}/listing/tree/*');
+----
+directory	3
+
+query TI
+SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)
+FROM opendal_ls('{OPENDAL_BASE}/listing/tree/**');
+----
+directory,file	6
+
+query TI
+SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)
+FROM opendal_ls('{OPENDAL_BASE}/listing/tree/*/');
+----
+directory	3
+
+# `opendal_du` returns one row for each directory that holds files.
+query I
+SELECT count(*) FROM opendal_du('{OPENDAL_BASE}/listing/tree/');
+----
+3
+
+query I
+SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/listing/tree/');
+----
+3
+
+# A file path and a glob also group files by directory.
+query II
+SELECT file_count, total_size > 0
+FROM opendal_du('{OPENDAL_BASE}/listing/single.parquet');
+----
+1	true
+
+query I
+SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/listing/tree/**/*.parquet');
+----
+3

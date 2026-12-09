@@ -1,0 +1,52 @@
+# name: test/services/minio/minio.test
+# description: minio://-specific behavior (preset config contract)
+# group: [minio]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_MINIO_ENDPOINT
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CREATE SECRET minio_no_endpoint (TYPE minio, SCOPE 'minio://no-endpoint', config MAP{});
+
+query II
+SELECT usable, message LIKE '%endpoint is required for MinIO%'
+FROM opendal_info('minio://no-endpoint/a.parquet');
+----
+false	true
+
+# A `minio` secret rejects generic S3 keys. It does not ignore them.
+statement ok
+CREATE SECRET minio_s3_key (
+    TYPE minio, SCOPE 'minio://s3-key',
+    config MAP{'endpoint': '{OPENDAL_MINIO_ENDPOINT}', 'disable_ec2_metadata': 'true'}
+);
+
+query II
+SELECT usable, message LIKE '%unknown field `disable_ec2_metadata`%'
+FROM opendal_info('minio://s3-key/a.parquet');
+----
+false	true
+
+# DuckDB writes an existing `minio://` file to a temp object, then moves it over the target.
+# The S3 API has no rename, so the move copies the object and deletes the temp object.
+statement ok
+COPY (SELECT 1 AS x) TO 'minio://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS x FROM range(5)) TO 'minio://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('minio://warehouse/svc/ow/data.parquet');
+----
+5
+
+query I
+SELECT count(*) FROM glob('minio://warehouse/svc/ow/*');
+----
+1

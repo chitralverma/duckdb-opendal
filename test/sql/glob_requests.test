@@ -1,0 +1,72 @@
+# name: test/sql/glob_requests.test
+# description: The requests that a glob sends
+# group: [sql]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+# `fs` and `memory` send no HTTP requests.
+# No emulator runs `azdls` or `azfile`, so their counts are not checked.
+require-env OPENDAL_SERVICE s3 minio azblob gcs r2
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CREATE MACRO requests() AS TABLE
+    SELECT operation, sum(count) AS requests
+    FROM opendal_metrics()
+    WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_BASE}'))
+      AND metric = 'http_request_duration_seconds'
+    GROUP BY operation
+    ORDER BY operation;
+
+statement ok
+COPY (SELECT range % 8 AS part, range AS v FROM range(64))
+TO '{OPENDAL_BASE}/glob_requests' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+# Each glob result keeps the size, time and ETag from the listing, so a scan
+# sends no stat request for each file.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob_requests/**/*.parquet');
+----
+64
+
+query I
+SELECT count(*) FROM requests() WHERE operation = 'stat';
+----
+0
+
+# A `**` glob lists the tree with one request. A `*` component lists each
+# directory that can match. A glob sends no other request.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob_requests/**/*.parquet');
+----
+8
+
+query II
+FROM requests();
+----
+list	1
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob_requests/*/*.parquet');
+----
+8
+
+query II
+FROM requests();
+----
+list	9

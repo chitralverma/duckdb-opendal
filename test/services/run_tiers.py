@@ -1,42 +1,92 @@
 #!/usr/bin/env python3
-"""Run every SQL test tier in the plan (plan.py), the way CI does.
+"""Run every SQL test tier, the way CI does.
 
-Prints the plan grouped by kind, runs each tier in its own log group, then
-prints one result line per tier. Under GitHub Actions the results also go to
-the job summary as a table.
+Each directory `test/services/<svc>/` with a config is a tier of one kind:
 
-Per kind:
-  local     make test-common-<svc>
-  emulator  make <svc>-up, test-common-<svc>, <svc>-verify, then always
-            <svc>-down so the next tier can reuse ports
-  cloud     make test-common-<svc> (its config renders only with credentials;
-            see render_config.py)
+  local     config.json only: make test-common-<svc>
+  emulator  docker-compose.yml: make <svc>-up, test-common-<svc>, then always
+            <svc>-down, so that no container or volume outlives its tier
+  cloud     config.template.json: make test-common-<svc>, which skips without
+            credentials (see render_config.py)
 
-Every tier runs even after a failure; the exit code is non-zero if any failed.
-A cloud tier without credentials passes by skipping every test, so it is
-reported as "skipped" rather than "passed".
+The plan prints first. Every tier runs, also after a failure, and then one
+result line prints per tier. Under GitHub Actions the results also go to the
+job summary. The exit code is 1 if a tier failed.
 
 Usage:
   run_tiers.py [--have-secrets true|false] [service ...]
 """
 
 import argparse
+import json
 import os
+import re
 import subprocess
 import sys
 import time
 
-# Siblings in test/services/, importable because Python puts the script's own
-# directory on sys.path.
-import plan
 import render_config
 
 IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
+KINDS = {
+    "local": "nothing to start",
+    "emulator": "docker compose",
+    "cloud": "real account",
+}
+DESCRIPTION_BACKEND = re.compile(r"\(([^()]*)\)\s*$")
+
+
+def backend(config):
+    """The "(...)" that ends a config's description."""
+    with open(config, encoding="utf-8") as handle:
+        match = DESCRIPTION_BACKEND.search(json.load(handle).get("description", ""))
+    return match.group(1).strip() if match else ""
+
+
+def kind(service):
+    directory = os.path.join(render_config.SERVICES_DIR, service)
+    if os.path.exists(os.path.join(directory, "docker-compose.yml")):
+        return "emulator"
+    if render_config.is_template(render_config.config_path(service)):
+        return "cloud"
+    return "local"
+
+
+def discover():
+    services = []
+    for name in os.listdir(render_config.SERVICES_DIR):
+        config = render_config.config_path(name)
+        if os.path.exists(config):
+            services.append({"name": name, "kind": kind(name), "backend": backend(config)})
+    order = list(KINDS)
+    return sorted(services, key=lambda s: (order.index(s["kind"]), s["name"]))
+
+
+def plan(have_secrets):
+    """(services to run, cloud services dropped for lack of secrets), in plan order."""
+    services = discover()
+    if have_secrets:
+        return services, []
+    return [s for s in services if s["kind"] != "cloud"], [s for s in services if s["kind"] == "cloud"]
+
+
+def table(services, dropped):
+    width = max((len(s["name"]) for s in services + dropped), default=0)
+    lines = []
+    for name, needs in KINDS.items():
+        group = [s for s in services if s["kind"] == name]
+        if group:
+            lines.append(f"{name} ({needs}): {len(group)}")
+            lines.extend(f"  {s['name']:<{width}}  {s['backend']}".rstrip() for s in group)
+    if dropped:
+        lines.append(f"not run (no secrets in this run): {len(dropped)}")
+        lines.extend(f"  {s['name']:<{width}}  {s['backend']}".rstrip() for s in dropped)
+    return "\n".join(lines)
 
 
 def make(target):
     print(f"$ make {target}", flush=True)
-    return subprocess.run(["make", target], check=False, cwd=plan.REPO_ROOT).returncode == 0
+    return subprocess.run(["make", target], check=False, cwd=render_config.REPO_ROOT).returncode == 0
 
 
 def run_tier(service):
@@ -50,7 +100,6 @@ def run_tier(service):
     for step, target in (
         ("up", f"{name}-up"),
         ("tests", f"test-common-{name}"),
-        ("verify", f"{name}-verify"),
     ):
         if not make(target):
             result = f"failed ({step})"
@@ -99,16 +148,16 @@ def main():
     parser.add_argument("services", nargs="*", help="run only these (default: the whole plan)")
     args = parser.parse_args()
 
-    services, dropped = plan.plan(args.have_secrets == "true")
+    services, dropped = plan(args.have_secrets == "true")
     if args.services:
-        unknown = sorted(set(args.services) - {b["name"] for b in services + dropped})
+        unknown = sorted(set(args.services) - {s["name"] for s in services + dropped})
         if unknown:
             sys.exit(f"unknown service(s): {' '.join(unknown)}")
-        services = [b for b in services if b["name"] in args.services]
-        dropped = [b for b in dropped if b["name"] in args.services]
+        services = [s for s in services if s["name"] in args.services]
+        dropped = [s for s in dropped if s["name"] in args.services]
 
     print("Test tiers")
-    print(plan.table(services, dropped), flush=True)
+    print(table(services, dropped), flush=True)
 
     results = []
     for service in services:
@@ -120,7 +169,7 @@ def main():
         if result.startswith("failed") and IN_ACTIONS:
             print(f"::error title=SQL tier {service['name']}::{service['name']} {result}", flush=True)
 
-    width = max((len(b["name"]) for b in services), default=0)
+    width = max((len(s["name"]) for s in services), default=0)
     print("\nResults")
     for service, result, seconds in results:
         print(f"  {service['name']:<{width}}  {service['kind']:<8}  {result:<15}  {seconds:4.0f}s")

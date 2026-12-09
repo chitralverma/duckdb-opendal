@@ -1,0 +1,30 @@
+# name: test/sql/external_read.test
+# description: Read objects that a different client wrote
+# group: [sql]
+
+# The emulator init uploads the `make fixtures` files to `{OPENDAL_EXTERNAL_BASE}`.
+# Only the configs of emulator services set this variable.
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_EXTERNAL_BASE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+query II
+SELECT count(*), sum(d) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet');
+----
+100	9900
+
+query II
+SELECT count(*), max(id) FROM read_csv('{OPENDAL_EXTERNAL_BASE}/ext_seed.csv');
+----
+50	49
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_EXTERNAL_BASE}/*');
+----
+3

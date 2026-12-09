@@ -255,6 +255,8 @@ your value when it would conflict.
 | `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, delete or copy         |
 | `list_timeout`      | `io_timeout`           | Limit for each attempt to get the next entry of a listing                       |
 
+The timeouts must be positive. To turn them off, set `enabled` to `false`.
+
 `io_timeout` limits a whole call, not each wait for data, and parallel reads
 and writes share the link. On a slow link, raise `io_timeout`, or set smaller
 `chunk_size` and `concurrent` values in `io_config`.

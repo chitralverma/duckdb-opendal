@@ -62,8 +62,8 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
 7. **Test**:
    ```sh
    make rust-test
-   make test-local
-   make s3-up && make test-common-s3 && make s3-verify && make s3-down
+   make test-cpp
+   make test-tiers
    ```
 8. **Review** `git diff --submodule=log`; record any DuckDB C-API compatibility
    changes in the commit / PR body.
@@ -76,7 +76,7 @@ Complete only when:
   (`duckdb_version`, `ci_tools_version`, reusable-workflow refs) all name the **new**
   line branch.
 - The static and loadable `opendal` targets link.
-- `make rust-test`, `make test-local`, and the S3 tier pass.
+- `make rust-test`, `make test-cpp` and `make test-tiers` pass.
 - `README.md` matrix and `CONTRIBUTING.md` reflect the new line.
 
 ## Then

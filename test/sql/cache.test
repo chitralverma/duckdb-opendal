@@ -1,0 +1,90 @@
+# name: test/sql/cache.test
+# description: The data cache fetches the ranges a query reads, not whole objects
+# group: [sql]
+
+# `{OPENDAL_CACHED_FILE}` is the 27 MB `ext_big.parquet` fixture. Its own secret
+# in `secret.sql` turns on a data cache.
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_CACHED_FILE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+# DuckDB's external file cache also caches paths that it treats as local, so the
+# last query shows that no second copy exists on every service.
+statement ok
+SET cache_local_files = true;
+
+# `read_bytes()` counts the object bytes that the extension received.
+statement ok
+CREATE MACRO read_bytes() AS (
+    SELECT coalesce(sum(sum), 0)
+    FROM opendal_metrics()
+    WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_CACHED_FILE}'))
+      AND metric = 'http_response_bytes' AND operation = 'read'
+);
+
+# `incomplete_reads()` counts reads without a complete response. When it is 0,
+# `read_bytes()` also equals the bytes that the service sent.
+statement ok
+CREATE MACRO incomplete_reads() AS (
+    SELECT coalesce(sum(value), 0)
+    FROM opendal_metrics()
+    WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_CACHED_FILE}'))
+      AND metric = 'http_connection_errors_total' AND operation = 'read'
+);
+
+# Reading the footer fetches the chunks at the end of the object: one fill, not
+# the whole file.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
+----
+250000
+
+query III
+SELECT read_bytes() > 0, read_bytes() < 2 * 1024 * 1024, incomplete_reads();
+----
+true	true	0
+
+# Reading it again is served from the cache. Metadata requests still go out, so
+# this counts object bytes, not requests.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
+----
+250000
+
+query II
+SELECT read_bytes(), incomplete_reads();
+----
+0	0
+
+# One narrow column fetches its own pages and a little around them, not the
+# wide column beside it.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query II
+SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_CACHED_FILE}');
+----
+250000	31249875000
+
+query II
+SELECT read_bytes() < 8 * 1024 * 1024, incomplete_reads();
+----
+true	0
+
+# DuckDB's external file cache keeps no second copy of the cached object.
+query I
+SELECT count(*) FROM duckdb_external_file_cache() WHERE path = '{OPENDAL_CACHED_FILE}';
+----
+0

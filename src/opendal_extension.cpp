@@ -132,20 +132,23 @@ static void LoadInternal(ExtensionLoader &loader) {
 	                "default DuckDB filesystem.",
 	                "opendal_is_manually_set('s3://bucket/file.parquet')");
 	auto pragma_info = make_shared_ptr<OpenDalPragmaInfo>(*fs_ptr);
-	auto reset_operators = PragmaFunction::PragmaStatement("opendal_reset_operators", OpendalResetOperatorsPragma);
-	reset_operators.function_info = pragma_info;
-	loader.RegisterFunction(std::move(reset_operators));
-
-	auto reset_metrics = PragmaFunction::PragmaStatement("opendal_reset_metrics", OpendalResetMetricsPragma);
-	reset_metrics.function_info = pragma_info;
-	CreatePragmaFunctionInfo reset_metrics_info(std::move(reset_metrics));
-	FunctionDescription reset_metrics_description;
-	reset_metrics_description.description =
-	    "Removes the counters and histograms of opendal_metrics() in this database. Each starts again from zero.";
-	reset_metrics_description.examples = {"PRAGMA opendal_reset_metrics"};
-	reset_metrics_description.categories = {"opendal"};
-	reset_metrics_info.descriptions.push_back(std::move(reset_metrics_description));
-	loader.RegisterFunction(std::move(reset_metrics_info));
+	auto register_pragma = [&](const string &name, pragma_function_t function, string description) {
+		auto pragma = PragmaFunction::PragmaStatement(Identifier(name), function);
+		pragma.function_info = pragma_info;
+		CreatePragmaFunctionInfo info(std::move(pragma));
+		FunctionDescription desc;
+		desc.description = std::move(description);
+		desc.examples = {"PRAGMA " + name};
+		desc.categories = {"opendal"};
+		info.descriptions.push_back(std::move(desc));
+		loader.RegisterFunction(std::move(info));
+	};
+	register_pragma("opendal_reset_operators", OpendalResetOperatorsPragma,
+	                "Closes the kept service connections of this database, so the next use opens them again. "
+	                "The memory:// URLs of this database then show no data.");
+	register_pragma(
+	    "opendal_reset_metrics", OpendalResetMetricsPragma,
+	    "Removes the counters and histograms of opendal_metrics() in this database. Each starts again from zero.");
 
 	RegisterOpenDalTableFunctions(loader, fs_ptr);
 

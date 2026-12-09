@@ -1,27 +1,14 @@
 #!/usr/bin/env python3
-"""Resolve the --test-config JSON to use for one service, and print its path.
+"""Print the test config path for one service.
 
-Emulator-backed services need nothing here: their `test/configs/<name>.json` is
-self-contained (the emulator credentials are public literals) and is printed
-unchanged.
-
-Real-cloud services cannot check their endpoint/credentials into git, and the
-SQLLogicTest runner does **not** read the process environment when substituting
-`${...}` in a config's `init_script` (only the config's own `test_env` feeds
-that map, and it is materialized before on_init runs). So such a service ships
-two files:
-
-  test/configs/<name>.json                       tracked discovery stub — no
-                                                 OPENDAL_BASE, no init_script,
-                                                 so every common test skips
-  test/services/<name>/config.template.json      same config with ${VAR}
-                                                 placeholders + the init_script
-
-When every `${VAR}` the template references is present in the environment, the
-template is rendered to `build/test-configs/<name>.json` (gitignored) and that
-path is printed; otherwise the stub is printed and the suite skips cleanly.
-This keeps secrets out of git; the rendered file is written 0600 under
-build/, which is gitignored.
+A local or emulator service has `test/services/<name>/config.json`. A cloud
+service has `config.template.json` instead, with `${VAR}` placeholders for its
+endpoint and credentials. The SQLLogicTest runner reads the environment only
+through `env_passthrough`, and a name missing there fails the whole run, so this
+script fills the placeholders. When every placeholder is set, it writes
+`build/test-configs/<name>.json` with mode `0600`, because it holds the
+credentials. Otherwise it prints nothing, so the tier skips, or it fails if
+`OPENDAL_REQUIRE_CLOUD_TIERS=1`.
 
 Usage:
   render_config.py <service>
@@ -33,47 +20,56 @@ import re
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SERVICES_DIR = os.path.join(REPO_ROOT, "test", "services")
 PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
+def config_path(service):
+    """The tracked config of a service: its template if it has one."""
+    directory = os.path.join(SERVICES_DIR, service)
+    template = os.path.join(directory, "config.template.json")
+    return template if os.path.exists(template) else os.path.join(directory, "config.json")
+
+
+def is_template(path):
+    return path.endswith(".template.json")
+
+
+def json_string_content(value):
+    return json.dumps(value)[1:-1]
+
+
 def missing_credentials(service):
-    """The env vars a service's config template needs but are unset ([] if none)."""
-    template = os.path.join(REPO_ROOT, "test", "services", service, "config.template.json")
-    if not os.path.exists(template):
+    """The env vars that a service's config template needs but are unset ([] if none)."""
+    path = config_path(service)
+    if not is_template(path):
         return []
-    with open(template, encoding="utf-8") as handle:
+    with open(path, encoding="utf-8") as handle:
         body = handle.read()
     return sorted({name for name in PLACEHOLDER.findall(body) if not os.environ.get(name)})
 
 
 def render(service):
-    stub = os.path.join(REPO_ROOT, "test", "configs", service + ".json")
-    template = os.path.join(REPO_ROOT, "test", "services", service, "config.template.json")
-    if not os.path.exists(template):
-        return stub
-
-    with open(template, encoding="utf-8") as handle:
-        body = handle.read()
+    path = config_path(service)
+    if not os.path.exists(path):
+        sys.exit(f"{service}: no {os.path.relpath(path, REPO_ROOT)}")
+    if not is_template(path):
+        return path
 
     missing = missing_credentials(service)
     if missing:
         message = f"{service}: credentials not configured ({', '.join(missing)})"
-        # A skipped tier is indistinguishable from a passing one, so coverage can
-        # silently drop to zero if a secret is removed or expires. Set
-        # OPENDAL_REQUIRE_CLOUD_TIERS=1 (trusted branches, scheduled runs) to make
-        # that a hard failure instead.
         if os.environ.get("OPENDAL_REQUIRE_CLOUD_TIERS") == "1":
             sys.exit(f"{message}; refusing to skip because OPENDAL_REQUIRE_CLOUD_TIERS=1")
-        print(f"{message} — tests will skip", file=sys.stderr)
-        return stub
+        print(f"{message}, skipping", file=sys.stderr)
+        return None
 
-    # json.dumps(...)[1:-1] escapes the value for a JSON string literal.
-    rendered = PLACEHOLDER.sub(lambda m: json.dumps(os.environ[m.group(1)])[1:-1], body)
+    with open(path, encoding="utf-8") as handle:
+        body = handle.read()
+    rendered = PLACEHOLDER.sub(lambda m: json_string_content(os.environ[m.group(1)]), body)
     out_dir = os.path.join(REPO_ROOT, "build", "test-configs")
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, service + ".json")
-    # The rendered config holds the account key in plaintext, so do not leave it
-    # world-readable on a shared or reused machine.
     fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(rendered)
@@ -83,7 +79,9 @@ def render(service):
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: render_config.py <service>")
-    print(os.path.relpath(render(sys.argv[1]), REPO_ROOT))
+    path = render(sys.argv[1])
+    if path:
+        print(os.path.relpath(path, REPO_ROOT))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,36 @@
-# minio:// tier: reuses the s3 tier's MinIO stack.
+# pgsty/silo for the `minio://` test tier.
+# MinIO publishes no community images. pgsty/silo is the maintained MinIO fork that OpenDAL CI uses.
+# The image also ships `mc`, so `init` uses the same image.
 
 name: opendal-minio-test
 
-include:
-  - ../s3/docker-compose.yml
+x-silo-image: &silo-image
+  docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46
+
+services:
+  minio:
+    image: *silo-image
+    ports:
+      - "19130:9000"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: server /data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  init:
+    image: *silo-image
+    profiles: ["init"]
+    depends_on:
+      minio:
+        condition: service_healthy
+    volumes:
+      - ../fixtures:/fixtures:ro
+      - ./init.sh:/init.sh:ro
+    environment:
+      ENDPOINT: http://minio:9000
+    entrypoint: ["/bin/sh", "/init.sh"]

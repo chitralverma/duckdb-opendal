@@ -1,6 +1,6 @@
 {
   "description": "opendal common suite over azfile:// (real Azure Files)",
-  "init_script": "test/configs/auth_azfile.sql",
+  "init_script": "test/services/azfile/secret.sql",
   "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
   "test_env": [
     { "env_name": "OPENDAL_BASE", "env_value": "azfile://${OPENDAL_AZFILE_HOST}/odfs" },
@@ -11,7 +11,7 @@
   "skip_tests": [
     {
       "reason": "The azfile writer takes at most 4 MiB for each file, and this test writes larger files.",
-      "paths": ["test/sql/common/concurrent_limit.test"]
+      "paths": ["test/sql/concurrent_limit.test"]
     }
   ]
 }

@@ -1,22 +1,9 @@
-// Local Cloudflare R2 for the r2:// test tier, simulated by Miniflare (the
-// workerd-based runtime behind `wrangler dev`).
+// Miniflare (the workerd-based simulator behind `wrangler dev`) simulates R2 for the `r2://` test tier.
+// It serves the R2 S3-compatible API at /cdn-cgi/local/r2/s3/<bucket> when the bucket has `s3Credentials`.
+// It applies R2 rules: equal-size multipart parts, header screening and error codes.
 //
-// Miniflare serves a bucket over R2's S3-compatible API at
-// /cdn-cgi/local/r2/s3/<bucket> once the bucket has `s3Credentials`, with R2's
-// own rules: equal-size multipart parts, R2's header screening and error codes.
-//
-// That endpoint only answers requests whose Host is localhost/127.0.0.1, so a
-// sidecar container cannot seed the bucket over S3. The fixtures are written
-// here through the Workers binding instead (still not by opendal), and the
-// healthcheck waits for READY_FILE.
-//
-// Env (all have test defaults):
-//   R2_PORT                   port to listen on
-//   R2_BUCKETS                space-separated bucket names
-//   R2_ACCESS_KEY_ID          SigV4 access key accepted by the S3 endpoint
-//   R2_SECRET_ACCESS_KEY      SigV4 secret key
-//   R2_FIXTURES_DIR           files uploaded to <first bucket>/external/
-//   R2_READY_FILE             written once the buckets are seeded
+// That endpoint answers only Host localhost or 127.0.0.1, so a sidecar cannot seed the bucket over S3.
+// This script writes the fixtures through the Workers binding, not through OpenDAL.
 
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,7 +25,7 @@ rmSync(readyFile, { force: true });
 const mf = new Miniflare({
   modules: true,
   script: `export default { fetch() { return new Response("opendal r2 test tier"); } };`,
-  // Matches the pinned workerd release (package.json).
+  // Matches the workerd release in package-lock.json.
   compatibilityDate: "2026-07-30",
   host: "0.0.0.0",
   port,
