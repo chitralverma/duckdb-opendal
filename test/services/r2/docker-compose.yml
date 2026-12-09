@@ -28,26 +28,3 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
-
-  # Counts requests (see ../proxy.py). It forwards the client's Host header, a
-  # 127.0.0.1 one, which Miniflare requires on its local endpoints.
-  proxy:
-    image: python:3.12-alpine
-    depends_on:
-      miniflare:
-        condition: service_healthy
-    ports:
-      - "19121:9101"
-    volumes:
-      - ../proxy.py:/app/proxy.py:ro
-    environment:
-      PROXY_UPSTREAM_HOST: miniflare
-      PROXY_UPSTREAM_PORT: "8787"
-      PROXY_BIND_HOST: "0.0.0.0"
-      PROXY_BIND_PORT: "9101"
-    command: ["python3", "/app/proxy.py"]
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 9101), 2)"]
-      interval: 2s
-      timeout: 5s
-      retries: 30

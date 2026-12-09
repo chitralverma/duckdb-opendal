@@ -16,24 +16,24 @@ CREATE SECRET azblob_common (
     }
 );
 
--- test/sql/common/cache.test reads one object through the data cache and the
--- counting proxy.
+-- test/sql/common/cache.test reads one object through the data cache and counts
+-- the requests of this secret.
 CREATE SECRET azblob_cached (
     TYPE azblob, SCOPE '{OPENDAL_CACHED_FILE}',
     config MAP{
-        'endpoint': '{OPENDAL_PROXY}/{OPENDAL_AZBLOB_ACCOUNT_NAME}',
+        'endpoint': '{OPENDAL_AZBLOB_ENDPOINT}',
         'account_name': '{OPENDAL_AZBLOB_ACCOUNT_NAME}',
         'account_key': '{OPENDAL_AZBLOB_ACCOUNT_KEY}'
     },
     cache_config MAP{'memory_size': '64 MiB'}
 );
 
--- test/sql/common/glob_requests.test counts the requests of a glob through the
--- counting proxy.
+-- The request-count tests count the requests of this secret (CONTRIBUTING.md,
+-- "Request counts").
 CREATE SECRET azblob_counted (
     TYPE azblob, SCOPE '{OPENDAL_COUNTED_BASE}',
     config MAP{
-        'endpoint': '{OPENDAL_PROXY}/{OPENDAL_AZBLOB_ACCOUNT_NAME}',
+        'endpoint': '{OPENDAL_AZBLOB_ENDPOINT}',
         'account_name': '{OPENDAL_AZBLOB_ACCOUNT_NAME}',
         'account_key': '{OPENDAL_AZBLOB_ACCOUNT_KEY}'
     }

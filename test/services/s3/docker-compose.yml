@@ -4,7 +4,7 @@
 # MinIO stopped publishing community images: docker.io/minio/* was removed and
 # quay.io/minio/{minio,mc} now return 401 to anonymous pulls. This is a
 # source build of the last AGPL release, pinned by digest; it ships `mc` too,
-# so the same image serves the init and verify steps.
+# so the same image serves the init step.
 
 name: opendal-s3-test
 
@@ -47,28 +47,3 @@ services:
           mc cp --recursive /fixtures/ local/warehouse/external/
         fi
         echo 'FINISHED SETTING UP MINIO'
-
-  # Counts requests (see ../proxy.py), fails multipart completion under
-  # abort-test/, and loses the first reply to each PUT under lost-reply/.
-  proxy:
-    image: python:3.12-alpine
-    depends_on:
-      minio:
-        condition: service_healthy
-    ports:
-      - "19101:9101"
-    volumes:
-      - ../proxy.py:/app/proxy.py:ro
-    environment:
-      PROXY_UPSTREAM_HOST: minio
-      PROXY_UPSTREAM_PORT: "9000"
-      PROXY_BIND_HOST: "0.0.0.0"
-      PROXY_BIND_PORT: "9101"
-      PROXY_FAIL_PREFIX: /warehouse/abort-test/
-      PROXY_LOST_REPLY_PREFIX: /warehouse/lost-reply/
-    command: ["python3", "/app/proxy.py"]
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 9101), 2)"]
-      interval: 2s
-      timeout: 5s
-      retries: 30

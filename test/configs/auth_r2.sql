@@ -14,24 +14,24 @@ CREATE SECRET r2_common (
     }
 );
 
--- test/sql/common/cache.test reads one object through the data cache and the
--- counting proxy.
+-- test/sql/common/cache.test reads one object through the data cache and counts
+-- the requests of this secret.
 CREATE SECRET r2_cached (
     TYPE r2, SCOPE '{OPENDAL_CACHED_FILE}',
     config MAP{
-        'endpoint': '{OPENDAL_R2_PROXY_ENDPOINT}',
+        'endpoint': '{OPENDAL_R2_ENDPOINT}',
         'access_key_id': '{OPENDAL_R2_ACCESS_KEY_ID}',
         'secret_access_key': '{OPENDAL_R2_SECRET_ACCESS_KEY}'
     },
     cache_config MAP{'memory_size': '64 MiB'}
 );
 
--- test/sql/common/glob_requests.test counts the requests of a glob through the
--- counting proxy.
+-- The request-count tests count the requests of this secret (CONTRIBUTING.md,
+-- "Request counts").
 CREATE SECRET r2_counted (
     TYPE r2, SCOPE '{OPENDAL_COUNTED_BASE}',
     config MAP{
-        'endpoint': '{OPENDAL_R2_PROXY_ENDPOINT}',
+        'endpoint': '{OPENDAL_R2_ENDPOINT}',
         'access_key_id': '{OPENDAL_R2_ACCESS_KEY_ID}',
         'secret_access_key': '{OPENDAL_R2_SECRET_ACCESS_KEY}'
     }

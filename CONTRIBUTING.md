@@ -88,7 +88,9 @@ make test-tiers            # every tier, like CI (needs Docker)
 
 `make test-cpp` builds and runs the Catch tests in `test/unittest/`, as
 `duckdb-httpfs` does with `unittest_httpfs`. Write a test there only when SQL
-cannot express it, for example two databases in one process.
+cannot express it, for example two databases in one process, or a service that
+fails a request. `mock_s3_server.cpp` is an S3 server in the test process that
+fails chosen requests.
 
 > Note: plain `make test` (from extension-ci-tools) runs `test/*` with no config,
 > so the common tests **skip** (they require `{OPENDAL_BASE}`). Use
@@ -116,7 +118,6 @@ lives in `test/services/<svc>/`; no Makefile or CI target names a service.
 ```sh
 make s3-up            # start + provision (any emulator service)
 make test-common-s3   # the common suite (+ services/s3.test, if present)
-make s3-verify        # the service's post-test checks, if it has any
 make s3-down          # stop and remove
 ```
 
@@ -127,10 +128,9 @@ make s3-down          # stop and remove
 | `docker-compose.yml` | Required. `<svc>-up` runs `up -d --wait`, so long-running services need healthchecks. |
 | service named `init` | Optional one-shot provisioning (buckets, fixtures). Put it behind `profiles: ["init"]`; `<svc>-up` runs it after the rest is healthy. |
 | `ready.sh`           | Optional readiness gate for images compose cannot healthcheck (no shell). Runs after `up`, before `init`. |
-| `verify.sh`          | Optional post-test assertion; `<svc>-verify` runs it, CI runs it after the suite. |
 
-Both hooks are run as `sh <script>` (POSIX sh, no exec bit required), so a
-forgotten `chmod +x` cannot silently drop a readiness gate or an assertion.
+`<svc>-up` runs `ready.sh` as `sh ready.sh` (POSIX sh, no exec bit required), so
+a forgotten `chmod +x` cannot silently drop the readiness gate.
 
 **Read-only services** (`http`, for example) cannot run the common suite: it
 seeds itself by writing, and `external_read.test` finishes with a glob. Such a
@@ -184,13 +184,16 @@ Miniflare's server script writes them through the R2 binding) and
 sets `OPENDAL_EXTERNAL_BASE` in its config, which makes
 `common/external_read.test` run. Never regenerate fixtures per service.
 
-### Counting proxy
+### Request counts
 
-`test/services/proxy.py` runs as a tier's `proxy` compose service. It forwards
-to the emulator and counts requests per method, plus `GET_BYTES`, the object
-data served by GET. Tests read `{OPENDAL_PROXY}/__counts` and zero it with
-`/__counts/reset`. A tier that also sets `OPENDAL_CACHED_FILE` (and a cached
-secret for it, through the proxy) runs `common/cache.test`.
+Tests count the requests of a statement with
+[`opendal_metrics()`](docs/observability.md): `PRAGMA opendal_reset_metrics`,
+the statement, then a filter on the `secret_name` of the URL. Two secrets on one
+bucket share `scheme` and `authority`, so only `secret_name` separates their
+requests. A tier that sets `OPENDAL_COUNTED_BASE`, and a secret for it, runs
+`common/directory_requests.test` and `common/glob_requests.test`. A tier that
+sets `OPENDAL_CACHED_FILE`, and a secret with a data cache for it, runs
+`common/cache.test`.
 
 ### How env substitution works
 

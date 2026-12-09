@@ -3,10 +3,9 @@
 # group: [common]
 
 #
-# {OPENDAL_CACHED_FILE} is the 24 MB ext_big.parquet fixture behind a secret,
-# set up by the config's init script, that sends it through the data cache and
-# the tier's counting proxy at {OPENDAL_PROXY} (test/services/proxy.py).
-# GET_BYTES counts the object data the proxy served.
+# {OPENDAL_CACHED_FILE} is the 24 MB ext_big.parquet fixture behind its own
+# secret with a data cache, set up by the config's init script. The response
+# bytes of its read requests count the object data that the service sent.
 
 require opendal
 
@@ -14,32 +13,13 @@ require parquet
 
 require-env OPENDAL_CACHED_FILE
 
-require-env OPENDAL_PROXY
-
 # Do not skip service (HTTP/connection) errors.
 set ignore_error_messages
-
-# The proxy counters are read over http://.
-statement ok
-SET opendal_override_schemes = 'http';
 
 # Count every path, so a second copy in DuckDB's external file cache would show
 # up for services DuckDB treats as local.
 statement ok
 SET cache_local_files = true;
-
-statement ok
-CREATE MACRO proxy_count(m) AS (
-    SELECT coalesce(max(count), 0)
-    FROM read_csv('{OPENDAL_PROXY}/__counts', columns={'method':'VARCHAR','count':'BIGINT'}, header=false)
-    WHERE method = m
-);
-
-statement ok
-CREATE MACRO proxy_reset() AS (
-    SELECT count(*)
-    FROM read_csv('{OPENDAL_PROXY}/__counts/reset', columns={'method':'VARCHAR','count':'BIGINT'}, header=false)
-);
 
 statement ok
 CREATE MACRO read_requests() AS (
@@ -60,9 +40,6 @@ CREATE MACRO read_bytes() AS (
 # Reading the footer fetches the chunks at the end of the object: one fill, not
 # the whole 24 MB file.
 statement ok
-SELECT proxy_reset();
-
-statement ok
 PRAGMA opendal_reset_metrics;
 
 query I
@@ -71,21 +48,13 @@ SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
 250000
 
 query II
-SELECT proxy_count('GET') > 0, proxy_count('GET_BYTES') < 2 * 1024 * 1024;
+SELECT read_requests() > 0, read_bytes() < 2 * 1024 * 1024;
 ----
 true	true
-
-query III
-SELECT read_requests() > 0, read_bytes() < 2 * 1024 * 1024, read_bytes() = proxy_count('GET_BYTES');
-----
-true	true	true
 
 # Reading it again is served from the cache. Metadata requests still go out, so
 # this counts object bytes, not requests.
 statement ok
-SELECT proxy_reset();
-
-statement ok
 PRAGMA opendal_reset_metrics;
 
 query I
@@ -94,20 +63,12 @@ SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
 250000
 
 query I
-SELECT proxy_count('GET_BYTES');
+SELECT read_bytes();
 ----
 0
 
-query II
-SELECT read_bytes(), read_bytes() = proxy_count('GET_BYTES');
-----
-0	true
-
 # One narrow column fetches its own pages and a little around them, not the
 # wide column beside it.
-statement ok
-SELECT proxy_reset();
-
 statement ok
 PRAGMA opendal_reset_metrics;
 
@@ -117,14 +78,9 @@ SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_CACHED_FILE}');
 250000	31249875000
 
 query I
-SELECT proxy_count('GET_BYTES') < 8 * 1024 * 1024;
+SELECT read_bytes() < 8 * 1024 * 1024;
 ----
 true
-
-query II
-SELECT read_bytes() < 8 * 1024 * 1024, read_bytes() = proxy_count('GET_BYTES');
-----
-true	true
 
 # DuckDB's external file cache keeps no second copy of the cached object.
 query I

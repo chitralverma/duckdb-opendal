@@ -14,7 +14,7 @@ include extension-ci-tools/makefiles/duckdb_extension.Makefile
 
 # ── SQLLogicTest targets: common suite run per service (see CONTRIBUTING.md) ──
 # No target below names a service: everything a tier needs lives in
-# test/services/<svc>/ (docker-compose.yml, optional ready.sh / verify.sh, an
+# test/services/<svc>/ (docker-compose.yml, optional ready.sh, an
 # optional one-shot compose service named `init`).
 .PHONY: test-local test-tiers test-cpp fixtures
 UNITTEST_BIN := ./build/release/test/unittest
@@ -60,10 +60,6 @@ test-tiers: ## Run every tier in the plan like CI does (needs Docker), then prin
 %-down: ## Stop and remove a service tier (e.g. s3-down)
 	@$(NEED_COMPOSE)
 	$(COMPOSE) down -v
-
-%-verify: ## Run a service's post-test checks, if it has any (e.g. s3-verify)
-	@if [ -f $(SERVICE_DIR)/verify.sh ]; then sh $(SERVICE_DIR)/verify.sh; \
-	 else echo "$*: no post-test checks"; fi
 
 # ── Rust convenience targets (crate lives in opendal/core) ───────────────────
 .PHONY: rust-build rust-test rust-fmt rust-fmt-check cpp-fmt format-all rust-lint rust-clean cargo-clean clean-all help

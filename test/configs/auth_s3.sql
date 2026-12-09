@@ -13,29 +13,29 @@ CREATE SECRET s3_common (
     }
 );
 
--- test/sql/common/cache.test reads one object through the data cache and the
--- counting proxy.
+-- test/sql/common/cache.test reads one object through the data cache and counts
+-- the requests of this secret.
 CREATE SECRET s3_cached (
     TYPE s3, SCOPE '{OPENDAL_CACHED_FILE}',
     config MAP{
         'access_key_id': '{OPENDAL_S3_ACCESS_KEY_ID}',
         'secret_access_key': '{OPENDAL_S3_SECRET_ACCESS_KEY}',
         'region': '{OPENDAL_S3_REGION}',
-        'endpoint': '{OPENDAL_PROXY}',
+        'endpoint': '{OPENDAL_S3_ENDPOINT}',
         'enable_virtual_host_style': 'false'
     },
     cache_config MAP{'memory_size': '64 MiB'}
 );
 
--- test/sql/common/glob_requests.test counts the requests of a glob through the
--- counting proxy.
+-- The request-count tests count the requests of this secret (CONTRIBUTING.md,
+-- "Request counts").
 CREATE SECRET s3_counted (
     TYPE s3, SCOPE '{OPENDAL_COUNTED_BASE}',
     config MAP{
         'access_key_id': '{OPENDAL_S3_ACCESS_KEY_ID}',
         'secret_access_key': '{OPENDAL_S3_SECRET_ACCESS_KEY}',
         'region': '{OPENDAL_S3_REGION}',
-        'endpoint': '{OPENDAL_PROXY}',
+        'endpoint': '{OPENDAL_S3_ENDPOINT}',
         'enable_virtual_host_style': 'false'
     }
 );

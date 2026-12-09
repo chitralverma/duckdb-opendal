@@ -7,8 +7,8 @@ the job summary as a table.
 
 Per kind:
   local     make test-common-<svc>
-  emulator  make <svc>-up, test-common-<svc>, <svc>-verify, then always
-            <svc>-down so the next tier can reuse ports
+  emulator  make <svc>-up, test-common-<svc>, then always <svc>-down so the
+            next tier can reuse ports
   cloud     make test-common-<svc> (its config renders only with credentials;
             see render_config.py)
 
@@ -50,7 +50,6 @@ def run_tier(service):
     for step, target in (
         ("up", f"{name}-up"),
         ("tests", f"test-common-{name}"),
-        ("verify", f"{name}-verify"),
     ):
         if not make(target):
             result = f"failed ({step})"

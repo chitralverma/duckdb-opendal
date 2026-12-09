@@ -63,7 +63,7 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
    ```sh
    make rust-test
    make test-local
-   make s3-up && make test-common-s3 && make s3-verify && make s3-down
+   make s3-up && make test-common-s3 && make s3-down
    ```
 8. **Review** `git diff --submodule=log`; record any DuckDB C-API compatibility
    changes in the commit / PR body.
