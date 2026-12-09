@@ -27,14 +27,3 @@ CREATE SECRET azblob_cached (
     },
     cache_config MAP{'memory_size': '64 MiB'}
 );
-
--- The request-count tests count the requests of this secret (CONTRIBUTING.md,
--- "Request counts").
-CREATE SECRET azblob_counted (
-    TYPE azblob, SCOPE '{OPENDAL_COUNTED_BASE}',
-    config MAP{
-        'endpoint': '{OPENDAL_AZBLOB_ENDPOINT}',
-        'account_name': '{OPENDAL_AZBLOB_ACCOUNT_NAME}',
-        'account_key': '{OPENDAL_AZBLOB_ACCOUNT_KEY}'
-    }
-);

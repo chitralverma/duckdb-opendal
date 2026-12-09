@@ -6,8 +6,8 @@ different client than opendal (plain Azure Blob REST + Shared Key signing), so
 `common/external_read.test` really exercises foreign-written objects.
 
 Only the Python standard library is used: the init sidecar runs on a plain
-`python:3-alpine` image. The Azure CLI image would work too but costs a >1 GB
-pull on every CI run.
+Python Alpine image. The Azure CLI image would work too but costs a >1 GB pull
+on every CI run.
 
 Env (all have emulator defaults; the account/key are Azurite's public
 well-known credentials):

@@ -5,7 +5,6 @@
   "test_env": [
     { "env_name": "OPENDAL_BASE", "env_value": "azblob://warehouse/odfs" },
     { "env_name": "OPENDAL_SERVICE", "env_value": "azblob" },
-    { "env_name": "OPENDAL_COUNTED_BASE", "env_value": "azblob://warehouse/counted" },
     { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "azblob://warehouse/external" },
     { "env_name": "OPENDAL_AZBLOB_CONTAINER", "env_value": "warehouse" },
     { "env_name": "OPENDAL_AZBLOB_ENDPOINT", "env_value": "http://127.0.0.1:19110/devstoreaccount1" },

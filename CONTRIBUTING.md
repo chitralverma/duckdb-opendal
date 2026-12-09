@@ -190,10 +190,8 @@ Tests count the requests of a statement with
 [`opendal_metrics()`](docs/observability.md): `PRAGMA opendal_reset_metrics`,
 the statement, then a filter on the `secret_name` of the URL. Two secrets on one
 bucket share `scheme` and `authority`, so only `secret_name` separates their
-requests. A tier that sets `OPENDAL_COUNTED_BASE`, and a secret for it, runs
-`common/directory_requests.test` and `common/glob_requests.test`. A tier that
-sets `OPENDAL_CACHED_FILE`, and a secret with a data cache for it, runs
-`common/cache.test`.
+requests. A tier that sets `OPENDAL_CACHED_FILE`, and a secret with a data
+cache for it, runs `common/cache.test`.
 
 ### How env substitution works
 

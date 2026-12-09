@@ -9,7 +9,6 @@
 
 #include "httplib.hpp"
 
-#include <cstring>
 #include <thread>
 
 namespace httplib = duckdb_httplib;
@@ -20,8 +19,6 @@ namespace {
 
 const char *const LAST_MODIFIED = "Thu, 01 Jan 2026 00:00:00 GMT";
 const char *const COPY_LAST_MODIFIED = "2026-01-01T00:00:00.000Z";
-const char *const PART_NUMBER_OPEN = "<PartNumber>";
-const char *const PART_NUMBER_CLOSE = "</PartNumber>";
 
 string ETag(const string &data) {
 	return "\"" + std::to_string(std::hash<string> {}(data)) + "\"";
@@ -32,16 +29,21 @@ int Fail(httplib::Response &res, int status, const string &code, const string &m
 	return status;
 }
 
-vector<idx_t> PartNumbers(const string &completion) {
-	vector<idx_t> numbers;
-	auto position = completion.find(PART_NUMBER_OPEN);
-	while (position != string::npos) {
-		position += strlen(PART_NUMBER_OPEN);
-		auto end = completion.find(PART_NUMBER_CLOSE, position);
-		numbers.push_back(std::stoull(completion.substr(position, end - position)));
-		position = completion.find(PART_NUMBER_OPEN, end);
+//! The text of the next <name> element at or after position
+bool NextElement(const string &xml, const string &name, idx_t &position, string &text) {
+	auto open = "<" + name + ">";
+	auto start = xml.find(open, position);
+	if (start == string::npos) {
+		return false;
 	}
-	return numbers;
+	start += open.size();
+	auto end = xml.find("</" + name + ">", start);
+	if (end == string::npos) {
+		return false;
+	}
+	text = xml.substr(start, end - start);
+	position = end;
+	return true;
 }
 
 } // namespace
@@ -88,10 +90,9 @@ struct MockS3Server::Impl {
 			if (upload == uploads.end()) {
 				return Fail(res, 404, "NoSuchUpload", "no such upload");
 			}
-			if (req.method == "PUT") {
+			if (req.method == "PUT" && !req.has_header("x-amz-copy-source")) {
 				upload->second.parts[std::stoull(req.get_param_value("partNumber"))] = req.body;
-				res.set_header("ETag", ETag(req.body));
-				return LoseReply(req, res) ? 503 : 200;
+				return Stored(req, res, ETag(req.body));
 			}
 			if (req.method == "POST") {
 				return Complete(req, res, upload);
@@ -100,11 +101,9 @@ struct MockS3Server::Impl {
 				uploads.erase(upload);
 				return 204;
 			}
-		}
-		if (req.method == "PUT") {
+		} else if (req.method == "PUT") {
 			return Put(req, res);
-		}
-		if (req.method == "GET" || req.method == "HEAD") {
+		} else if (req.method == "HEAD") {
 			auto object = objects.find(req.path);
 			if (object == objects.end()) {
 				return Fail(res, 404, "NoSuchKey", "no such key");
@@ -123,8 +122,18 @@ struct MockS3Server::Impl {
 			return Fail(res, 500, "InternalError", "injected completion failure");
 		}
 		string data;
-		for (auto number : PartNumbers(req.body)) {
-			data += upload->second.parts.at(number);
+		idx_t position = 0;
+		string number;
+		string etag;
+		while (NextElement(req.body, "PartNumber", position, number)) {
+			if (!NextElement(req.body, "ETag", position, etag)) {
+				return Fail(res, 400, "MalformedXML", "part without an ETag");
+			}
+			auto part = upload->second.parts.find(std::stoull(number));
+			if (part == upload->second.parts.end() || StringUtil::Replace(etag, "&quot;", "\"") != ETag(part->second)) {
+				return Fail(res, 400, "InvalidPart", "unknown part or ETag");
+			}
+			data += part->second;
 		}
 		objects[req.path] = data;
 		uploads.erase(upload);
@@ -137,27 +146,33 @@ struct MockS3Server::Impl {
 	int Put(const httplib::Request &req, httplib::Response &res) {
 		if (!req.has_header("x-amz-copy-source")) {
 			objects[req.path] = req.body;
-			res.set_header("ETag", ETag(req.body));
-			return LoseReply(req, res) ? 503 : 200;
+			return Stored(req, res, ETag(req.body));
 		}
 		auto source = objects.find("/" + req.get_header_value("x-amz-copy-source"));
 		if (source == objects.end()) {
 			return Fail(res, 404, "NoSuchKey", "no such copy source");
 		}
 		objects[req.path] = source->second;
+		if (LoseReply(req)) {
+			return Fail(res, 503, "ServiceUnavailable", "lost reply");
+		}
 		res.set_content("<CopyObjectResult><ETag>" + ETag(source->second) + "</ETag><LastModified>" +
 		                    COPY_LAST_MODIFIED + "</LastModified></CopyObjectResult>",
 		                "application/xml");
-		return LoseReply(req, res) ? 503 : 200;
+		return 200;
 	}
 
-	bool LoseReply(const httplib::Request &req, httplib::Response &res) {
-		if (faults.lost_reply_prefix.empty() || !StringUtil::StartsWith(req.path, faults.lost_reply_prefix) ||
-		    !lost_targets.insert(req.target).second) {
-			return false;
+	int Stored(const httplib::Request &req, httplib::Response &res, const string &etag) {
+		if (LoseReply(req)) {
+			return Fail(res, 503, "ServiceUnavailable", "lost reply");
 		}
-		Fail(res, 503, "ServiceUnavailable", "lost reply");
-		return true;
+		res.set_header("ETag", etag);
+		return 200;
+	}
+
+	bool LoseReply(const httplib::Request &req) {
+		return !faults.lost_reply_prefix.empty() && StringUtil::StartsWith(req.path, faults.lost_reply_prefix) &&
+		       lost_targets.insert(req.target).second;
 	}
 
 	MockS3Faults faults;

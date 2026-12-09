@@ -27,19 +27,6 @@ CREATE SECRET s3_cached (
     cache_config MAP{'memory_size': '64 MiB'}
 );
 
--- The request-count tests count the requests of this secret (CONTRIBUTING.md,
--- "Request counts").
-CREATE SECRET s3_counted (
-    TYPE s3, SCOPE '{OPENDAL_COUNTED_BASE}',
-    config MAP{
-        'access_key_id': '{OPENDAL_S3_ACCESS_KEY_ID}',
-        'secret_access_key': '{OPENDAL_S3_SECRET_ACCESS_KEY}',
-        'region': '{OPENDAL_S3_REGION}',
-        'endpoint': '{OPENDAL_S3_ENDPOINT}',
-        'enable_virtual_host_style': 'false'
-    }
-);
-
 -- test/sql/common/list_versions.test lists the versions in a bucket with
 -- versioning.
 CREATE SECRET s3_versioned (

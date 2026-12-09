@@ -25,14 +25,3 @@ CREATE SECRET r2_cached (
     },
     cache_config MAP{'memory_size': '64 MiB'}
 );
-
--- The request-count tests count the requests of this secret (CONTRIBUTING.md,
--- "Request counts").
-CREATE SECRET r2_counted (
-    TYPE r2, SCOPE '{OPENDAL_COUNTED_BASE}',
-    config MAP{
-        'endpoint': '{OPENDAL_R2_ENDPOINT}',
-        'access_key_id': '{OPENDAL_R2_ACCESS_KEY_ID}',
-        'secret_access_key': '{OPENDAL_R2_SECRET_ACCESS_KEY}'
-    }
-);

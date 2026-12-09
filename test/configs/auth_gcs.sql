@@ -37,15 +37,3 @@ CREATE SECRET gcs_cached (
     },
     cache_config MAP{'memory_size': '64 MiB'}
 );
-
--- The request-count tests count the requests of this secret (CONTRIBUTING.md,
--- "Request counts").
-CREATE SECRET gcs_counted (
-    TYPE gcs, SCOPE '{OPENDAL_COUNTED_BASE}',
-    config MAP{
-        'endpoint': '{OPENDAL_GCS_ENDPOINT}',
-        'skip_signature': 'true',
-        'disable_config_load': 'true',
-        'disable_vm_metadata': 'true'
-    }
-);

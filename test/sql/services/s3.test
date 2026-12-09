@@ -168,10 +168,10 @@ failed to deserialize config
 # block is idempotent against a bucket left dirty by a previous run.
 statement ok
 COPY (SELECT range % 8 AS part, range AS v FROM range(64))
-TO '{OPENDAL_COUNTED_BASE}/parts' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+TO 's3://warehouse/svc/parts' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
 
 query I
-SELECT count(*) FROM glob('{OPENDAL_COUNTED_BASE}/parts/**/*.parquet');
+SELECT count(*) FROM glob('s3://warehouse/svc/parts/**/*.parquet');
 ----
 8
 
@@ -182,17 +182,17 @@ PRAGMA opendal_reset_metrics;
 
 statement ok
 COPY (SELECT 9 AS part, 1 AS v)
-TO '{OPENDAL_COUNTED_BASE}/parts' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+TO 's3://warehouse/svc/parts' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
 
 query II
 SELECT service_operation, count
 FROM opendal_metrics()
-WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_COUNTED_BASE}'))
+WHERE secret_name = (SELECT secret_name FROM opendal_info('s3://warehouse/svc/parts'))
   AND metric = 'http_request_duration_seconds' AND operation = 'delete';
 ----
 DeleteObjects	1
 
 query I
-SELECT count(*) FROM glob('{OPENDAL_COUNTED_BASE}/parts/**/*.parquet');
+SELECT count(*) FROM glob('s3://warehouse/svc/parts/**/*.parquet');
 ----
 1

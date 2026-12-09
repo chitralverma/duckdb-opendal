@@ -4,8 +4,10 @@
 
 #
 # {OPENDAL_CACHED_FILE} is the 24 MB ext_big.parquet fixture behind its own
-# secret with a data cache, set up by the config's init script. The response
-# bytes of its read requests count the object data that the service sent.
+# secret with a data cache, set up by the config's init script. read_bytes()
+# counts the object data that the extension received. cut_reads() counts the
+# read requests that stopped before the end of their response, so when it is 0,
+# read_bytes() is also the object data that the service sent.
 
 require opendal
 
@@ -22,19 +24,19 @@ statement ok
 SET cache_local_files = true;
 
 statement ok
-CREATE MACRO read_requests() AS (
-    SELECT coalesce(sum(count), 0)
-    FROM opendal_metrics()
-    WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_CACHED_FILE}'))
-      AND metric = 'http_request_duration_seconds' AND operation = 'read'
-);
-
-statement ok
 CREATE MACRO read_bytes() AS (
     SELECT coalesce(sum(sum), 0)
     FROM opendal_metrics()
     WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_CACHED_FILE}'))
       AND metric = 'http_response_bytes' AND operation = 'read'
+);
+
+statement ok
+CREATE MACRO cut_reads() AS (
+    SELECT coalesce(sum(value), 0)
+    FROM opendal_metrics()
+    WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_CACHED_FILE}'))
+      AND metric = 'http_connection_errors_total' AND operation = 'read'
 );
 
 # Reading the footer fetches the chunks at the end of the object: one fill, not
@@ -47,10 +49,10 @@ SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
 ----
 250000
 
-query II
-SELECT read_requests() > 0, read_bytes() < 2 * 1024 * 1024;
+query III
+SELECT read_bytes() > 0, read_bytes() < 2 * 1024 * 1024, cut_reads();
 ----
-true	true
+true	true	0
 
 # Reading it again is served from the cache. Metadata requests still go out, so
 # this counts object bytes, not requests.
@@ -62,10 +64,10 @@ SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
 ----
 250000
 
-query I
-SELECT read_bytes();
+query II
+SELECT read_bytes(), cut_reads();
 ----
-0
+0	0
 
 # One narrow column fetches its own pages and a little around them, not the
 # wide column beside it.
@@ -77,10 +79,10 @@ SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_CACHED_FILE}');
 ----
 250000	31249875000
 
-query I
-SELECT read_bytes() < 8 * 1024 * 1024;
+query II
+SELECT read_bytes() < 8 * 1024 * 1024, cut_reads();
 ----
-true
+true	0
 
 # DuckDB's external file cache keeps no second copy of the cached object.
 query I
