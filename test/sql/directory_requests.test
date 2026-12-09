@@ -1,5 +1,5 @@
 # name: test/sql/directory_requests.test
-# description: The requests that a directory check sends
+# description: The requests that a directory check and a directory overwrite send
 # group: [sql]
 
 require opendal
@@ -37,3 +37,30 @@ query II
 FROM requests() WHERE operation <> 'write';
 ----
 list	1
+
+# OVERWRITE removes the 8 objects of a directory with one batch delete, a POST
+# request, not with 8 DELETE requests.
+statement ok
+COPY (SELECT range % 8 AS part, range AS v FROM range(64))
+TO '{OPENDAL_BASE}/directory_requests_overwrite' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+COPY (SELECT 9 AS part, 1 AS v)
+TO '{OPENDAL_BASE}/directory_requests_overwrite' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+query II
+SELECT http_method, sum(count)
+FROM opendal_metrics()
+WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_BASE}'))
+  AND metric = 'http_request_duration_seconds' AND operation = 'delete'
+GROUP BY http_method;
+----
+POST	1
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/directory_requests_overwrite/**/*.parquet');
+----
+1

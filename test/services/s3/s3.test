@@ -164,39 +164,6 @@ SELECT * FROM opendal_stat('s3://invalid-config-bucket/file');
 ----
 failed to deserialize config
 
-# Write 8 partitions with one file each. OVERWRITE removes objects from an
-# earlier run.
-statement ok
-COPY (SELECT range % 8 AS part, range AS v FROM range(64))
-TO 's3://warehouse/svc/parts' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
-
-query I
-SELECT count(*) FROM glob('s3://warehouse/svc/parts/**/*.parquet');
-----
-8
-
-# OVERWRITE removes the 8 objects with one DeleteObjects request, not with 8
-# DeleteObject requests.
-statement ok
-PRAGMA opendal_reset_metrics;
-
-statement ok
-COPY (SELECT 9 AS part, 1 AS v)
-TO 's3://warehouse/svc/parts' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
-
-query II
-SELECT service_operation, count
-FROM opendal_metrics()
-WHERE secret_name = (SELECT secret_name FROM opendal_info('s3://warehouse/svc/parts'))
-  AND metric = 'http_request_duration_seconds' AND operation = 'delete';
-----
-DeleteObjects	1
-
-query I
-SELECT count(*) FROM glob('s3://warehouse/svc/parts/**/*.parquet');
-----
-1
-
 # Floci fails CompleteMultipartUpload and PutObject for sessions of the `fault`
 # role (`init.sh`). The default retry policy retries 3 times, so each failing
 # request is sent 4 times. The extension aborts a failed multipart upload.

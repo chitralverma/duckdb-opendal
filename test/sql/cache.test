@@ -38,8 +38,8 @@ CREATE MACRO incomplete_reads() AS (
       AND metric = 'http_connection_errors_total' AND operation = 'read'
 );
 
-# Reading the footer fetches the chunks at the end of the object: one fill, not
-# the whole file.
+# Reading the footer fetches the two 256 KiB chunks at the end of the object,
+# not the whole file. With 1 MiB chunks it fetches 788,813 bytes.
 statement ok
 PRAGMA opendal_reset_metrics;
 
@@ -49,9 +49,21 @@ SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
 250000
 
 query III
-SELECT read_bytes() > 0, read_bytes() < 2 * 1024 * 1024, incomplete_reads();
+SELECT read_bytes() > 0, read_bytes() <= 512 * 1024, incomplete_reads();
 ----
 true	true	0
+
+# A read counts as an operation and as the GET requests that it sends.
+query II
+SELECT DISTINCT metric, http_method
+FROM opendal_metrics()
+WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_CACHED_FILE}'))
+  AND metric IN ('operation_duration_seconds', 'http_request_duration_seconds')
+  AND operation = 'read'
+ORDER BY ALL;
+----
+http_request_duration_seconds	GET
+operation_duration_seconds	NULL
 
 # Reading it again is served from the cache. Metadata requests still go out, so
 # this counts object bytes, not requests.

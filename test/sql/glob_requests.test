@@ -43,8 +43,7 @@ SELECT count(*) FROM requests() WHERE operation = 'stat';
 ----
 0
 
-# A `**` glob lists the tree with one request. A `*` component lists each
-# directory that can match. A glob sends no other request.
+# A `**` glob lists the tree with one request. A glob sends no other request.
 statement ok
 PRAGMA opendal_reset_metrics;
 
@@ -66,7 +65,11 @@ SELECT count(*) FROM glob('{OPENDAL_BASE}/glob_requests/*/*.parquet');
 ----
 8
 
+# A `*` component lists each directory that can match: 9 requests. Where the
+# service lists keys in order from a given key, the glob first filters one
+# listing of the tree, which here takes 1 request. `azblob` and `gcs` walk.
 query II
+SELECT operation, requests = CASE WHEN '{OPENDAL_SERVICE}' IN ('azblob', 'gcs') THEN 9 ELSE 1 END
 FROM requests();
 ----
-list	9
+list	true

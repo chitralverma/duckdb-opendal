@@ -45,6 +45,7 @@ One row for each series. A series is one combination of the label columns
 | `kind`              | `VARCHAR`                            | The [kind](#metric-kinds) of the metric: `counter`, `gauge` or `histogram`            |
 | `operation`         | `VARCHAR`                            | The operation, such as `read`, `write`, `stat`, `list` or `delete`                    |
 | `service_operation` | `VARCHAR`                            | The request type of the service, such as `GetObject`, or `NULL`                       |
+| `http_method`       | `VARCHAR`                            | The method of an [HTTP request](#http-metrics), such as `GET`, or `NULL`              |
 | `error`             | `VARCHAR`                            | The error kind of an error or a retry, such as `NotFound` or `RateLimited`, or `NULL` |
 | `status_code`       | `USMALLINT`                          | The HTTP status of `http_status_errors_total`, or `NULL`                              |
 | `value`             | `BIGINT`                             | The value of a [counter](#counters) or a [gauge](#gauges)                             |
@@ -187,6 +188,10 @@ and stops the other requests when a hedge wins. Each stopped request counts in
 
 A request without an operation, such as a request for credentials, has the
 operation `unknown`.
+
+The column `http_method` gives the method of each request, such as `GET`,
+`PUT`, `HEAD`, `POST`, `PATCH` or `DELETE`. A method that is not a standard
+HTTP or WebDAV method shows as `_OTHER`.
 
 ## Examples
 

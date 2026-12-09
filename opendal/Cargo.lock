@@ -585,7 +585,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1508,7 +1508,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "opendal"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "opendal-core",
  "opendal-http-transport-reqwest",
@@ -1529,7 +1529,7 @@ dependencies = [
 [[package]]
 name = "opendal-core"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "anyhow",
  "asyncband 0.8.0",
@@ -1556,7 +1556,7 @@ dependencies = [
 [[package]]
 name = "opendal-executor-tokio"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "opendal-core",
  "tokio",
@@ -1565,7 +1565,7 @@ dependencies = [
 [[package]]
 name = "opendal-http-transport-reqwest"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "futures",
  "http",
@@ -1577,7 +1577,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-cache"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "bytes",
  "futures",
@@ -1589,7 +1589,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-concurrent-limit"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "asyncband 0.8.0",
  "futures",
@@ -1600,7 +1600,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-hedge"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "futures",
  "opendal-core",
@@ -1610,7 +1610,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-observe-metrics-common"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "futures",
  "http",
@@ -1620,7 +1620,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-retry"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "backon",
  "log",
@@ -1630,7 +1630,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-timeout"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "futures",
  "opendal-core",
@@ -1640,7 +1640,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-azblob"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "base64",
  "bytes",
@@ -1662,7 +1662,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-azdls"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "asyncband 0.8.0",
  "base64",
@@ -1683,7 +1683,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-azfile"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "bytes",
  "http",
@@ -1701,7 +1701,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-azure-common"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "http",
  "opendal-core",
@@ -1710,7 +1710,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-foyer"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "asyncband 0.8.0",
  "foyer",
@@ -1722,7 +1722,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-fs"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "bytes",
  "libc",
@@ -1737,7 +1737,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-gcs"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "async-trait",
  "base64",
@@ -1761,7 +1761,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-http"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "http",
  "log",
@@ -1772,7 +1772,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-s3"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
 dependencies = [
  "base64",
  "bytes",
@@ -2308,7 +2308,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2365,7 +2365,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2722,7 +2722,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3188,7 +3188,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -122,7 +122,7 @@ Each release pins a DuckDB version and an Apache OpenDAL release or revision:
 
 | Extension           | DuckDB | OpenDAL   | Services                                                                        |
 | ------------------- | ------ | --------- | ------------------------------------------------------------------------------- |
-| unreleased (`main`) | v2.0.x | `5680570` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `minio`, `r2`, `s3` |
+| unreleased (`main`) | v2.0.x | `1491b7e` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `minio`, `r2`, `s3` |
 | 0.2.0               | v2.0.x | `fce9cde` | `azblob`, `azdls`, `azfile`, `fs`, `gcs`, `http`, `memory`, `s3`                |
 | 0.1.0               | v1.5.x | `3180510` | `fs`, `memory`, `s3`                                                            |
 

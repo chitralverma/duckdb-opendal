@@ -6,6 +6,7 @@
     { "env_name": "OPENDAL_BASE", "env_value": "azdls://${OPENDAL_AZDLS_HOST}/odfs" },
     { "env_name": "OPENDAL_AZDLS_HOST", "env_value": "${OPENDAL_AZDLS_HOST}" },
     { "env_name": "OPENDAL_AZDLS_FILESYSTEM", "env_value": "${OPENDAL_AZDLS_FILESYSTEM}" },
-    { "env_name": "OPENDAL_AZDLS_ACCOUNT_KEY", "env_value": "${OPENDAL_AZDLS_ACCOUNT_KEY}" }
+    { "env_name": "OPENDAL_AZDLS_ACCOUNT_KEY", "env_value": "${OPENDAL_AZDLS_ACCOUNT_KEY}" },
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "azdls://${OPENDAL_AZDLS_HOST}/external/ext_big.parquet" }
   ]
 }
