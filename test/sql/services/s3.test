@@ -156,6 +156,11 @@ SELECT * FROM opendal_copy('s3://warehouse/svc/xsrc.parquet', 's3://warehouse/sv
 ----
 ConditionNotMatch
 
+query II
+SELECT count(*), sum(v) FROM read_parquet('s3://warehouse/svc/tuned.parquet');
+----
+500	249500
+
 # Typed service config values are validated by OpenDAL and propagated as input
 # errors (this fails at operator build, before any network call).
 statement ok

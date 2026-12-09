@@ -18,7 +18,7 @@ set ignore_error_messages
 
 # gcs reports copy_with_if_not_exists = false, so the typed option fails fast with
 # a clear capability error rather than silently overwriting (contrast: the local
-# fs service supports it, and MinIO advertises it).
+# fs service supports it, and the s3 service advertises it).
 statement ok
 COPY (SELECT range AS id FROM range(10)) TO 'gcs://warehouse/svc/cp_src.parquet' (FORMAT parquet);
 

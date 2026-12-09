@@ -77,7 +77,9 @@ that binds `{OPENDAL_BASE}` (and any service params) and creates its secret via
 `test/sql/services/<name>.test`.
 
 `make test-common-<name>` runs the common suite (plus that service's quirks test,
-if any) against one service by setting `DUCKDB_TEST_CONFIG=test/configs/<name>.json`.
+if any) against one service by setting `DUCKDB_TEST_CONFIG=test/configs/<name>.json`
+and exporting `test/services/<name>/client.env`, if it exists. A direct `unittest`
+run must export it too: without it, the s3 fault tests call the real AWS STS.
 
 ```sh
 make test-local            # every test that needs no infrastructure
