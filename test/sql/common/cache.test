@@ -5,9 +5,9 @@
 #
 # {OPENDAL_CACHED_FILE} is the 24 MB ext_big.parquet fixture behind its own
 # secret with a data cache, set up by the config's init script. read_bytes()
-# counts the object data that the extension received. cut_reads() counts the
-# read requests that stopped before the end of their response, so when it is 0,
-# read_bytes() is also the object data that the service sent.
+# counts the object data that the extension received. incomplete_reads() counts
+# the read requests without a complete response, so when it is 0, read_bytes()
+# is also the object data that the service sent.
 
 require opendal
 
@@ -32,7 +32,7 @@ CREATE MACRO read_bytes() AS (
 );
 
 statement ok
-CREATE MACRO cut_reads() AS (
+CREATE MACRO incomplete_reads() AS (
     SELECT coalesce(sum(value), 0)
     FROM opendal_metrics()
     WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_CACHED_FILE}'))
@@ -50,7 +50,7 @@ SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
 250000
 
 query III
-SELECT read_bytes() > 0, read_bytes() < 2 * 1024 * 1024, cut_reads();
+SELECT read_bytes() > 0, read_bytes() < 2 * 1024 * 1024, incomplete_reads();
 ----
 true	true	0
 
@@ -65,7 +65,7 @@ SELECT num_rows FROM parquet_file_metadata('{OPENDAL_CACHED_FILE}');
 250000
 
 query II
-SELECT read_bytes(), cut_reads();
+SELECT read_bytes(), incomplete_reads();
 ----
 0	0
 
@@ -80,7 +80,7 @@ SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_CACHED_FILE}');
 250000	31249875000
 
 query II
-SELECT read_bytes() < 8 * 1024 * 1024, cut_reads();
+SELECT read_bytes() < 8 * 1024 * 1024, incomplete_reads();
 ----
 true	0
 

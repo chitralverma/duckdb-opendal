@@ -191,7 +191,9 @@ Tests count the requests of a statement with
 the statement, then a filter on the `secret_name` of the URL. Two secrets on one
 bucket share `scheme` and `authority`, so only `secret_name` separates their
 requests. A tier that sets `OPENDAL_CACHED_FILE`, and a secret with a data
-cache for it, runs `common/cache.test`.
+cache for it, runs `common/cache.test`. `common/directory_requests.test` and
+`common/glob_requests.test` run only on the services in their
+`require-env OPENDAL_SERVICE` line, so add a new emulator tier there.
 
 ### How env substitution works
 

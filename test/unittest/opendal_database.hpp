@@ -7,7 +7,6 @@
 
 namespace duckdb {
 
-//! An in-memory database with the extension loaded
 class OpenDalDatabase {
 public:
 	OpenDalDatabase() : database(nullptr), connection(database) {

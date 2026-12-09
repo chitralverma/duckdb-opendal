@@ -8,7 +8,8 @@ require parquet
 
 require-env OPENDAL_BASE
 
-# The counts hold on these services. fs and memory send no HTTP requests.
+# The counts hold on these services. fs and memory send no HTTP requests, and
+# no tier measures azdls and azfile.
 require-env OPENDAL_SERVICE s3 minio azblob gcs r2
 
 # Do not skip service (HTTP/connection) errors.

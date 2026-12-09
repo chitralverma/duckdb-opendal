@@ -29,7 +29,6 @@ int Fail(httplib::Response &res, int status, const string &code, const string &m
 	return status;
 }
 
-//! The text of the next <name> element at or after position
 bool NextElement(const string &xml, const string &name, idx_t &position, string &text) {
 	auto open = "<" + name + ">";
 	auto start = xml.find(open, position);
@@ -50,6 +49,7 @@ bool NextElement(const string &xml, const string &name, idx_t &position, string 
 
 struct MockS3Server::Impl {
 	struct Upload {
+		string path;
 		map<idx_t, string> parts;
 	};
 
@@ -57,6 +57,10 @@ struct MockS3Server::Impl {
 		auto handler = [this](const httplib::Request &req, httplib::Response &res) {
 			lock_guard<mutex> guard(lock);
 			res.status = Answer(req, res);
+			if (res.status == 200 && req.method == "PUT" && LoseReply(req)) {
+				res = httplib::Response();
+				res.status = Fail(res, 503, "ServiceUnavailable", "lost reply");
+			}
 			requests.push_back(MockS3Request {req.method, req.target, res.status});
 		};
 		server.Get(".*", handler);
@@ -79,7 +83,7 @@ struct MockS3Server::Impl {
 	int Answer(const httplib::Request &req, httplib::Response &res) {
 		if (req.method == "POST" && req.has_param("uploads")) {
 			auto upload_id = "upload-" + std::to_string(++last_upload);
-			uploads[upload_id] = Upload();
+			uploads[upload_id] = Upload {req.path, {}};
 			res.set_content("<InitiateMultipartUploadResult><UploadId>" + upload_id +
 			                    "</UploadId></InitiateMultipartUploadResult>",
 			                "application/xml");
@@ -87,12 +91,13 @@ struct MockS3Server::Impl {
 		}
 		if (req.has_param("uploadId")) {
 			auto upload = uploads.find(req.get_param_value("uploadId"));
-			if (upload == uploads.end()) {
+			if (upload == uploads.end() || upload->second.path != req.path) {
 				return Fail(res, 404, "NoSuchUpload", "no such upload");
 			}
 			if (req.method == "PUT" && !req.has_header("x-amz-copy-source")) {
 				upload->second.parts[std::stoull(req.get_param_value("partNumber"))] = req.body;
-				return Stored(req, res, ETag(req.body));
+				res.set_header("ETag", ETag(req.body));
+				return 200;
 			}
 			if (req.method == "POST") {
 				return Complete(req, res, upload);
@@ -110,7 +115,7 @@ struct MockS3Server::Impl {
 			}
 			res.set_header("ETag", ETag(object->second));
 			res.set_header("Last-Modified", LAST_MODIFIED);
-			res.set_content(object->second, "application/octet-stream");
+			res.set_header("Content-Length", std::to_string(object->second.size()));
 			return 200;
 		}
 		return Fail(res, 501, "NotImplemented", req.method + " " + req.target);
@@ -146,27 +151,17 @@ struct MockS3Server::Impl {
 	int Put(const httplib::Request &req, httplib::Response &res) {
 		if (!req.has_header("x-amz-copy-source")) {
 			objects[req.path] = req.body;
-			return Stored(req, res, ETag(req.body));
+			res.set_header("ETag", ETag(req.body));
+			return 200;
 		}
-		auto source = objects.find("/" + req.get_header_value("x-amz-copy-source"));
+		auto source = objects.find("/" + httplib::decode_path_component(req.get_header_value("x-amz-copy-source")));
 		if (source == objects.end()) {
 			return Fail(res, 404, "NoSuchKey", "no such copy source");
 		}
 		objects[req.path] = source->second;
-		if (LoseReply(req)) {
-			return Fail(res, 503, "ServiceUnavailable", "lost reply");
-		}
 		res.set_content("<CopyObjectResult><ETag>" + ETag(source->second) + "</ETag><LastModified>" +
 		                    COPY_LAST_MODIFIED + "</LastModified></CopyObjectResult>",
 		                "application/xml");
-		return 200;
-	}
-
-	int Stored(const httplib::Request &req, httplib::Response &res, const string &etag) {
-		if (LoseReply(req)) {
-			return Fail(res, 503, "ServiceUnavailable", "lost reply");
-		}
-		res.set_header("ETag", etag);
 		return 200;
 	}
 

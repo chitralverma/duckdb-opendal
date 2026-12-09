@@ -8,14 +8,15 @@ namespace duckdb {
 
 namespace {
 
-//! About 7.8 MB of CSV, so a 5 MiB part size gives a multipart upload of two parts
+const string PART_SIZE = "5 MiB";
+//! About 7.8 MB of CSV: a multipart upload of two parts of PART_SIZE
 const string ROWS = "SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(15000)";
 const string EXPECTED = "s3://bucket/expected.csv";
 
 void CreateSecret(OpenDalDatabase &database, const MockS3Server &server) {
 	database.Run("CREATE SECRET mock_s3 (TYPE s3, SCOPE 's3://bucket', config MAP{'access_key_id': 'mock', "
 	             "'secret_access_key': 'mock', 'region': 'us-east-1', 'endpoint': '" +
-	             server.Endpoint() + "'}, io_config MAP{'write.chunk_size': '5 MiB'})");
+	             server.Endpoint() + "'}, io_config MAP{'write.chunk_size': '" + PART_SIZE + "'})");
 }
 
 string WriteRows(const string &url) {
