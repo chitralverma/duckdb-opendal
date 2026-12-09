@@ -1,5 +1,3 @@
-"""Tests for next_version.py. Run: python3 -m unittest discover -s scripts"""
-
 import os
 import subprocess
 import tempfile
@@ -107,8 +105,6 @@ class Readme(unittest.TestCase):
 
 
 class History(unittest.TestCase):
-    """Runs the script's git queries on a throwaway repository."""
-
     def setUp(self):
         self.cwd = os.getcwd()
         self.repo = tempfile.TemporaryDirectory()

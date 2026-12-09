@@ -1,19 +1,10 @@
 #!/usr/bin/env python3
 """Find the next extension version and start it in the working tree.
 
-The next version comes from the newest release tag `vX.Y.Z` that HEAD contains:
-
-  new DuckDB minor line in `duckdb_version`   0.x: minor   from 1.0: major
-  any other change                            patch        from 1.0: minor for a `feat` title, else patch
-
-A version that is already high enough on HEAD, or in the open version PR, wins.
-
-Usage:
-  next_version.py [--base TAG] [--head REV] [--pr-ref REF] [--write]
-
-Prints `version=X.Y.Z` when the version must change, and nothing when it need not.
-With `--write`, it also edits the version files. In GitHub Actions, it writes
-the same line to `$GITHUB_OUTPUT`.
+The rules are in MAINTAINING.md, "The version PR". Prints `version=X.Y.Z` when
+the version must change, and nothing when it need not. With `--write`, it also
+edits the version files. In GitHub Actions, it writes the same line to
+`$GITHUB_OUTPUT`.
 """
 
 import argparse
@@ -57,7 +48,6 @@ def read(rev, path):
 
 
 def last_release_tag(head):
-    """The highest `vX.Y.Z` tag that `head` contains, or None."""
     versions = []
     for tag in git("tag", "--merged", head).split():
         match = RELEASE_TAG.match(tag)
@@ -67,7 +57,6 @@ def last_release_tag(head):
 
 
 def duckdb_line(rev):
-    """The (major, minor) of every `duckdb_version` in the workflows at `rev`."""
     found = subprocess.run(
         ["git", "grep", "-h", "-E", "duckdb_version:", rev, "--", WORKFLOWS],
         check=False,
@@ -85,7 +74,6 @@ def has_feat(base, head):
 
 
 def wanted(released, new_duckdb_line, feat):
-    """The lowest version that the changes since `released` need."""
     major, minor, patch = released
     if new_duckdb_line:
         return (0, minor + 1, 0) if major == 0 else (major + 1, 0, 0)
@@ -166,7 +154,6 @@ def write(version, tag):
 
 
 def plan(base, head, pr_ref):
-    """The version to start, or None when HEAD needs no change."""
     released = parse(base[1:])
     new_line = duckdb_line(base) != duckdb_line(head)
     target = wanted(released, new_line, has_feat(base, head))

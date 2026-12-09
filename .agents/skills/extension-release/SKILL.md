@@ -24,13 +24,13 @@ DuckDB / OpenDAL upgrades for this release are already merged.
 
 ## Workflow (do not skip ahead)
 
-1. **Pre-flight**: `main` is green; working tree clean; the open version PR
-   (`chore: start version X.Y.Z`, branch `ci/next-version`) has the version to
-   release. To release a higher version, raise `version` in `opendal/Cargo.toml`
-   on that PR. See `MAINTAINING.md`, "The version PR".
-2. **Merge the version PR.** It sets `version` in `opendal/Cargo.toml` (the source
-   of truth) and in `opendal/Cargo.lock`. Do **not** bump `pyproject.toml` (that
-   is the `duckdb-opendal-tooling` venv, not the extension).
+1. **Pre-flight**: `main` is green; working tree clean.
+2. **Merge the open version PR** (`chore: start version X.Y.Z`, branch
+   `ci/next-version`), if there is one. It sets `version` in `opendal/Cargo.toml`
+   (the source of truth) and in `opendal/Cargo.lock`. To release a higher
+   version, raise `version` on that PR first. See `MAINTAINING.md`, "The version
+   PR". Do **not** bump `pyproject.toml` (that is the `duckdb-opendal-tooling`
+   venv, not the extension).
 3. **Update the compatibility matrix** in `README.md`: rename the
    `X.Y.Z (unreleased)` row to `X.Y.Z` and check its DuckDB, OpenDAL `rev` and
    services cells.
