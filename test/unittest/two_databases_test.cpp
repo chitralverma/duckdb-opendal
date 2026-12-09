@@ -1,6 +1,7 @@
 #include "catch.hpp"
 
-#include "opendal_database.hpp"
+#include "duckdb.hpp"
+#include "test_helpers.hpp"
 
 namespace duckdb {
 
@@ -10,6 +11,27 @@ const string WRITE_ONE = "COPY (SELECT 1 AS a) TO 'memory://two/a.csv'";
 const string WRITE_TWO = "COPY (SELECT 2 AS a) TO 'memory://two/a.csv'";
 const string FILES = "FROM glob('memory://two/*')";
 const string COUNTED_SERIES = "FROM opendal_metrics() WHERE kind <> 'gauge'";
+
+class OpenDalDatabase {
+public:
+	OpenDalDatabase() : database(nullptr), connection(database) {
+		Run("LOAD opendal");
+	}
+
+	void Run(const string &sql) {
+		REQUIRE_NO_FAIL(connection.Query(sql));
+	}
+
+	int64_t Count(const string &query) {
+		auto result = connection.Query("SELECT count(*) FROM (" + query + ")");
+		REQUIRE_NO_FAIL(*result);
+		return result->Collection().GetValue(0, 0).GetValue<int64_t>();
+	}
+
+private:
+	DuckDB database;
+	Connection connection;
+};
 
 } // namespace
 

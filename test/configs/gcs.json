@@ -1,5 +1,5 @@
 {
-  "description": "opendal common suite over gcs:// (fake-gcs-server emulator)",
+  "description": "opendal common suite over gcs:// (Floci GCP emulator)",
   "init_script": "test/configs/auth_gcs.sql",
   "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
   "test_env": [

@@ -88,9 +88,7 @@ make test-tiers            # every tier, like CI (needs Docker)
 
 `make test-cpp` builds and runs the Catch tests in `test/unittest/`, as
 `duckdb-httpfs` does with `unittest_httpfs`. Write a test there only when SQL
-cannot express it, for example two databases in one process, or a service that
-fails a request. `mock_s3_server.cpp` is an S3 server in the test process that
-fails chosen requests.
+cannot express it, for example two databases in one process.
 
 > Note: plain `make test` (from extension-ci-tools) runs `test/*` with no config,
 > so the common tests **skip** (they require `{OPENDAL_BASE}`). Use
@@ -128,6 +126,7 @@ make s3-down          # stop and remove
 | `docker-compose.yml` | Required. `<svc>-up` runs `up -d --wait`, so long-running services need healthchecks. |
 | service named `init` | Optional one-shot provisioning (buckets, fixtures). Put it behind `profiles: ["init"]`; `<svc>-up` runs it after the rest is healthy. |
 | `ready.sh`           | Optional readiness gate for images compose cannot healthcheck (no shell). Runs after `up`, before `init`. |
+| `client.env`         | Optional `KEY=value` lines that `test-common-<svc>` exports to the test process, for clients that read environment variables. |
 
 `<svc>-up` runs `ready.sh` as `sh ready.sh` (POSIX sh, no exec bit required), so
 a forgotten `chmod +x` cannot silently drop the readiness gate.
@@ -178,9 +177,9 @@ missing secret.
 
 `make fixtures` generates `test/services/fixtures/` once, shared by every
 service; `<svc>-up` depends on it. A tier exposes them under its own
-`external/` prefix however its backend allows (MinIO copies them in from the
-`init` service, fake-gcs-server mounts them, Azurite uploads them over REST,
-Miniflare's server script writes them through the R2 binding) and
+`external/` prefix however its backend allows (the `init` service uploads them
+for Floci, Floci GCP, pgsty/silo and Azurite; Miniflare's server script writes
+them through the R2 binding) and
 sets `OPENDAL_EXTERNAL_BASE` in its config, which makes
 `common/external_read.test` run. Never regenerate fixtures per service.
 

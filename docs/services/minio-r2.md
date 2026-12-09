@@ -65,7 +65,8 @@ CREATE SECRET r2_local (
 
 It enforces R2's own rules, such as equal-size multipart parts, and only answers
 requests addressed to `localhost` or `127.0.0.1`. The `r2` test tier runs on it
-(`test/services/r2/`); the `minio` tier runs on MinIO.
+(`test/services/r2/`); the `minio` tier runs on `pgsty/silo`, a maintained
+MinIO fork.
 
 ## Notes
 

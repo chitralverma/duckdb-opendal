@@ -1,25 +1,32 @@
-# fake-gcs-server for the gcs:// test tier. The shared fixtures dir is mounted as
-# warehouse/external/ (which also creates the bucket); runtime writes go to the
-# in-memory store. The image has no shell, so readiness is ready.sh, not a
-# compose healthcheck (see CONTRIBUTING.md, "Service tiers").
+# Floci GCP (Google Cloud emulator) for the gcs:// test tier. `make gcs-up`
+# starts the healthchecked services and then runs the one-shot `init` (see
+# CONTRIBUTING.md, "Service tiers").
 
 name: opendal-gcs-test
 
 services:
-  fake-gcs:
-    image: fsouza/fake-gcs-server:1.52.2
+  floci-gcp:
+    image: docker.io/floci/floci-gcp:0.14.0@sha256:30ebee6fd89537e7be300a2d0111549c6c8a8bae5a3284ec95397db700d1f760
     ports:
-      - "19200:4443"
+      - "19200:4588"
+
+  init:
+    image: docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    profiles: ["init"]
+    depends_on:
+      floci-gcp:
+        condition: service_healthy
     volumes:
-      - ../fixtures:/data/warehouse/external:ro
-    command:
-      - "-scheme"
-      - "http"
-      - "-port"
-      - "4443"
-      - "-backend"
-      - "memory"
-      - "-public-host"
-      - "127.0.0.1:19200"
-      - "-external-url"
-      - "http://127.0.0.1:19200"
+      - ../fixtures:/fixtures:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        storage=http://floci-gcp:4588/storage/v1/b
+        curl -sS -o /dev/null -X POST "$$storage?project=floci-local" \
+          -H 'Content-Type: application/json' -d '{"name":"warehouse"}'
+        for fixture in /fixtures/*; do
+          curl -sSf -o /dev/null --data-binary "@$$fixture" \
+            "http://floci-gcp:4588/upload/storage/v1/b/warehouse/o?uploadType=media&name=external/$${fixture##*/}"
+        done

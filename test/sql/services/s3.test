@@ -4,7 +4,7 @@
 
 #
 # Runs only under the s3 config (test/configs/s3.json), which sets the s3 env +
-# creates the warehouse-scoped secret and requires a running MinIO. Gated on
+# creates the warehouse-scoped secret and requires a running Floci. Gated on
 # OPENDAL_S3_ENDPOINT, which only the s3 config provides.
 
 require opendal
@@ -196,3 +196,70 @@ query I
 SELECT count(*) FROM glob('s3://warehouse/svc/parts/**/*.parquet');
 ----
 1
+
+# Floci fails CompleteMultipartUpload and PutObject for sessions of the `fault`
+# role (test/services/s3/init.sh). Retries are on by default, and a failed
+# multipart upload is aborted.
+statement ok
+CREATE SECRET s3_fault (
+    TYPE s3, SCOPE 's3://warehouse/svc/fault',
+    config MAP{'access_key_id':'{OPENDAL_S3_ACCESS_KEY_ID}','secret_access_key':'{OPENDAL_S3_SECRET_ACCESS_KEY}','region':'{OPENDAL_S3_REGION}','endpoint':'{OPENDAL_S3_ENDPOINT}','enable_virtual_host_style':'false','role_arn':'arn:aws:iam::000000000000:role/fault'},
+    io_config MAP{'write.chunk_size':'5 MiB'}
+);
+
+statement ok
+CREATE MACRO fault_requests() AS TABLE
+SELECT service_operation, count FROM opendal_metrics()
+WHERE secret_name = 's3_fault' AND metric = 'http_request_duration_seconds' AND operation = 'write'
+ORDER BY ALL;
+
+statement ok
+CREATE MACRO fault_statuses() AS TABLE
+SELECT service_operation, status_code, value FROM opendal_metrics()
+WHERE secret_name = 's3_fault' AND metric = 'http_status_errors_total' AND operation = 'write'
+ORDER BY ALL;
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement error
+COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(15000))
+TO 's3://warehouse/svc/fault/multipart.csv';
+----
+InternalFailure
+
+query II
+FROM fault_requests();
+----
+AbortMultipartUpload	1
+CompleteMultipartUpload	4
+CreateMultipartUpload	1
+UploadPart	2
+
+query III
+FROM fault_statuses();
+----
+CompleteMultipartUpload	500	4
+
+query I
+SELECT count(*) FROM glob('s3://warehouse/svc/fault/*');
+----
+0
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement error
+COPY (SELECT 1 AS id) TO 's3://warehouse/svc/fault/single.csv';
+----
+ServiceUnavailable
+
+query II
+FROM fault_requests();
+----
+PutObject	4
+
+query III
+FROM fault_statuses();
+----
+PutObject	503	4

@@ -33,15 +33,15 @@ credentials, so on GCE or with `gcloud auth application-default login` an empty
 
 ## Emulator
 
-`fake-gcs-server` and similar need an explicit endpoint, and the credential
-discovery has to be turned off or it will look for real ones:
+An emulator, such as Floci GCP or `fake-gcs-server`, needs an explicit endpoint.
+Turn off credential discovery, or it looks for real credentials:
 
 ```sql
 CREATE SECRET gcs_emulator (
     TYPE gcs,
     SCOPE 'gcs://warehouse',
     config MAP{
-        'endpoint': 'http://127.0.0.1:4443',
+        'endpoint': 'http://127.0.0.1:4588',
         'skip_signature': 'true',
         'disable_config_load': 'true',
         'disable_vm_metadata': 'true'
