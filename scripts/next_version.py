@@ -83,7 +83,10 @@ def wanted(released, new_duckdb_line, feat):
 
 
 def cargo_version(text):
-    return parse(PACKAGE_VERSION.search(text).group(2))
+    match = PACKAGE_VERSION.search(text)
+    if not match or not re.fullmatch(r"\d+\.\d+\.\d+", match.group(2)):
+        raise SystemExit(f'expected version = "X.Y.Z" in [package] of {CARGO_TOML}')
+    return parse(match.group(2))
 
 
 def replace(pattern, text, replacement, what, count=1):
@@ -138,19 +141,21 @@ def set_readme(text, version, released):
     return "\n".join(lines)
 
 
-def edit(path, change):
-    with open(path, encoding="utf-8") as handle:
-        text = handle.read()
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(change(text))
-
-
 def write(version, tag):
     released = parse(tag[1:])
-    edit(CARGO_TOML, lambda text: set_cargo_toml(text, version))
-    edit(CARGO_LOCK, lambda text: set_cargo_lock(text, version))
-    edit(CHANGELOG, lambda text: set_changelog(text, tag))
-    edit(README, lambda text: set_readme(text, version, released))
+    changes = {
+        CARGO_TOML: lambda text: set_cargo_toml(text, version),
+        CARGO_LOCK: lambda text: set_cargo_lock(text, version),
+        CHANGELOG: lambda text: set_changelog(text, tag),
+        README: lambda text: set_readme(text, version, released),
+    }
+    edited = {}
+    for path, change in changes.items():
+        with open(path, encoding="utf-8") as handle:
+            edited[path] = change(handle.read())
+    for path, text in edited.items():
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
 
 
 def plan(base, head, pr_ref):

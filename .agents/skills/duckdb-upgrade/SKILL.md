@@ -51,7 +51,7 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
      marked `"opt_in": true`; list the ones to build in `opt_in_archs`.
 4. **Update docs**:
    - The submodule-pin note in `CONTRIBUTING.md`.
-   - The DuckDB column of the compatibility matrix in `README.md`.
+   - The DuckDB column of the unreleased row in the `README.md` compatibility matrix.
    - The [claimed schemes](../../../docs/coexistence.md#claimed-schemes) table.
      Compare it with `EXTENSION_FILE_PREFIXES` in
      `duckdb/src/include/duckdb/main/extension_entries.hpp`, and with the

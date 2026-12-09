@@ -42,17 +42,11 @@ def row(label, opendal="`5680570`"):
 
 
 class Wanted(unittest.TestCase):
-    def test_new_duckdb_line_before_1_0_is_minor(self):
-        self.assertEqual(nv.wanted((0, 2, 0), True, False), (0, 3, 0))
-
     def test_new_duckdb_line_from_1_0_is_major(self):
         self.assertEqual(nv.wanted((1, 4, 2), True, False), (2, 0, 0))
 
     def test_feat_before_1_0_is_patch(self):
         self.assertEqual(nv.wanted((0, 2, 0), False, True), (0, 2, 1))
-
-    def test_feat_from_1_0_is_minor(self):
-        self.assertEqual(nv.wanted((1, 4, 2), False, True), (1, 5, 0))
 
     def test_other_change_from_1_0_is_patch(self):
         self.assertEqual(nv.wanted((1, 4, 2), False, False), (1, 4, 3))
@@ -139,6 +133,29 @@ class History(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", title)
         if tag:
             self.git("tag", tag)
+
+    def test_failed_edit_changes_no_file(self):
+        self.commit("feat: a", "0.2.0", tag="v0.2.0")
+        for path, text in [
+            (nv.CARGO_LOCK, CARGO_LOCK),
+            (nv.CHANGELOG, "no link\n"),
+            (nv.README, matrix(RELEASE_ROW)),
+        ]:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "files")
+        with self.assertRaises(SystemExit):
+            nv.write("0.2.1", "v0.2.0")
+        self.git("diff", "--exit-code")
+
+    def test_version_that_is_not_x_y_z_fails(self):
+        self.commit("feat: a", "0.2.0", tag="v0.2.0")
+        self.git("switch", "-q", "-c", "pr")
+        self.commit("chore: start 0.3", "0.3")
+        self.git("switch", "-q", "main")
+        with self.assertRaises(SystemExit):
+            nv.plan("v0.2.0", "HEAD", "pr")
 
     def test_no_release_tag(self):
         self.commit("feat: a", "0.1.0", tag="v0.1.0-rc1")

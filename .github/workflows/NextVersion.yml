@@ -25,7 +25,7 @@ jobs:
       BRANCH: ci/next-version
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -33,9 +33,10 @@ jobs:
       - name: Find the open version PR
         id: pr
         run: |
-          number=$(gh pr list --head "$BRANCH" --base main --author app/github-actions --state open --json number --jq '.[0].number // empty')
+          number=$(gh pr list --head "$BRANCH" --base main --state open --json number,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))[0].number // empty')
           echo "number=$number" >> "$GITHUB_OUTPUT"
-          if [ -n "$number" ]; then git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; fi
+          git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" || true
 
       - name: Start the next version
         id: next
@@ -50,14 +51,17 @@ jobs:
           VERSION: ${{ steps.next.outputs.version }}
         run: |
           title="chore: start version $VERSION"
-          body="Starts the next version on \`main\`. Merge it now, so that \`main\` names the version that it builds. To use a higher version, raise \`version\` in \`opendal/Cargo.toml\` here; the workflow keeps it.
-
-          CI does not start on a PR that a workflow opens. To run it, close and reopen this PR."
+          body="Starts the next version. See [The version PR]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/MAINTAINING.md#the-version-pr)."
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -C "$BRANCH"
           git commit -am "$title"
-          git push --force origin "$BRANCH"
+          pushed=$(git rev-parse -q --verify "refs/remotes/origin/$BRANCH" || true)
+          if [ -n "$pushed" ] && git diff --quiet "$pushed" HEAD; then
+            echo "$BRANCH already has this change"
+          else
+            git push --force-with-lease="$BRANCH:$pushed" origin "$BRANCH"
+          fi
           if [ -n "$PR_NUMBER" ]; then
             gh pr edit "$PR_NUMBER" --title "$title" --body "$body"
           else
