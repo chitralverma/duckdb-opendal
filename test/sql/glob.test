@@ -1,0 +1,182 @@
+# name: test/sql/glob.test
+# description: Glob patterns in read paths and in DuckDB's `glob()`
+# group: [sql]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+# The partitioned write makes 3 `part=` directories with one file each.
+statement ok
+COPY (SELECT range AS id, (range % 3) AS part FROM range(60))
+TO '{OPENDAL_BASE}/glob/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
+
+statement ok
+COPY (SELECT range AS id FROM range(1000))
+TO '{OPENDAL_BASE}/glob/single.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree/**/*.parquet');
+----
+60
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree/part=0/*.parquet');
+----
+20
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/single.parquet');
+----
+1
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/tree/**/*.parquet');
+----
+3
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/does_not_exist_xyz/*.parquet');
+----
+0
+
+statement ok
+COPY (SELECT range AS id FROM range(2)) TO '{OPENDAL_BASE}/glob/flat/top.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS id FROM range(2)) TO '{OPENDAL_BASE}/glob/flat/top.csv' (FORMAT csv, HEADER);
+
+statement ok
+COPY (SELECT range AS id FROM range(2)) TO '{OPENDAL_BASE}/glob/flat/sub/deep.parquet' (FORMAT parquet);
+
+# `*` matches files only. It does not match the `sub` directory.
+query I
+SELECT string_agg(regexp_replace(file, '.*/', ''), ',' ORDER BY file)
+FROM glob('{OPENDAL_BASE}/glob/flat/*');
+----
+top.csv,top.parquet
+
+query I
+SELECT string_agg(regexp_replace(file, '.*/', ''), ',' ORDER BY file)
+FROM glob('{OPENDAL_BASE}/glob/flat/**');
+----
+deep.parquet,top.csv,top.parquet
+
+# `*` does not match `sub/deep.parquet`.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/*.parquet');
+----
+1
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/top.*');
+----
+2
+
+# `**` also matches zero directories, so `top.parquet` counts.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**/*.parquet');
+----
+2
+
+# A brace is the only wildcard in this pattern. Both `glob()` and
+# `read_parquet` expand it.
+statement ok
+COPY (SELECT range AS id FROM range(2)) TO '{OPENDAL_BASE}/glob/brace/a.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS id FROM range(3)) TO '{OPENDAL_BASE}/glob/brace/b.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS id FROM range(5)) TO '{OPENDAL_BASE}/glob/brace/c.parquet' (FORMAT parquet);
+
+query I
+SELECT string_agg(regexp_replace(file, '.*/', ''), ',' ORDER BY file)
+FROM glob('{OPENDAL_BASE}/glob/brace/{a,b}.parquet');
+----
+a.parquet,b.parquet
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/brace/{a,b}.parquet');
+----
+5
+
+# A path with only percent-encoded wildcards (`%5B`, `%5D`) is literal.
+statement ok
+COPY (SELECT range AS id FROM range(4)) TO '{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+4
+
+query I
+SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+1
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet');
+----
+1
+
+# After the first wildcard, a percent-encoded character stays literal.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/*/r%5B1%5D.parquet');
+----
+4
+
+# A glob() result reads back as the same file.
+statement ok
+SET VARIABLE literal_files = (SELECT list(file) FROM glob('{OPENDAL_BASE}/glob/literal/*.parquet'));
+
+query I
+SELECT count(*) FROM read_parquet(getvariable('literal_files'));
+----
+4
+
+query I
+SELECT count(*) FROM opendal_copy('{OPENDAL_BASE}/glob/literal/r%5B1%5D.parquet', '{OPENDAL_BASE}/glob_copied/r%5B1%5D.parquet');
+----
+1
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob_copied/r%5B1%5D.parquet');
+----
+4
+
+# A set that starts with `^` is negated.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree/part=[^0]/*.parquet');
+----
+40
+
+# Matching is case-sensitive.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/tree/PART=*/*.parquet');
+----
+0
+
+# glob() returns files only, so a pattern that matches only directories
+# returns nothing.
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/tree/*/');
+----
+0
+
+# A directory without a wildcard reads every file below it.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree');
+----
+60
+
+# A malformed pattern fails before any listing, with the reason.
+statement error
+SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/flat/**.parquet');
+----
+invalid glob pattern: `**` must occupy a whole glob path component

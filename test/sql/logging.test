@@ -1,0 +1,31 @@
+# name: test/sql/logging.test
+# description: OpenDAL file operations write DuckDB `FileSystem` log entries
+# group: [sql]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+# By default the test runner skips errors that contain `HTTP` or `Unable to connect`.
+# Clear that list, so that a service error fails the test.
+set ignore_error_messages
+
+statement ok
+CALL enable_logging(level='trace', storage='memory');
+
+statement ok
+COPY (SELECT range AS id FROM range(200)) TO '{OPENDAL_BASE}/logging/f.parquet' (FORMAT parquet);
+
+statement ok
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/logging/f.parquet');
+
+query I
+SELECT count(DISTINCT op) FROM duckdb_logs_parsed('FileSystem')
+WHERE fs = 'OpenDalFileSystem' AND op IN ('OPEN','READ','WRITE','CLOSE');
+----
+4
+
+statement ok
+CALL disable_logging();

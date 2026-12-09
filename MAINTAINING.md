@@ -51,9 +51,8 @@ DuckDB patch broke us → fix, then cut a release.
    `@vX.Y-*` ref on the reusable `_extension_*` workflows → new line branch.
 5. **Docs**: submodule-pin note in `CONTRIBUTING.md` and the
    [compatibility matrix](README.md#compatibility).
-6. **Verify**: `make format-all`, build (`GEN=ninja make`), then `make rust-test`,
-   `make test-local`, and one emulator tier
-   (`make s3-up && make test-common-s3 && make s3-down`).
+6. **Verify**: `make format-all`, build (`GEN=ninja make`), then `make rust-test`, `make test-cpp`
+   and `make test-tiers`.
 7. **Review** `git diff --submodule=log`; note any C-API compatibility changes.
 8. Proceed to **[Releasing](#releasing)**.
 
@@ -79,7 +78,7 @@ on the version `opendal-service-foyer` uses.
    - Rev → set `rev = "<sha>"` on each with `git = "…/opendal.git"`.
 3. **Refresh the lockfile**: `cargo update -p opendal` (from `opendal/`), which
    updates `opendal/Cargo.lock`.
-4. **Verify**: rebuild, then `make rust-test`, `make test-local`, and the S3 tier.
+4. **Verify**: rebuild, then `make rust-test`, `make test-cpp` and `make test-tiers`.
 5. **Adjust** the FFI/core (`opendal/src/*.rs`) for any OpenDAL API changes.
    Map each new `MetricValue` variant in `Sample::of` (`opendal/src/metrics.rs`):
    `opendal_metrics()` skips a value that it does not know. Add the new metric

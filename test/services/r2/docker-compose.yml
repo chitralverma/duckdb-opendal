@@ -1,9 +1,6 @@
-# Miniflare for the r2:// test tier: Cloudflare's local R2 simulator (the one
-# `wrangler dev` runs), serving R2's S3-compatible API. It enforces R2's rules
-# that MinIO does not, such as equal-size multipart parts. Built from the
-# Dockerfile here (miniflare pinned by package-lock.json); server.mjs seeds the
-# shared fixtures, so there is no `init` service (see CONTRIBUTING.md,
-# "Service tiers").
+# Miniflare (the local R2 simulator of `wrangler dev`) for the `r2://` test tier.
+# It enforces R2 rules, such as equal-size multipart parts.
+# `server.mjs` seeds the fixtures, so this tier has no `init` service.
 
 name: opendal-r2-test
 

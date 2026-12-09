@@ -1,6 +1,4 @@
-# Floci GCP (Google Cloud emulator) for the gcs:// test tier. `make gcs-up`
-# starts the healthchecked services and then runs the one-shot `init` (see
-# CONTRIBUTING.md, "Service tiers").
+# Floci GCP (Google Cloud emulator) for the `gcs://` test tier.
 
 name: opendal-gcs-test
 
@@ -18,15 +16,7 @@ services:
         condition: service_healthy
     volumes:
       - ../fixtures:/fixtures:ro
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        set -e
-        storage=http://floci-gcp:4588/storage/v1/b
-        curl -sS -o /dev/null -X POST "$$storage?project=floci-local" \
-          -H 'Content-Type: application/json' -d '{"name":"warehouse"}'
-        for fixture in /fixtures/*; do
-          curl -sSf -o /dev/null --data-binary "@$$fixture" \
-            "http://floci-gcp:4588/upload/storage/v1/b/warehouse/o?uploadType=media&name=external/$${fixture##*/}"
-        done
+      - ./init.sh:/init.sh:ro
+    environment:
+      ENDPOINT: http://floci-gcp:4588
+    entrypoint: ["/bin/sh", "/init.sh"]

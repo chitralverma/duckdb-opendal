@@ -1,9 +1,5 @@
-# Floci (AWS emulator) for the s3:// test tier. `make s3-up` starts the
-# healthchecked services and then runs the one-shot `init` (see CONTRIBUTING.md,
-# "Service tiers").
-#
-# Floci checks request signatures, and its fault injection service (FIS) fails
-# chosen S3 calls for the sessions of one IAM role. init.sh sets up both.
+# Floci (AWS emulator) for the `s3://` test tier. Floci checks request signatures.
+# Its fault injection service (FIS) fails chosen S3 calls for the sessions of one IAM role.
 
 name: opendal-s3-test
 

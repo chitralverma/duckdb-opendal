@@ -1,9 +1,0 @@
-{
-  "description": "opendal common suite over fs:// (local disk, the test temp dir)",
-  "init_script": "test/configs/auth_fs.sql",
-  "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
-  "test_env": [
-    { "env_name": "OPENDAL_BASE", "env_value": "fs:///{TEST_DIR}/odfs" },
-    { "env_name": "OPENDAL_SERVICE", "env_value": "fs" }
-  ]
-}

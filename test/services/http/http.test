@@ -1,0 +1,135 @@
+# name: test/services/http/http.test
+# description: http://-specific behavior (read-only capabilities, Basic auth, https alias)
+# group: [http]
+
+# Only the http config sets OPENDAL_HTTP_BASE, so other configs skip this file.
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_HTTP_BASE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+# Anonymous reads. No secret matches this prefix, so the endpoint comes from the
+# URL authority only.
+
+query II
+SELECT count(*), sum(d) FROM read_parquet('{OPENDAL_HTTP_BASE}/ext_seed.parquet');
+----
+100	9900
+
+query II
+SELECT count(*), max(id) FROM read_csv('{OPENDAL_HTTP_BASE}/ext_seed.csv');
+----
+50	49
+
+# Projection + filter pushdown issues ranged GETs rather than one full download.
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_HTTP_BASE}/ext_seed.parquet') WHERE id >= 90;
+----
+10
+
+query II
+SELECT path, metadata.content_length > 0 FROM opendal_stat('{OPENDAL_HTTP_BASE}/ext_seed.csv');
+----
+public/ext_seed.csv	true
+
+# The service is read-only. Each unsupported operation fails with the capability
+# error, not with a protocol error.
+
+query IIIII
+SELECT supported, usable, capabilities['read'], capabilities['write'], capabilities['list']
+FROM opendal_info('{OPENDAL_HTTP_BASE}/ext_seed.csv');
+----
+true	true	true	false	false
+
+statement error
+COPY (SELECT 1 AS a) TO '{OPENDAL_HTTP_BASE}/written.parquet' (FORMAT parquet);
+----
+service 'http' does not support write
+
+statement error
+SELECT * FROM opendal_ls('{OPENDAL_HTTP_BASE}/');
+----
+service 'http' does not support list
+
+statement error
+SELECT * FROM opendal_copy('{OPENDAL_HTTP_BASE}/ext_seed.csv', '{OPENDAL_HTTP_BASE}/copy.csv');
+----
+does not support
+
+# http has no directory stat, so a directory check stats the path as given. A
+# missing path is not a directory, so a partitioned COPY stops at create_dir.
+statement error
+COPY (SELECT 1 AS p, 1 AS v) TO '{OPENDAL_HTTP_BASE}/no_such_dir' (FORMAT parquet, PARTITION_BY p);
+----
+service 'http' does not support create_dir
+
+# A missing object gives NotFound, not a hang or an empty result.
+statement error
+SELECT * FROM opendal_stat('{OPENDAL_HTTP_BASE}/does-not-exist.csv');
+----
+NotFound
+
+# Basic auth. A secret in `secret.sql` holds the credentials for the protected
+# prefix.
+
+query I
+SELECT secret_name FROM opendal_info('{OPENDAL_HTTP_PROTECTED_BASE}/ext_seed.csv');
+----
+http_protected
+
+query I
+SELECT count(*) FROM read_csv('{OPENDAL_HTTP_PROTECTED_BASE}/ext_seed.csv');
+----
+50
+
+# The secret applies only to its scope. The anonymous prefix on the same server
+# matches no secret.
+query I
+SELECT secret_name IS NULL FROM opendal_info('{OPENDAL_HTTP_BASE}/ext_seed.csv');
+----
+true
+
+# A glob over a dataset root needs list, so the test names the files. The Hive
+# partition columns come from the paths. Both partitions hold the same fixture,
+# so the test proves only the partition column values: a read of the wrong
+# partition or a lost partition pruning gives the same counts.
+
+query II
+SELECT year, count(*) FROM read_parquet([
+    '{OPENDAL_HTTP_HIVE_BASE}/year=2025/data.parquet',
+    '{OPENDAL_HTTP_HIVE_BASE}/year=2026/data.parquet'
+], hive_partitioning = true)
+GROUP BY year ORDER BY year;
+----
+2025	100
+2026	100
+
+query I
+SELECT count(*) FROM read_parquet([
+    '{OPENDAL_HTTP_HIVE_BASE}/year=2025/data.parquet',
+    '{OPENDAL_HTTP_HIVE_BASE}/year=2026/data.parquet'
+], hive_partitioning = true)
+WHERE year = 2026;
+----
+100
+
+# https:// uses the same service over TLS. opendal_info builds the operator and
+# reports its capabilities without a request.
+
+query III
+SELECT scheme, supported, capabilities['read']
+FROM opendal_info('https://example.com/data.parquet');
+----
+https	true	true
+
+# The extension rejects a query string for every scheme, so that one URL always
+# means one object. Signed http URLs usually carry a query string.
+statement error
+SELECT * FROM opendal_stat('{OPENDAL_HTTP_BASE}/ext_seed.csv?token=abc');
+----
+unsupported or invalid URL

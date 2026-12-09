@@ -1,0 +1,149 @@
+# name: test/sql/info.test
+# description: `opendal_info()` descriptor
+# group: [sql]
+
+# No test secret covers `file://` or `s3://info-defaults`. `memory` needs no
+# secret, and the hedge scope is narrower than the `memory` test secret.
+
+require opendal
+
+# An unsupported scheme returns a row. It does not raise an error.
+query II
+SELECT supported, usable
+FROM opendal_info('definitelynotascheme://x/y');
+----
+false	false
+
+# `file` needs `root`. Without a secret the URL is not usable, and `message`
+# points to `CREATE SECRET`.
+query IIII
+SELECT scheme, supported, usable, message LIKE '%CREATE SECRET%'
+FROM opendal_info('file:///tmp/probe.parquet');
+----
+file	true	false	true
+
+# An invalid option is not a missing secret, so `message` has no `CREATE SECRET` hint.
+statement ok
+SET GLOBAL opendal_retry_config = MAP{'max_times':'banana'};
+
+query II
+SELECT message LIKE '%invalid retry.max_times=%', message LIKE '%CREATE SECRET%'
+FROM opendal_info('file:///tmp/probe.parquet');
+----
+true	false
+
+statement ok
+RESET opendal_retry_config;
+
+statement ok
+CREATE SECRET info_probe (TYPE file, SCOPE 'file://', config MAP{'root': '.'});
+
+query IIII
+SELECT scheme, supported, secret_name, usable
+FROM opendal_info('file:///tmp/probe.parquet');
+----
+file	true	info_probe	true
+
+query I
+SELECT usable
+       AND list_contains(map_keys(capabilities), 'read')
+       AND list_contains(map_keys(capabilities), 'write')
+FROM opendal_info('file:///tmp/probe.parquet');
+----
+true
+
+# `disk_path` is a file, so the cache cannot start. The URL stays usable, and
+# `message` says why.
+statement ok
+COPY (SELECT 1 AS x) TO '{TEST_DIR}/info_cache_not_a_dir.csv';
+
+statement ok
+SET GLOBAL opendal_cache_config = MAP{'disk_path':'{TEST_DIR}/info_cache_not_a_dir.csv'};
+
+query II
+SELECT usable, message LIKE 'OpenDAL cache disabled:%'
+FROM opendal_info('memory:///info-cache-skipped/x');
+----
+true	true
+
+statement ok
+RESET opendal_cache_config;
+
+# Retry and timeout are on by default for a remote service. `opendal_info` sends
+# no request, so the endpoint can be unreachable.
+statement ok
+CREATE SECRET info_s3 (TYPE s3, SCOPE 's3://info-defaults', config MAP{'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:1','enable_virtual_host_style':'false'});
+
+query I
+SELECT sections FROM opendal_info('s3://info-defaults/a.parquet');
+----
+{timeout={operation_timeout=30s, io_timeout=2m, list_timeout=2m}, io={read.concurrent=4, read.chunk_size=8 MiB, write.concurrent=4}, retry={max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}, metrics={}}
+
+statement ok
+SET GLOBAL opendal_retry_config = MAP{'enabled':'false'};
+
+statement ok
+SET GLOBAL opendal_timeout_config = MAP{'enabled':'false'};
+
+query II
+SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
+FROM opendal_info('s3://info-defaults/a.parquet');
+----
+false	false
+
+# A secret turns them on again for its scope.
+statement ok
+CREATE SECRET info_s3_on (
+    TYPE s3, SCOPE 's3://info-defaults/on',
+    config MAP{'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:1','enable_virtual_host_style':'false'},
+    retry_config MAP{'enabled':'true'},
+    timeout_config MAP{'enabled':'true'}
+);
+
+query II
+SELECT sections['retry'], sections['timeout']
+FROM opendal_info('s3://info-defaults/on/a.parquet');
+----
+{max_times=3, factor=4, jitter=true, min_delay=100ms, max_delay=10s}	{operation_timeout=30s, io_timeout=2m, list_timeout=2m}
+
+statement ok
+RESET opendal_retry_config;
+
+statement ok
+RESET opendal_timeout_config;
+
+# A secret turns them off for its scope.
+statement ok
+CREATE SECRET info_s3_off (
+    TYPE s3, SCOPE 's3://info-defaults/off',
+    config MAP{'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:1','enable_virtual_host_style':'false'},
+    retry_config MAP{'enabled':'false'},
+    timeout_config MAP{'enabled':'false'}
+);
+
+query II
+SELECT map_contains(sections, 'retry'), map_contains(sections, 'timeout')
+FROM opendal_info('s3://info-defaults/off/a.parquet');
+----
+false	false
+
+# The global setting turns hedging on, and a secret's hedge_config merges over
+# it for its scope.
+statement ok
+SET GLOBAL opendal_hedge_config = MAP{'delay':'2s'};
+
+statement ok
+CREATE SECRET info_hedge (TYPE memory, SCOPE 'memory:///info-hedge/secret', hedge_config MAP{'read_delay':'500ms','operations':'read'});
+
+query I
+SELECT sections['hedge'] FROM opendal_info('memory:///info-hedge/global/x');
+----
+{delay=2s, stat_delay=2s, read_delay=2s, max_hedges=1, operations='stat,read'}
+
+query I
+SELECT sections['hedge'] FROM opendal_info('memory:///info-hedge/secret/x');
+----
+{delay=2s, stat_delay=2s, read_delay=500ms, max_hedges=1, operations=read}
+
+statement ok
+RESET opendal_hedge_config;

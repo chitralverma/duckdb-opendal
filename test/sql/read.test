@@ -1,0 +1,72 @@
+# name: test/sql/read.test
+# description: Read path (parquet/csv) over any OpenDAL service
+# group: [sql]
+
+# Each service config sets `{OPENDAL_BASE}` to the base URL of the service.
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+# The runner skips `HTTP` and `Unable to connect` errors by default. Fail on them.
+set ignore_error_messages
+
+statement ok
+COPY (SELECT range AS id, range * 2 AS doubled, 'row_' || range AS label FROM range(1000))
+TO '{OPENDAL_BASE}/read/data.parquet' (FORMAT parquet);
+
+query IIII
+SELECT count(*), min(id), max(id), sum(doubled)
+FROM read_parquet('{OPENDAL_BASE}/read/data.parquet');
+----
+1000	0	999	999000
+
+# Projection and filter pushdown read only part of the file with ranged reads.
+query II
+SELECT id, label
+FROM read_parquet('{OPENDAL_BASE}/read/data.parquet')
+WHERE id BETWEEN 500 AND 502
+ORDER BY id;
+----
+500	row_500
+501	row_501
+502	row_502
+
+statement ok
+COPY (SELECT range AS id, 'v' || range AS v FROM range(500))
+TO '{OPENDAL_BASE}/read/data.csv' (FORMAT csv, HEADER);
+
+query II
+SELECT count(*), max(id) FROM read_csv('{OPENDAL_BASE}/read/data.csv');
+----
+500	499
+
+statement ok
+COPY (SELECT range AS id, range * 3 AS d FROM range(100))
+TO '{OPENDAL_BASE}/read/j2.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*)
+FROM read_parquet('{OPENDAL_BASE}/read/data.parquet') a
+JOIN read_parquet('{OPENDAL_BASE}/read/j2.parquet') b USING (id);
+----
+100
+
+# A bare URL in `FROM` uses the replacement scan. The file extension selects the reader.
+query I
+SELECT count(*) FROM '{OPENDAL_BASE}/read/data.parquet';
+----
+1000
+
+query I
+SELECT count(*) FROM '{OPENDAL_BASE}/read/data.csv';
+----
+500
+
+# In a glob read, the `filename` column holds the URL of each file.
+query I
+SELECT count(DISTINCT filename) FROM read_parquet('{OPENDAL_BASE}/read/*.parquet', filename = true);
+----
+2

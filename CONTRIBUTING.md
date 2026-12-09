@@ -24,10 +24,10 @@ a thin `extern "C"` FFI:
 ```
 src/                       C++ shell (.cpp) + include/ (.hpp, generated rust.h)
 opendal/                   Rust crate: src/*.rs, Cargo.toml ([features] select services)
-test/sql/common/           functionality tests, run against every service
-test/sql/services/         service-specific quirks only
-test/configs/              per-service --test-config JSON + auth_<svc>.sql
-test/services/             docker-compose provisioning + plan.py/run_tiers.py + shared fixtures/
+test/sql/                  common tests, run against every service
+test/services/<svc>/       one directory per service: config, secret, tests, emulator
+test/services/             run_tiers.py, render_config.py, fixtures/
+test/unittest/             Catch tests (make test-cpp)
 duckdb/, extension-ci-tools/   submodules on the v2.0 line (v2.0-cyanoptera)
 ```
 
@@ -70,21 +70,29 @@ make rust-test
 
 ### SQL tests (SQLLogicTest)
 
-The test suite is **functionality-first**: one common suite in `test/sql/common/`
-runs against **every service**. Each service has a `test/configs/<name>.json`
-that binds `{OPENDAL_BASE}` (and any service params) and creates its secret via
-`init_script` (`auth_<name>.sql`). Service-specific quirks live in
-`test/sql/services/<name>.test`.
+One common suite in `test/sql/` runs against every service. Each service has
+its own directory in `test/services/<svc>/`:
 
-`make test-common-<name>` runs the common suite (plus that service's quirks test,
-if any) against one service by setting `DUCKDB_TEST_CONFIG=test/configs/<name>.json`
-and exporting `test/services/<name>/client.env`, if it exists. A direct `unittest`
-run must export it too: without it, the s3 fault tests call the real AWS STS.
+| File                   | Role                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `config.json`          | The `--test-config`: `test_env` binds `{OPENDAL_BASE}` and the service parameters.          |
+| `config.template.json` | A cloud service's config instead of `config.json`, with `${VAR}` credential placeholders.   |
+| `secret.sql`           | The config's `init_script`: the `CREATE SECRET` for the service.                            |
+| `<svc>.test`           | Optional tests for rules specific to the service, gated on a variable only its config sets. |
+| `docker-compose.yml`   | Makes the service an emulator tier. `<svc>-up` runs `up -d --wait`, so give each long-running container a healthcheck. |
+| `init.sh`, `init.py`   | Optional seed script for a compose service named `init` behind `profiles: ["init"]`. `<svc>-up` runs it after the other services are healthy. |
+| `client.env`           | Optional `KEY=value` lines that `test-common-<svc>` exports to the test process.            |
+
+`make test-common-<svc>` runs `test/sql/*` and then `<svc>.test` with
+`DUCKDB_TEST_CONFIG=test/services/<svc>/config.json`, after it exports
+`client.env`. It prints each `unittest` command, so you can run a failed one again.
 
 ```sh
-make test-local            # every test that needs no infrastructure
-make test-common-fs        # a single service
-make test-common-memory
+make test-local            # fs, memory and the C++ tests: no Docker needed
+make test-common-fs        # one service
+make s3-up                 # start and seed an emulator
+make test-common-s3
+make s3-down
 make test-tiers            # every tier, like CI (needs Docker)
 ```
 
@@ -92,56 +100,33 @@ make test-tiers            # every tier, like CI (needs Docker)
 `duckdb-httpfs` does with `unittest_httpfs`. Write a test there only when SQL
 cannot express it, for example two databases in one process.
 
-> Note: plain `make test` (from extension-ci-tools) runs `test/*` with no config,
-> so the common tests **skip** (they require `{OPENDAL_BASE}`). Use
-> `make test-local` / `make test-common-<name>` for the real suite.
+Plain `make test` (from extension-ci-tools) runs with no config, so the
+common tests skip. Use `make test-local` or `make test-common-<svc>`.
 
 ### Service tiers
 
-Every service is a tier of one of three kinds, which `test/services/plan.py`
-works out from `test/services/<svc>/`:
+`test/services/run_tiers.py` finds the services from their directories and
+gives each one a kind:
 
-| Kind       | Marker                       | Backend                                    |
-| ---------- | ---------------------------- | ------------------------------------------ |
-| `local`    | none                         | nothing to start (`fs`, `memory`)          |
-| `emulator` | `docker-compose.yml`         | an emulator in Docker, on every PR         |
-| `cloud`    | `requires-secrets`           | a real account, only where secrets exist   |
+| Kind       | Has                    | Backend                                  |
+| ---------- | ---------------------- | ---------------------------------------- |
+| `local`    | only `config.json`     | nothing to start (`fs`, `memory`)        |
+| `emulator` | `docker-compose.yml`   | an emulator in Docker, on every PR       |
+| `cloud`    | `config.template.json` | a real account, only where secrets exist |
 
-The parenthesized end of a config's `description` names the backend
-(`"... over r2:// (Miniflare local R2)"`); the plan prints it next to each tier.
-`plan.py --table` shows the plan. `make test-tiers` (CI's `Run test tiers` step)
-runs it via `test/services/run_tiers.py` and ends with one result line per tier:
-passed, failed at a step, or skipped (a cloud tier without credentials). Under
-GitHub Actions the same table goes to the job summary. Everything a tier needs
-lives in `test/services/<svc>/`; no Makefile or CI target names a service.
+The end of a config's `description`, in parentheses, names the backend. The
+tier table shows it. `make test-tiers` (CI's `Run test tiers` step) runs every
+tier, also after a failure, and prints one result per tier: passed, failed at
+a step, or skipped. Under GitHub Actions the table also goes to the job
+summary. No Makefile or CI target names a service.
 
-```sh
-make s3-up            # start + provision (any emulator service)
-make test-common-s3   # the common suite (+ services/s3.test, if present)
-make s3-down          # stop and remove
-```
+### Cloud services
 
-**Emulator services** — `test/services/<svc>/`:
-
-| File                 | Role                                                          |
-| -------------------- | ------------------------------------------------------------- |
-| `docker-compose.yml` | Required. `<svc>-up` runs `up -d --wait`, so long-running services need healthchecks. |
-| service named `init` | Optional one-shot provisioning (buckets, fixtures). Put it behind `profiles: ["init"]`; `<svc>-up` runs it after the rest is healthy. |
-| `ready.sh`           | Optional readiness gate for images compose cannot healthcheck (no shell). Runs after `up`, before `init`. |
-| `client.env`         | Optional `KEY=value` lines that `test-common-<svc>` exports to the test process, for clients that read environment variables. |
-
-`<svc>-up` runs `ready.sh` as `sh ready.sh` (POSIX sh, no exec bit required), so
-a forgotten `chmod +x` cannot silently drop the readiness gate.
-
-**Read-only services** (`http`, for example) cannot run the common suite: it
-seeds itself by writing, and `external_read.test` finishes with a glob. Such a
-config sets neither `OPENDAL_BASE` nor `OPENDAL_EXTERNAL_BASE` — the
-service-agnostic common tests still run, and the read/stat/capability coverage
-goes in `test/sql/services/<svc>.test`.
-
-**Cloud services** — no compose; an empty `requires-secrets` marker
-makes the planner drop them when secrets are unavailable (fork PRs). They skip
-unless their env vars are set:
+The SQLLogicTest runner fills `{VAR}` in an `init_script` only from the
+config's `test_env`, not from the environment. `render_config.py` therefore
+fills the `${VAR}` placeholders of `config.template.json` from the
+environment and writes the result to `build/test-configs/<svc>.json` with mode
+`0600`. If a variable is not set, `test-common-<svc>` skips the tier:
 
 ```sh
 export OPENDAL_AZDLS_HOST=myaccount.dfs.core.windows.net
@@ -150,90 +135,74 @@ export OPENDAL_AZDLS_ACCOUNT_KEY=...
 make test-common-azdls
 ```
 
-In CI those come from a single repository secret, `OPENDAL_TEST_ENV`, holding
-`KEY=value` lines for every such service; the workflow masks each value and
-exports it. Adding a service means editing that secret, not the workflow.
+In CI, the variables come from one repository secret, `OPENDAL_TEST_ENV`, with
+`KEY=value` lines for every cloud service. The workflow masks each value and
+exports it. To add a service, edit that secret, not the workflow. Fork PRs have
+no secrets, so `run_tiers.py --have-secrets false` drops the cloud tiers.
 
-The runner only substitutes `{...}` in an `init_script` from the config's own
-`test_env` (materialized *before* `on_init` runs) — never from the process
-environment. So a cloud service ships two files and `test-common-<svc>`
-picks between them via `test/services/render_config.py`:
+A skipped tier does not fail the run, so an expired secret removes coverage
+without an error. `OPENDAL_REQUIRE_CLOUD_TIERS=1` makes a missing credential
+fail the tier. CI sets it on `main` pushes and scheduled runs only when the
+repository variable `OPENDAL_REQUIRE_CLOUD_TIERS` is `1`. Set that variable
+only after `OPENDAL_TEST_ENV` holds every cloud service, else the next push to
+`main` fails.
 
-- `test/configs/<svc>.json` — tracked stub: no `OPENDAL_BASE`, no `init_script`,
-  so every common test skips cleanly;
-- `test/services/<svc>/config.template.json` — the real config with `${VAR}`
-  placeholders (filled in by `render_config.py`, not the runner, so they keep
-  the `$`), rendered `0600` to `build/test-configs/<svc>.json` (gitignored)
-  when every referenced var is set.
+### Read-only services
 
-A skipped tier passes the test run like a real one (the tier results call it
-"skipped"), so an expired secret would quietly drop coverage to zero.
-`OPENDAL_REQUIRE_CLOUD_TIERS=1` turns a missing
-credential into a hard failure. CI applies it on `main` pushes and the scheduled
-run — but only when the repo variable `OPENDAL_REQUIRE_CLOUD_TIERS` is set to
-`1`, so it is opt-in: turn it on once `OPENDAL_TEST_ENV` actually carries every
-cloud service, otherwise the first push to `main` fails on the
-missing secret.
+A read-only service (`http`) cannot run the common suite, because the suite
+seeds its data by writing. Its config sets neither `OPENDAL_BASE` nor
+`OPENDAL_EXTERNAL_BASE`, so only the tests that need no service run. Its read,
+stat and capability tests go in `<svc>.test`.
 
 ### External-object fixtures
 
-`make fixtures` generates `test/services/fixtures/` once, shared by every
-service; `<svc>-up` depends on it. A tier exposes them under its own
-`external/` prefix however its backend allows (the `init` service uploads them
-for Floci, Floci GCP, pgsty/silo and Azurite; Miniflare's server script writes
-them through the R2 binding) and
-sets `OPENDAL_EXTERNAL_BASE` in its config, which makes
-`common/external_read.test` run. Never regenerate fixtures per service.
+`make fixtures` writes the shared files to `test/services/fixtures/` once;
+`<svc>-up` depends on it. Each tier puts them under its own `external/` prefix
+and sets `OPENDAL_EXTERNAL_BASE` in its config, which makes
+`external_read.test` run. Do not make fixtures for one service only.
 
 ### Request counts
 
 Tests count the requests of a statement with
 [`opendal_metrics()`](docs/observability.md): `PRAGMA opendal_reset_metrics`,
 the statement, then a filter on the `secret_name` of the URL. Two secrets on one
-bucket share `scheme` and `authority`, so only `secret_name` separates their
-requests. A tier that sets `OPENDAL_CACHED_FILE`, and a secret with a data
-cache for it, runs `common/cache.test`. `common/directory_requests.test` and
-`common/glob_requests.test` run only on the services in their
+bucket have the same `scheme` and `authority`, so only `secret_name` separates
+their requests. A tier that sets `OPENDAL_CACHED_FILE`, and has a secret with a
+data cache for that file, runs `cache.test`. `directory_requests.test` and
+`glob_requests.test` run only on the services in their
 `require-env OPENDAL_SERVICE` line, so add a new emulator tier there.
 
 ### How env substitution works
 
-The SQLLogicTest runner substitutes `{VAR}` anywhere in a test body from
-its env map. (`${VAR}` still works but is deprecated and logs a warning per
-use, so don't use it in tests or `auth_*.sql`.) A variable is only substituted if the file registers it with
-`require-env VAR` (skips the test when unset — the availability gate) or
-`test-env VAR <default>`. Config-JSON `test_env` values feed these. This is why
-common tests `require-env OPENDAL_BASE` and skip cleanly when run without a config.
+The SQLLogicTest runner replaces `{VAR}` in a test body only if the file
+declares `VAR` with `require-env VAR` (the test skips when `VAR` is not set) or
+`test-env VAR <default>`. The config's `test_env` gives the values. This is why
+the common tests `require-env OPENDAL_BASE` and skip without a config. Do not
+use `${VAR}` in tests or `secret.sql`: the runner logs a deprecation warning
+for each use.
 
-Each I/O test also declares `set ignore_error_messages` (clears the SQLLogicTest
-default), so service HTTP/connection errors **fail loudly** instead of being
-silently skipped — important for remote/object-store services.
+Each I/O test declares `set ignore_error_messages`. By default the runner skips
+a test on an HTTP or connection error; with this setting, the error fails the
+test.
 
 ## Adding a service
 
-Enable OpenDAL service `<svc>` **without touching `test/sql/common/*`** (each is
-its own PR — see [issue #6](https://github.com/chitralverma/duckdb-opendal/issues/6)):
+Add OpenDAL service `<svc>` without changes to `test/sql/` (one PR per service,
+see [issue #6](https://github.com/chitralverma/duckdb-opendal/issues/6)):
 
-1. **Cargo feature** — `services-<svc> = ["opendal/services-<svc>"]` in
-   `opendal/Cargo.toml [features]`, and in `default` if it should build by default.
-2. **Config** — `test/configs/<svc>.json`: `OPENDAL_BASE` (+ service params) in
-   `test_env`, `init_script: test/configs/auth_<svc>.sql`,
-   `statically_loaded_extensions: ["core_functions", "parquet", "opendal"]`.
-3. **Secret** — `test/configs/auth_<svc>.sql`: one `CREATE SECRET (TYPE <svc>, …)`
-   referencing `{…}` from `test_env` (pure SQL).
-4. **Tier** — a `test/services/<svc>/` directory following the conventions in
-   [Service tiers](#service-tiers): a compose file for an emulator, or a
-   `requires-secrets` marker plus `config.template.json` for a real-cloud service.
-5. **External reads (optional)** — expose the shared fixtures under `external/`
-   and set `OPENDAL_EXTERNAL_BASE`; see [External-object fixtures](#external-object-fixtures).
-6. **Quirks test (optional)** — `test/sql/services/<svc>.test`, gated on an env
-   var only that config sets. `make test-common-<svc>` runs it automatically.
-7. **Docs** — `docs/services/<svc>.md`, following the template in
-   [docs/services/README.md](docs/services/README.md), and linked from its table.
+1. **Cargo feature**: `services-<svc> = ["opendal/services-<svc>"]` in
+   `opendal/Cargo.toml [features]`, and in `default` if it builds by default.
+2. **Service directory**: `test/services/<svc>/` with the files in
+   [SQL tests](#sql-tests-sqllogictest). The config sets `init_script` to
+   `test/services/<svc>/secret.sql` and `statically_loaded_extensions` to
+   `["core_functions", "parquet", "opendal"]`.
+3. **External reads** (optional): put the shared fixtures under `external/` and
+   set `OPENDAL_EXTERNAL_BASE`; see [External-object fixtures](#external-object-fixtures).
+4. **Docs**: `docs/services/<svc>.md`, from the template in
+   [docs/services/README.md](docs/services/README.md), linked from its table.
+   Service rules and emulator setup go in that page, not here.
 
-`test/services/plan.py` discovers the service from `test/configs/<svc>.json`;
-the CI `sql-tests` job then runs it with no workflow change (emulators on every
-PR including forks, cloud services only where secrets exist).
+CI then runs the new tier with no workflow change.
 
 ## Formatting & linting
 

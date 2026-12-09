@@ -1,8 +1,6 @@
-# pgsty/silo for the minio:// test tier. `make minio-up` starts the healthchecked
-# services and then runs the one-shot `init` (see CONTRIBUTING.md, "Service tiers").
-#
-# MinIO stopped publishing community images. pgsty/silo is the maintained MinIO
-# fork that OpenDAL's CI uses. It ships `mc` too, so the same image serves init.
+# pgsty/silo for the `minio://` test tier.
+# MinIO publishes no community images. pgsty/silo is the maintained MinIO fork that OpenDAL CI uses.
+# The image also ships `mc`, so `init` uses the same image.
 
 name: opendal-minio-test
 
@@ -32,11 +30,7 @@ services:
         condition: service_healthy
     volumes:
       - ../fixtures:/fixtures:ro
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        mc alias set local http://minio:9000 minioadmin minioadmin
-        mc mb --ignore-existing local/warehouse
-        mc mb --ignore-existing --with-versioning local/versioned
-        mc cp --recursive /fixtures/ local/warehouse/external/
+      - ./init.sh:/init.sh:ro
+    environment:
+      ENDPOINT: http://minio:9000
+    entrypoint: ["/bin/sh", "/init.sh"]

@@ -1,10 +1,5 @@
-# Azurite (Azure Storage emulator) for the azblob:// test tier. `make azblob-up`
-# starts the healthchecked services and then runs the one-shot `init` (see
-# CONTRIBUTING.md, "Service tiers").
-#
-# Azurite emulates Blob/Queue/Table only — there is no dfs (azdls) or Files
-# (azfile) endpoint, so those two services are real-cloud-only and carry a
-# `requires-secrets` marker instead of a compose file.
+# Azurite (Azure Storage emulator) for the `azblob://` test tier.
+# Azurite has no dfs or Files endpoint, so `azdls` and `azfile` run only against real cloud accounts.
 
 name: opendal-azblob-test
 
@@ -15,8 +10,8 @@ services:
       - "19110:10000"
     command: ["azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--location", "/data"]
     healthcheck:
-      # The image has node but no curl/wget; any HTTP answer (403 included)
-      # means the blob endpoint is accepting connections.
+      # The image has node but no curl or wget. Any HTTP answer, 403 included,
+      # means that the blob endpoint accepts connections.
       test:
         - "CMD"
         - "node"
@@ -34,9 +29,9 @@ services:
         condition: service_healthy
     volumes:
       - ../fixtures:/fixtures:ro
-      - ./azurite_init.py:/app/azurite_init.py:ro
+      - ./init.py:/app/init.py:ro
     environment:
       AZURITE_ENDPOINT: http://azurite:10000/devstoreaccount1
       AZURITE_CONTAINERS: "warehouse vault"
       AZURITE_FIXTURES_DIR: /fixtures
-    command: ["python3", "/app/azurite_init.py"]
+    command: ["python3", "/app/init.py"]
