@@ -29,6 +29,14 @@ CREATE MACRO proxy_reset() AS (
 );
 
 statement ok
+CREATE MACRO requests(op) AS (
+    SELECT coalesce(sum(count), 0)
+    FROM opendal_metrics()
+    WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_COUNTED_BASE}'))
+      AND metric = 'http_request_duration_seconds' AND operation = op
+);
+
+statement ok
 EXPORT DATABASE '{OPENDAL_COUNTED_BASE}/export';
 
 # EXPORT DATABASE checks its directory once, before it writes. The check is one
@@ -37,9 +45,17 @@ statement ok
 SELECT proxy_reset();
 
 statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
 EXPORT DATABASE '{OPENDAL_COUNTED_BASE}/export';
 
 query II
 SELECT proxy_count('HEAD'), proxy_count('GET');
+----
+0	1
+
+query II
+SELECT requests('stat'), requests('list');
 ----
 0	1

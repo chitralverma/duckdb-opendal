@@ -30,6 +30,14 @@ CREATE MACRO proxy_reset() AS (
     FROM read_csv('{OPENDAL_PROXY}/__counts/reset', columns={'method':'VARCHAR','count':'BIGINT'}, header=false)
 );
 
+statement ok
+CREATE MACRO requests(op) AS (
+    SELECT coalesce(sum(count), 0)
+    FROM opendal_metrics()
+    WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_COUNTED_BASE}'))
+      AND metric = 'http_request_duration_seconds' AND operation = op
+);
+
 # 8 files under 8 partitions.
 statement ok
 COPY (SELECT range % 8 AS part, range AS v FROM range(64))
@@ -41,6 +49,9 @@ TO '{OPENDAL_COUNTED_BASE}/glob' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
 statement ok
 SELECT proxy_reset();
 
+statement ok
+PRAGMA opendal_reset_metrics;
+
 query I
 SELECT count(*) FROM read_parquet('{OPENDAL_COUNTED_BASE}/glob/**/*.parquet');
 ----
@@ -51,10 +62,18 @@ SELECT proxy_count('HEAD');
 ----
 0
 
+query I
+SELECT requests('stat');
+----
+0
+
 # A `**` glob lists the tree with one request. A `*` component lists each
 # directory that can match.
 statement ok
 SELECT proxy_reset();
+
+statement ok
+PRAGMA opendal_reset_metrics;
 
 query I
 SELECT count(*) FROM glob('{OPENDAL_COUNTED_BASE}/glob/**/*.parquet');
@@ -66,8 +85,16 @@ SELECT proxy_count('GET');
 ----
 1
 
+query I
+SELECT requests('list');
+----
+1
+
 statement ok
 SELECT proxy_reset();
+
+statement ok
+PRAGMA opendal_reset_metrics;
 
 query I
 SELECT count(*) FROM glob('{OPENDAL_COUNTED_BASE}/glob/*/*.parquet');
@@ -76,5 +103,10 @@ SELECT count(*) FROM glob('{OPENDAL_COUNTED_BASE}/glob/*/*.parquet');
 
 query I
 SELECT proxy_count('GET');
+----
+9
+
+query I
+SELECT requests('list');
 ----
 9
