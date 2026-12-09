@@ -1,0 +1,71 @@
+# Opens or updates the one PR that starts the next extension version. See MAINTAINING.md, Releasing.
+name: Next version
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version-pr:
+    name: Open or update the version PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: ci/next-version
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Find the open version PR
+        id: pr
+        run: |
+          number=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          if [ -n "$number" ]; then git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"; fi
+
+      - name: Start the next version
+        id: next
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: python3 scripts/next_version.py --write ${PR_NUMBER:+--pr-ref "origin/$BRANCH"}
+
+      - name: Open or update the version PR
+        if: steps.next.outputs.version
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          title="chore: start version $VERSION"
+          body="Starts the next version on \`main\`. Merge this PR as the first step of the release. To use a higher version, raise \`version\` in \`opendal/Cargo.toml\` here; the workflow keeps it.
+
+          CI does not start on a PR that a workflow opens. To run it, close and reopen this PR."
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -am "$title"
+          git push --force origin "$BRANCH"
+          if [ -n "$PR_NUMBER" ]; then
+            gh pr edit "$PR_NUMBER" --title "$title" --body "$body"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$title" --body "$body"
+          fi
+
+      - name: Close a version PR that main already contains
+        if: ${{ !steps.next.outputs.version && steps.pr.outputs.number }}
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: gh pr close "$PR_NUMBER" --delete-branch --comment "\`main\` already has this version."
