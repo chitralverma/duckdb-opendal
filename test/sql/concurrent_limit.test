@@ -8,8 +8,7 @@ require parquet
 
 require-env OPENDAL_BASE
 
-# By default the test runner skips errors that contain `HTTP` or `Unable to connect`.
-# Clear that list, so that a service error fails the test.
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
 # Set this before the data is written. The memory service keeps separate data for each configuration.
@@ -43,7 +42,7 @@ FROM '{OPENDAL_BASE}/concurrent_limit/ids.parquet' POSITIONAL JOIN '{OPENDAL_BAS
 300000
 
 # On services that list the partition directories, this gives more entries
-# than one scan chunk (2048 rows). The writer then writes while the listing runs.
+# than one scan chunk (2048 rows). The output file is open while the listing runs.
 statement ok
 COPY (SELECT range AS id FROM range(1100))
 TO '{OPENDAL_BASE}/concurrent_limit/listed' (FORMAT csv, PARTITION_BY (id), WRITE_PARTITION_COLUMNS, OVERWRITE_OR_IGNORE);

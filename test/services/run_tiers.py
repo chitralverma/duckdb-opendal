@@ -5,7 +5,7 @@ Each directory `test/services/<svc>/` with a config is a tier of one kind:
 
   local     config.json only: make test-common-<svc>
   emulator  docker-compose.yml: make <svc>-up, test-common-<svc>, then always
-            <svc>-down, so that the next tier can use the same ports
+            <svc>-down, so that no container or volume outlives its tier
   cloud     config.template.json: make test-common-<svc>, which skips without
             credentials (see render_config.py)
 
@@ -37,10 +37,10 @@ DESCRIPTION_BACKEND = re.compile(r"\(([^()]*)\)\s*$")
 
 
 def backend(config):
-    """The "(...)" that ends a config's description, up to any "; note"."""
+    """The "(...)" that ends a config's description."""
     with open(config, encoding="utf-8") as handle:
         match = DESCRIPTION_BACKEND.search(json.load(handle).get("description", ""))
-    return match.group(1).split(";")[0].strip() if match else ""
+    return match.group(1).strip() if match else ""
 
 
 def kind(service):

@@ -8,7 +8,7 @@ require parquet
 
 require-env OPENDAL_BASE
 
-# The runner skips `HTTP` and `Unable to connect` errors by default. Fail on them.
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
 statement error
@@ -50,7 +50,6 @@ RESET opendal_timeout_config;
 statement ok
 RESET opendal_cache_config;
 
-# A zero timeout is rejected because it fails every operation.
 statement ok
 SET GLOBAL opendal_timeout_config = MAP{'operation_timeout':'0s'};
 

@@ -8,10 +8,11 @@ require parquet
 
 require-env OPENDAL_BASE
 
-# fs and memory send no HTTP requests. No tier measures azdls and azfile.
+# `fs` and `memory` send no HTTP requests.
+# No emulator runs `azdls` or `azfile`, so their counts are not checked.
 require-env OPENDAL_SERVICE s3 minio azblob gcs r2
 
-# The runner skips `HTTP` and `Unable to connect` errors by default. Fail on them.
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
 statement ok

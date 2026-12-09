@@ -38,7 +38,7 @@ SELECT count(*) FROM read_parquet('fs:///{TEST_DIR}/svc/ow.parquet');
 ----
 5
 
-# opendal_copy with if_not_exists refuses to overwrite an existing destination.
+# fs has no `copy_with_if_not_exists`, so the option fails with a capability error.
 statement ok
 COPY (SELECT range AS id FROM range(10)) TO 'fs:///{TEST_DIR}/svc/cp_src.parquet' (FORMAT parquet);
 
@@ -52,7 +52,7 @@ SELECT * FROM opendal_copy(
     if_not_exists := true
 );
 ----
-exist
+does not support copy_with_if_not_exists
 
 # fs does not support the ETag and version conditions. Each condition fails with
 # a capability error before the copy writes a file.

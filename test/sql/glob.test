@@ -54,7 +54,7 @@ COPY (SELECT range AS id FROM range(2)) TO '{OPENDAL_BASE}/glob/flat/top.csv' (F
 statement ok
 COPY (SELECT range AS id FROM range(2)) TO '{OPENDAL_BASE}/glob/flat/sub/deep.parquet' (FORMAT parquet);
 
-# `*` matches files only. It does not match the `sub` directory.
+# `*` also matches the `sub` directory, but `glob()` returns files only.
 query I
 SELECT string_agg(regexp_replace(file, '.*/', ''), ',' ORDER BY file)
 FROM glob('{OPENDAL_BASE}/glob/flat/*');
@@ -169,7 +169,7 @@ SELECT count(*) FROM glob('{OPENDAL_BASE}/glob/tree/*/');
 ----
 0
 
-# A directory without a wildcard reads every file below it.
+# A directory without a wildcard reads every `.parquet` file below it.
 query I
 SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/glob/tree');
 ----

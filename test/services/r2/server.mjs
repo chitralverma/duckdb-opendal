@@ -1,4 +1,4 @@
-// Miniflare (the workerd runtime behind `wrangler dev`) simulates R2 for the `r2://` test tier.
+// Miniflare (the workerd-based simulator behind `wrangler dev`) simulates R2 for the `r2://` test tier.
 // It serves the R2 S3-compatible API at /cdn-cgi/local/r2/s3/<bucket> when the bucket has `s3Credentials`.
 // It applies R2 rules: equal-size multipart parts, header screening and error codes.
 //
@@ -25,7 +25,7 @@ rmSync(readyFile, { force: true });
 const mf = new Miniflare({
   modules: true,
   script: `export default { fetch() { return new Response("opendal r2 test tier"); } };`,
-  // Matches the pinned workerd release (package.json).
+  // Matches the workerd release in package-lock.json.
   compatibilityDate: "2026-07-30",
   host: "0.0.0.0",
   port,

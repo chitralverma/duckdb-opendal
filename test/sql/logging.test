@@ -8,8 +8,7 @@ require parquet
 
 require-env OPENDAL_BASE
 
-# By default the test runner skips errors that contain `HTTP` or `Unable to connect`.
-# Clear that list, so that a service error fails the test.
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
 statement ok

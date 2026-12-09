@@ -10,8 +10,8 @@ services:
       - "19110:10000"
     command: ["azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--location", "/data"]
     healthcheck:
-      # The image has node but no curl or wget. Any HTTP answer, 403 included,
-      # means that the blob endpoint accepts connections.
+      # Any HTTP answer, 403 included, means that the blob endpoint accepts
+      # connections. BusyBox `wget` fails on a 403, so the check uses node.
       test:
         - "CMD"
         - "node"

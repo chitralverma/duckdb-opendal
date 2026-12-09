@@ -10,7 +10,7 @@ require parquet
 
 require-env OPENDAL_R2_ENDPOINT
 
-# Do not skip service (HTTP/connection) errors.
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
 # OpenDAL derives the endpoint from `account_id`. `opendal_info` sends no request.
@@ -37,7 +37,7 @@ FROM opendal_info('r2://both/a.parquet');
 ----
 false	true
 
-# `r2://` writes the 24 MB file in equal 8 MiB parts.
+# `r2://` writes this large file in equal 8 MiB parts.
 statement ok
 COPY (SELECT * FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_big.parquet'))
 TO 'r2://warehouse/svc/multipart.parquet' (FORMAT parquet, COMPRESSION uncompressed);

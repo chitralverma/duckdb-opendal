@@ -1,5 +1,5 @@
 {
-  "description": "opendal service suite over http:// (nginx static server)",
+  "description": "opendal common suite over http:// (nginx static server)",
   "init_script": "test/services/http/secret.sql",
   "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
   "test_env": [

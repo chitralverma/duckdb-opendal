@@ -12,7 +12,7 @@ DUCKDB_SRCDIR := ./duckdb/
 # stays the default goal, so a bare `make` still builds the extension.
 include extension-ci-tools/makefiles/duckdb_extension.Makefile
 
-# ── SQLLogicTest targets (see CONTRIBUTING.md, Testing) ─────────────────────
+# ── Test targets (see CONTRIBUTING.md, Testing) ─────────────────────────────
 .PHONY: test-local test-tiers test-cpp fixtures
 UNITTEST_BIN := ./build/release/test/unittest
 SERVICES_DIR := test/services
@@ -25,7 +25,7 @@ NEED_COMPOSE = test -f $(SERVICE_DIR)/docker-compose.yml || \
 fixtures: ## Generate the shared external-object test fixtures
 	mkdir -p $(FIXTURES_DIR)
 	./build/release/duckdb -c "COPY (SELECT range AS id, range * 2 AS d FROM range(100)) TO '$(FIXTURES_DIR)/ext_seed.parquet' (FORMAT parquet); COPY (SELECT range AS id, 'v' || range AS v FROM range(50)) TO '$(FIXTURES_DIR)/ext_seed.csv' (FORMAT csv, HEADER);"
-	@# ~24 MB of incompressible rows in several row groups, so a footer or
+	@# ~27 MB of uncompressed rows in 5 row groups, so a footer or
 	@# one-column read is far smaller than the object (test/sql/cache.test).
 	@test -f $(FIXTURES_DIR)/ext_big.parquet || ./build/release/duckdb -c "COPY (SELECT range AS id, md5(range::VARCHAR) || md5((range + 1)::VARCHAR) || md5((range + 2)::VARCHAR) AS pad FROM range(250000)) TO '$(FIXTURES_DIR)/ext_big.parquet' (FORMAT parquet, COMPRESSION uncompressed, ROW_GROUP_SIZE 50000);"
 
@@ -40,7 +40,7 @@ test-common-%: ## Run the common suite and the service tests for a service (e.g.
 	  run "test/sql/*" || exit $$?; \
 	  if [ -f $(SERVICE_DIR)/$*.test ]; then run "$(SERVICE_DIR)/$*.test" || exit $$?; fi
 
-test-local: test-common-fs test-common-memory test-cpp ## Run all infra-free tests
+test-local: test-common-fs test-common-memory test-cpp ## Run the fs, memory and C++ tests (no Docker)
 
 test-cpp: ## Build and run the C++ tests in test/unittest
 	cmake --build build/release --target unittest_opendal
@@ -74,7 +74,7 @@ rust-fmt: ## Format the Rust sources
 rust-fmt-check: ## Check Rust formatting without modifying files (CI)
 	cargo fmt --manifest-path $(CARGO_MANIFEST) --all -- --check
 
-format-all: format rust-fmt ## Format both C++ and Rust sources
+format-all: format-fix rust-fmt ## Format both C++ and Rust sources
 
 rust-lint: ## Lint the Rust sources (clippy, warnings as errors)
 	cargo clippy --release --manifest-path $(CARGO_MANIFEST) -- -D warnings

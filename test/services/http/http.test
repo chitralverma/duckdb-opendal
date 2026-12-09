@@ -26,7 +26,6 @@ SELECT count(*), max(id) FROM read_csv('{OPENDAL_HTTP_BASE}/ext_seed.csv');
 ----
 50	49
 
-# Projection + filter pushdown issues ranged GETs rather than one full download.
 query I
 SELECT count(*) FROM read_parquet('{OPENDAL_HTTP_BASE}/ext_seed.parquet') WHERE id >= 90;
 ----

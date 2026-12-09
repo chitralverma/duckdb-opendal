@@ -112,7 +112,6 @@ COPY (SELECT range AS id, 'B' || range AS tag FROM range(42)) TO 's3://vault/onl
 statement ok
 COPY (SELECT range AS id FROM range(100)) TO 's3://warehouse/svc/mb.parquet' (FORMAT parquet);
 
-# One query reads both buckets. Each URL resolves its own secret.
 query II rowsort
 SELECT 'warehouse' AS bucket, count(*) AS n FROM read_parquet('s3://warehouse/svc/mb.parquet')
 UNION ALL

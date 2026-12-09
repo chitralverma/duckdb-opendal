@@ -2,7 +2,7 @@
 # description: The data cache fetches the ranges a query reads, not whole objects
 # group: [sql]
 
-# `{OPENDAL_CACHED_FILE}` is the 24 MB `ext_big.parquet` fixture. Its own secret
+# `{OPENDAL_CACHED_FILE}` is the 27 MB `ext_big.parquet` fixture. Its own secret
 # in `secret.sql` turns on a data cache.
 
 require opendal
@@ -14,8 +14,8 @@ require-env OPENDAL_CACHED_FILE
 # Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
-# Count every path, so a second copy in DuckDB's external file cache shows up
-# for services that DuckDB treats as local.
+# DuckDB's external file cache also caches paths that it treats as local, so the
+# last query shows that no second copy exists on every service.
 statement ok
 SET cache_local_files = true;
 
@@ -39,7 +39,7 @@ CREATE MACRO incomplete_reads() AS (
 );
 
 # Reading the footer fetches the chunks at the end of the object: one fill, not
-# the whole 24 MB file.
+# the whole file.
 statement ok
 PRAGMA opendal_reset_metrics;
 

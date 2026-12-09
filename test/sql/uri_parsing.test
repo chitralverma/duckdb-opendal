@@ -1,5 +1,5 @@
 # name: test/sql/uri_parsing.test
-# description: Scheme/authority/path URL contract (memory path-only, file:// alias)
+# description: Scheme, authority and path parsing of OpenDAL URLs, and the file:// alias
 # group: [sql]
 
 # The file uses its own URLs and secrets, so it runs under every service config.

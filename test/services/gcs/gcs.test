@@ -1,5 +1,5 @@
 # name: test/services/gcs/gcs.test
-# description: gcs://-specific behavior (capability guards, resumable writes)
+# description: gcs://-specific behavior (capability guards, overwrite, partitioned overwrite, I/O tuning)
 # group: [gcs]
 
 # Only the gcs config sets `OPENDAL_GCS_ENDPOINT`. Needs a running Floci GCP.
@@ -10,7 +10,7 @@ require parquet
 
 require-env OPENDAL_GCS_ENDPOINT
 
-# Do not skip service (HTTP/connection) errors.
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
 # OpenDAL gcs has no `copy_with_if_not_exists`. The option fails with a
@@ -42,8 +42,8 @@ SELECT count(*) FROM read_parquet('gcs://warehouse/svc/ow.parquet');
 ----
 5
 
-# Partitioned `OVERWRITE` removes old files only when `DirectoryExists` is true.
-# On gcs a directory is a key prefix. `OVERWRITE` first clears a dirty bucket.
+# A partitioned COPY with OVERWRITE removes the old partitions. The first COPY
+# also uses OVERWRITE, so files from an earlier run do not change the counts.
 statement ok
 COPY (SELECT 1 AS part, 'a' AS v) TO 'gcs://warehouse/svc/ow_part' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
 

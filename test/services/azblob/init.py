@@ -3,7 +3,7 @@
 
 The upload uses Blob REST with Shared Key signing, not OpenDAL, so that
 `test/sql/external_read.test` reads objects that another client wrote.
-The script uses only the Python standard library. The Azure CLI image is a pull of more than 1 GB.
+The script uses only the Python standard library.
 """
 
 import base64

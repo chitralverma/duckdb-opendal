@@ -2,7 +2,8 @@
 # description: Read path (parquet/csv) over any OpenDAL service
 # group: [sql]
 
-# Each service config sets `{OPENDAL_BASE}` to the base URL of the service.
+# Each writable service config sets `{OPENDAL_BASE}` to a folder URL in that
+# service. The http config sets none, so this file skips there.
 
 require opendal
 
@@ -10,7 +11,7 @@ require parquet
 
 require-env OPENDAL_BASE
 
-# The runner skips `HTTP` and `Unable to connect` errors by default. Fail on them.
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
 statement ok
@@ -23,7 +24,6 @@ FROM read_parquet('{OPENDAL_BASE}/read/data.parquet');
 ----
 1000	0	999	999000
 
-# Projection and filter pushdown read only part of the file with ranged reads.
 query II
 SELECT id, label
 FROM read_parquet('{OPENDAL_BASE}/read/data.parquet')

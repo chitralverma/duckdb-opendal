@@ -8,7 +8,7 @@ require parquet
 
 require-env OPENDAL_MINIO_ENDPOINT
 
-# Do not skip service (HTTP/connection) errors.
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
 statement ok

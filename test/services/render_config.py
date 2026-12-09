@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Print the test config path for one service, or nothing if its credentials are missing.
+"""Print the test config path for one service.
 
 A local or emulator service has `test/services/<name>/config.json`. A cloud
 service has `config.template.json` instead, with `${VAR}` placeholders for its
-endpoint and credentials: the SQLLogicTest runner fills `{VAR}` in an
-`init_script` only from the config's own `test_env`, not from the environment.
-When every placeholder is set, the template is rendered to
-`build/test-configs/<name>.json` with mode `0600`, because it holds the credentials.
+endpoint and credentials. The SQLLogicTest runner reads the environment only
+through `env_passthrough`, and a name missing there fails the whole run, so this
+script fills the placeholders. When every placeholder is set, it writes
+`build/test-configs/<name>.json` with mode `0600`, because it holds the
+credentials. Otherwise it prints nothing, so the tier skips, or it fails if
+`OPENDAL_REQUIRE_CLOUD_TIERS=1`.
 
 Usage:
   render_config.py <service>
