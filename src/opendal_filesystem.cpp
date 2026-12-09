@@ -161,7 +161,8 @@ void OpenDalFileHandle::CloseInternal(bool throw_on_error) {
 }
 
 // ─── OpenDalFileSystem ───────────────────────────────────────────────────────
-OpenDalFileSystem::OpenDalFileSystem() = default;
+OpenDalFileSystem::OpenDalFileSystem() : metrics_(od_metrics_store_new()) {
+}
 
 OpenDalFileSystem::~OpenDalFileSystem() {
 	std::lock_guard<std::mutex> lk(mu_);
@@ -175,6 +176,7 @@ OpenDalFileSystem::~OpenDalFileSystem() {
 		od_operator_free(op);
 	}
 	retired_operators_.clear();
+	od_metrics_store_free(metrics_);
 }
 
 idx_t OpenDalFileSystem::ResetOperators() {
@@ -281,9 +283,10 @@ static std::string CanonicalSchemeUrl(const std::string &url, const std::string 
 }
 
 // Key of an operator in `operators_`: scheme://authority plus a 128-bit digest of
-// the resolved config and options, so credentials never sit in a map key.
+// the secret name and the resolved config and options, so credentials never sit
+// in a map key. The secret name labels the operator's metrics.
 static std::string ConfigIdentity(const std::string &scheme, const std::string &authority,
-                                  const std::map<std::string, std::string> &config,
+                                  const std::string &secret_name, const std::map<std::string, std::string> &config,
                                   const std::map<std::string, std::string> &options) {
 	uint64_t h1 = 1469598103934665603ULL;
 	uint64_t h2 = 0x9E3779B97F4A7C15ULL;
@@ -304,6 +307,7 @@ static std::string ConfigIdentity(const std::string &scheme, const std::string &
 	};
 	add(scheme);
 	add(authority);
+	add(secret_name);
 	append(config);
 	append(options);
 	std::string identity;
@@ -379,7 +383,7 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 		}
 		disk_path->second = path;
 	}
-	std::string key = ConfigIdentity(scheme, authority, config, options);
+	std::string key = ConfigIdentity(scheme, authority, secret_name, config, options);
 
 	{
 		std::lock_guard<std::mutex> lk(mu_);
@@ -413,10 +417,11 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 	// work, and holding mu_ across it would serialize operator creation for
 	// unrelated schemes/buckets.
 	OdError err = {};
-	OdOperator *op = od_operator_new(
-	    uri.c_str(), key_ptrs.empty() ? nullptr : key_ptrs.data(), val_ptrs.empty() ? nullptr : val_ptrs.data(),
-	    keys.size(), option_key_ptrs.empty() ? nullptr : option_key_ptrs.data(),
-	    option_val_ptrs.empty() ? nullptr : option_val_ptrs.data(), option_keys.size(), &err);
+	OdOperator *op = od_operator_new(uri.c_str(), key_ptrs.empty() ? nullptr : key_ptrs.data(),
+	                                 val_ptrs.empty() ? nullptr : val_ptrs.data(), keys.size(),
+	                                 option_key_ptrs.empty() ? nullptr : option_key_ptrs.data(),
+	                                 option_val_ptrs.empty() ? nullptr : option_val_ptrs.data(), option_keys.size(),
+	                                 secret_name.empty() ? nullptr : secret_name.c_str(), metrics_, &err);
 	if (!op) {
 		std::string detail = err.message ? std::string(err.message) : std::string("unknown error");
 		ClearError(err);
@@ -464,6 +469,11 @@ bool OpenDalFileSystem::CanHandleFile(const string &path) {
 bool OpenDalFileSystem::IsManuallySet() {
 	// Win dispatch only for schemes the user put in the override list.
 	return SchemeIsOverridden(t_last_scheme);
+}
+
+bool OpenDalFileSystem::IsManuallySetForPath(const std::string &path) {
+	std::string scheme, authority, rel;
+	return ParseUrl(path, scheme, authority, rel) && SchemeIsOverridden(scheme);
 }
 
 static void ValidateOpenFlags(FileOpenFlags flags, const std::string &path) {

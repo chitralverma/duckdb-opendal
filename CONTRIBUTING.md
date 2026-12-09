@@ -80,11 +80,15 @@ that binds `{OPENDAL_BASE}` (and any service params) and creates its secret via
 if any) against one service by setting `DUCKDB_TEST_CONFIG=test/configs/<name>.json`.
 
 ```sh
-make test-local            # fs + memory (no infrastructure)
+make test-local            # every test that needs no infrastructure
 make test-common-fs        # a single service
 make test-common-memory
 make test-tiers            # every tier, like CI (needs Docker)
 ```
+
+`make test-cpp` builds and runs the Catch tests in `test/unittest/`, as
+`duckdb-httpfs` does with `unittest_httpfs`. Write a test there only when SQL
+cannot express it, for example two databases in one process.
 
 > Note: plain `make test` (from extension-ci-tools) runs `test/*` with no config,
 > so the common tests **skip** (they require `{OPENDAL_BASE}`). Use

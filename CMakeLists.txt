@@ -134,6 +134,11 @@ else()
   target_link_libraries(${TARGET_NAME}_loadable_extension ${RUST_LIB})
 endif()
 
+# C++ tests for what SQL cannot express, such as two databases in one process.
+if(BUILD_UNITTESTS AND NOT WASM_BUILD)
+  add_subdirectory(test/unittest)
+endif()
+
 # Add Rust library to DuckDB export set
 install(
   TARGETS ${RUST_LIB}

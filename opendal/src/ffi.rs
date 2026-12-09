@@ -5,7 +5,7 @@
 //! in every function, entries wrap their body in [`ffi_guard!`], and opaque
 //! handles are released through [`free_handle`].
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, CStr, CString};
 
 use crate::error::{set_error, OdError, OdErrorCode};
 
@@ -20,6 +20,11 @@ pub(crate) unsafe fn cstr<'a>(p: *const c_char) -> Option<&'a str> {
     } else {
         CStr::from_ptr(p).to_str().ok()
     }
+}
+
+/// An owned C string of `value`, or an empty one if `value` has a NUL byte.
+pub(crate) fn c_string(value: &str) -> CString {
+    CString::new(value).unwrap_or_default()
 }
 
 /// Free a `Box`-allocated opaque handle. Null is a no-op. Panic-safe.

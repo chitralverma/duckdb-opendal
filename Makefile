@@ -16,7 +16,7 @@ include extension-ci-tools/makefiles/duckdb_extension.Makefile
 # No target below names a service: everything a tier needs lives in
 # test/services/<svc>/ (docker-compose.yml, optional ready.sh / verify.sh, an
 # optional one-shot compose service named `init`).
-.PHONY: test-local test-tiers fixtures
+.PHONY: test-local test-tiers test-cpp fixtures
 UNITTEST_BIN := ./build/release/test/unittest
 SERVICES_DIR := test/services
 FIXTURES_DIR := $(SERVICES_DIR)/fixtures
@@ -42,7 +42,11 @@ test-common-%: ## Run the common suite for a service (e.g. test-common-fs)
 	  run "test/sql/common/*" || exit $$?; \
 	  if [ -f test/sql/services/$*.test ]; then run "test/sql/services/$*.test" || exit $$?; fi
 
-test-local: test-common-fs test-common-memory ## Run all infra-free tiers (fs + memory)
+test-local: test-common-fs test-common-memory test-cpp ## Run all infra-free tests
+
+test-cpp: ## Build and run the C++ tests in test/unittest
+	cmake --build build/release --target unittest_opendal
+	./build/release/test/unittest_opendal
 
 test-tiers: ## Run every tier in the plan like CI does (needs Docker), then print results
 	python3 $(SERVICES_DIR)/run_tiers.py

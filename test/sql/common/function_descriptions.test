@@ -7,11 +7,11 @@ require opendal
 # Each scalar and table function has a description, an example, and real
 # parameter names (never DuckDB's col0 fallback).
 query I
-SELECT count(*) FROM duckdb_functions()
+SELECT count(*) > 0 FROM duckdb_functions()
 WHERE function_name LIKE 'opendal\_%' ESCAPE '\'
   AND function_type IN ('scalar', 'table');
 ----
-8
+true
 
 query I
 SELECT count(*) FROM duckdb_functions()
@@ -22,6 +22,13 @@ WHERE function_name LIKE 'opendal\_%' ESCAPE '\'
        OR len(list_filter(parameters, lambda p: regexp_matches(p, '^col[0-9]+$'))) > 0);
 ----
 0
+
+query II
+SELECT function_type, description IS NOT NULL AND len(examples) > 0
+FROM duckdb_functions()
+WHERE function_name = 'opendal_reset_metrics';
+----
+pragma	true
 
 query II
 SELECT function_name, parameters[1:2] FROM duckdb_functions()

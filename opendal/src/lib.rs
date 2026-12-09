@@ -16,6 +16,7 @@ mod config;
 mod error;
 mod ffi;
 mod glob;
+mod metrics;
 mod mutate;
 mod operator;
 mod reader;
@@ -31,6 +32,10 @@ pub use capability::{
     od_operator_supports, OdCapability, OdCapabilityList,
 };
 pub use error::{OdError, OdErrorCode};
+pub use metrics::{
+    od_metrics, od_metrics_entry, od_metrics_free, od_metrics_len, od_metrics_reset,
+    od_metrics_store_free, od_metrics_store_new, OdMetricRow, OdMetrics, OdMetricsStore,
+};
 pub use mutate::{od_copy, od_create_dir, od_remove, od_rename};
 pub use operator::{
     od_operator_cached, od_operator_free, od_operator_new, od_operator_root,
@@ -276,6 +281,11 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    /// A store that lives until the test process ends.
+    fn metrics_store() -> *const OdMetricsStore {
+        Box::leak(Box::default())
+    }
+
     pub(crate) fn init() {
         let mut err = OdError::ok();
         assert_eq!(unsafe { od_init(0, &mut err) }, 0);
@@ -362,6 +372,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };
@@ -480,6 +492,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };
@@ -606,6 +620,8 @@ mod tests {
                 lk_ptrs.as_ptr(),
                 lv_ptrs.as_ptr(),
                 lk_ptrs.len(),
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };
@@ -701,6 +717,7 @@ mod tests {
                 ("timeout", "timeout_config"),
                 ("hedge", "hedge_config"),
                 ("cache", "cache_config"),
+                ("metrics", "metrics_config"),
             ]
         );
         assert!(sections
@@ -799,6 +816,7 @@ mod tests {
                     ("shards", "4"),
                 ],
             ),
+            ("metrics", vec![]),
         ];
         let expected: Vec<(String, Vec<(String, String)>)> = expected
             .into_iter()
@@ -844,6 +862,8 @@ mod tests {
                 option_key_ptrs.as_ptr(),
                 option_val_ptrs.as_ptr(),
                 option_key_ptrs.len(),
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };
@@ -910,6 +930,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };
@@ -1015,6 +1037,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };
@@ -1111,6 +1135,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };
@@ -1168,6 +1194,8 @@ mod tests {
                 lk_ptrs.as_ptr(),
                 lv_ptrs.as_ptr(),
                 lk_ptrs.len(),
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };
@@ -1227,6 +1255,8 @@ mod tests {
                     keys.as_ptr(),
                     values.as_ptr(),
                     1,
+                    std::ptr::null(),
+                    metrics_store(),
                     &mut err,
                 )
             };
@@ -1266,6 +1296,8 @@ mod tests {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
+                std::ptr::null(),
+                metrics_store(),
                 &mut err,
             )
         };

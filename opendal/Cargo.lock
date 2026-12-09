@@ -522,6 +522,7 @@ dependencies = [
  "opendal",
  "opendal-executor-tokio",
  "opendal-http-transport-reqwest",
+ "opendal-layer-observe-metrics-common",
  "opendal-service-foyer",
  "percent-encoding",
  "rsa",
@@ -1604,6 +1605,16 @@ dependencies = [
  "futures",
  "opendal-core",
  "tokio",
+]
+
+[[package]]
+name = "opendal-layer-observe-metrics-common"
+version = "0.60.0"
+source = "git+https://github.com/apache/opendal.git?rev=5680570a88347660c075d9d190c880e78adab4b4#5680570a88347660c075d9d190c880e78adab4b4"
+dependencies = [
+ "futures",
+ "http",
+ "opendal-core",
 ]
 
 [[package]]

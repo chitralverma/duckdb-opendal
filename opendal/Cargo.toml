@@ -69,6 +69,8 @@ opendal-executor-tokio = { git = "https://github.com/apache/opendal.git", rev = 
 opendal-http-transport-reqwest = { git = "https://github.com/apache/opendal.git", rev = "5680570a88347660c075d9d190c880e78adab4b4", default-features = false, features = [
   "rustls-no-provider",
 ] }
+# The metrics layer, which the `opendal` crate has no feature for.
+opendal-layer-observe-metrics-common = { git = "https://github.com/apache/opendal.git", rev = "5680570a88347660c075d9d190c880e78adab4b4" }
 # The cache backend, used directly so it does not register a `foyer` scheme.
 opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "5680570a88347660c075d9d190c880e78adab4b4" }
 percent-encoding = "2"

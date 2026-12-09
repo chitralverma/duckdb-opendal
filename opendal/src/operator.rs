@@ -16,7 +16,9 @@ use opendal::{Operator, OperatorUri};
 
 use crate::config::{cache_folder, AppliedSection, OperatorConfig, SECTIONS};
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
-use crate::ffi::{cstr, ffi_guard, free_handle};
+use crate::ffi::{c_string, cstr, ffi_guard, free_handle};
+use crate::metrics::{Labels, OdMetricsStore};
+use crate::uri::split_operator_uri;
 
 /// Opaque handle wrapping an `opendal::Operator`.
 pub struct OdOperator {
@@ -48,13 +50,12 @@ pub(crate) struct OperatorSection {
 
 impl From<AppliedSection> for OperatorSection {
     fn from(section: AppliedSection) -> Self {
-        let c_string = |value: String| CString::new(value).unwrap_or_default();
         Self {
             name: section.name,
             options: section
                 .options
                 .0
-                .into_iter()
+                .iter()
                 .map(|(key, value)| (c_string(key), c_string(value)))
                 .collect(),
         }
@@ -69,6 +70,8 @@ impl From<AppliedSection> for OperatorSection {
 /// container / …); `keys`/`values` are extra OpenDAL config (typically a
 /// SCOPE-matched secret) that override URI-parsed values.
 /// `option_keys`/`option_values` configure the cross-service option sections.
+/// `secret_name` names the matched secret, or is null. The operator records its
+/// metrics in `metrics`, labelled with its scheme, authority and secret name.
 /// On success returns a non-null `*mut OdOperator` and sets `*err` to Ok.
 /// On failure returns null and populates `*err`.
 ///
@@ -77,6 +80,8 @@ impl From<AppliedSection> for OperatorSection {
 ///   NUL-terminated C strings for the duration of the call.
 /// - `keys`/`values` must each point to `len` valid pointers (or be null iff
 ///   `len == 0`); likewise `option_keys`/`option_values` and `option_len`.
+/// - `secret_name` must be null or a valid NUL-terminated C string.
+/// - `metrics` must be a live handle from `od_metrics_store_new`.
 /// - The returned handle must be freed exactly once with `od_operator_free`.
 #[no_mangle]
 pub unsafe extern "C" fn od_operator_new(
@@ -87,9 +92,15 @@ pub unsafe extern "C" fn od_operator_new(
     option_keys: *const *const c_char,
     option_values: *const *const c_char,
     option_len: usize,
+    secret_name: *const c_char,
+    metrics: *const OdMetricsStore,
     err: *mut OdError,
 ) -> *mut OdOperator {
     ffi_guard!(err, std::ptr::null_mut(), "od_operator_new", {
+        if metrics.is_null() {
+            set_error(err, OdErrorCode::InvalidInput, "metrics store is null");
+            return std::ptr::null_mut();
+        }
         let uri_str = match cstr(uri) {
             Some(s) => s,
             None => {
@@ -141,14 +152,20 @@ pub unsafe extern "C" fn od_operator_new(
             return std::ptr::null_mut();
         }
         let scheme = parsed.scheme().to_owned();
+        let (uri_scheme, authority) = split_operator_uri(uri_str);
+        let labels = Labels {
+            scheme: uri_scheme.to_string(),
+            authority: authority.to_string(),
+            secret_name: cstr(secret_name).map(str::to_string),
+        };
 
         match Operator::from_uri(parsed) {
             Ok(op) => {
-                let applied = config.apply_layers(op);
+                let applied = config.apply_layers(op, || (*metrics).metrics(&labels));
                 let op = applied.op;
                 let info = op.info();
                 let cap = info.capability();
-                let info_root = CString::new(info.root()).unwrap_or_default();
+                let info_root = c_string(&info.root());
                 set_ok(err);
                 Box::into_raw(Box::new(OdOperator {
                     op,

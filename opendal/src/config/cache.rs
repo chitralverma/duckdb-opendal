@@ -257,7 +257,7 @@ pub(crate) fn cache_folder<S: AsRef<str>>(
     config: &[(S, S)],
     options: &[(S, S)],
 ) -> String {
-    let (scheme, authority) = uri.split_once("://").unwrap_or((uri, ""));
+    let (scheme, authority) = crate::uri::split_operator_uri(uri);
     let selects =
         |option: &str| split_option(option).is_none_or(|(section, _)| section.selects_cache_folder);
     let options = sorted(options).into_iter().filter(|(key, _)| selects(key));
@@ -321,7 +321,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::config::{hedge, io, retry, timeout};
+    use crate::config::{hedge, io, metrics, retry, timeout};
 
     const S3: &str = "s3://bucket";
     const CREDENTIALS: [(&str, &str); 3] = [
@@ -354,6 +354,7 @@ mod tests {
             retry::SECTION,
             timeout::SECTION,
             hedge::SECTION,
+            metrics::SECTION,
         ] {
             for key in section.keys {
                 let option = format!("{}.{key}", section.key());
