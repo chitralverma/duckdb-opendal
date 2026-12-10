@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Print the test config path for one service.
 
-A local or emulator service has `test/services/<name>/config.json`. An
-emulator config has the `${OPENDAL_TIER_ENDPOINT}` placeholder, which
-`make test-common-<name>` sets to the endpoint of the running tier. A cloud
+A local or emulator service has `test/services/<name>/config.json`. A cloud
 service has `config.template.json` instead, with `${VAR}` placeholders for its
 endpoint and credentials. The SQLLogicTest runner reads the environment only
 through `env_passthrough`, and a name missing there fails the whole run, so this

@@ -2,8 +2,6 @@
 # MinIO publishes no community images. pgsty/silo is the maintained MinIO fork that OpenDAL CI uses.
 # The image also ships `mc`, so `init` uses the same image.
 
-name: opendal-minio-test
-
 x-silo-image: &silo-image
   docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46
 

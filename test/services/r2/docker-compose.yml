@@ -2,8 +2,6 @@
 # It enforces R2 rules, such as equal-size multipart parts.
 # `server.mjs` seeds the fixtures, so this tier has no `init` service.
 
-name: opendal-r2-test
-
 services:
   miniflare:
     build: .

@@ -1,7 +1,5 @@
 # Floci GCP (Google Cloud emulator) for the `gcs://` test tier.
 
-name: opendal-gcs-test
-
 services:
   floci-gcp:
     image: docker.io/floci/floci-gcp:0.14.0@sha256:30ebee6fd89537e7be300a2d0111549c6c8a8bae5a3284ec95397db700d1f760

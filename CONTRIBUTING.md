@@ -87,7 +87,8 @@ its own directory in `test/services/<svc>/`:
 `<svc>.test` with `DUCKDB_TEST_CONFIG` set to the config that
 `render_config.py` prints. It prints each `unittest` command, so you can run a failed one again.
 For an emulator tier, it first sets `OPENDAL_TIER_ENDPOINT` to the endpoint of
-the running tier. If the tier is not up, it fails.
+the running tier. If the tier is not up, it fails. Each `<svc>-up` gets a new
+port, so after a new `<svc>-up`, run `make test-common-<svc>` again, not a printed command.
 
 ```sh
 make test-local            # fs, memory and the C++ tests: no Docker needed
@@ -126,12 +127,13 @@ Each worktree runs its emulator tiers in its own compose project,
 `opendal-<svc>-<id>`, where `<id>` is a hash of the worktree path. Docker
 gives each tier a free port on `127.0.0.1`. So several worktrees can run the
 same tiers at the same time. `make <svc>-up` prints the endpoint of the tier,
-and `docker compose ls` lists the running projects. A worktree that you remove
-without `make <svc>-down` leaves its project running. This command removes the
-tier projects of all worktrees, so run it only when no worktree runs a tier:
+and `docker compose ls` lists the running projects. A `docker compose` command
+that you run by hand needs `-p <project>`. A worktree that you remove without
+`make <svc>-down` leaves its project running. This command removes the tier
+projects of all worktrees, so run it only when no worktree runs a tier:
 
 ```sh
-docker compose ls -aq --filter name=opendal- | xargs -I {} docker compose -p {} down -v --rmi local
+docker compose ls -aq --filter 'name=^opendal-[a-z0-9-]+-[0-9]+$' | xargs -I {} docker compose -p {} down -v --rmi local
 ```
 
 ### Cloud services

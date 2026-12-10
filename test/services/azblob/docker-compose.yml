@@ -1,8 +1,6 @@
 # Azurite (Azure Storage emulator) for the `azblob://` test tier.
 # Azurite has no dfs or Files endpoint, so `azdls` and `azfile` run only against real cloud accounts.
 
-name: opendal-azblob-test
-
 services:
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite:3.35.0
