@@ -21,7 +21,7 @@ SERVICE_DIR = $(SERVICES_DIR)/$*
 TIER_ID := $(shell printf '%s' '$(realpath $(PROJ_DIR))' | cksum | cut -d ' ' -f 1)
 COMPOSE = docker compose -p opendal-$*-$(TIER_ID) -f $(SERVICE_DIR)/docker-compose.yml
 TIER_ENDPOINT = $(COMPOSE) ps --format '{{range .Publishers}}{{if .PublishedPort}}http://{{.URL}}:{{.PublishedPort}}{{println}}{{end}}{{end}}' | \
-	awk 'NF { n++; e = $$0 } END { if (n != 1) { print "$* publishes " n + 0 " ports, not 1; start it with `make $*-up`" > "/dev/stderr"; exit 1 } print e }'
+	awk 'NF { n++; e = $$0 } END { if (n != 1) { print "$* publishes " n + 0 " ports, not 1. Is the tier up?" > "/dev/stderr"; exit 1 } print e }'
 NEED_COMPOSE = test -f $(SERVICE_DIR)/docker-compose.yml || \
 	{ echo "no $(SERVICE_DIR)/docker-compose.yml — '$*' is not an emulator tier" >&2; exit 2; }
 
