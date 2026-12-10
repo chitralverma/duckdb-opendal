@@ -86,6 +86,11 @@ class Readme(unittest.TestCase):
         after = matrix(row("0.2.1 (unreleased)", "`fce9cde`"), RELEASE_ROW)
         self.assertEqual(nv.set_readme(before, "0.2.1", (0, 2, 0)), after)
 
+    def test_lower_unreleased_row_gets_the_release_version(self):
+        before = matrix(row("0.1.9 (unreleased)", "`fce9cde`"))
+        after = matrix(row("0.2.1 (unreleased)", "`fce9cde`"), RELEASE_ROW)
+        self.assertEqual(nv.set_readme(before, "0.2.1", (0, 2, 0)), after)
+
     def test_unreleased_row_of_the_release_is_kept(self):
         before = matrix(
             row("0.2.0 (unreleased)", "`fce9cde`"), "| 0.1.5               | v1.5.x | `3180510` | `fs`     |"

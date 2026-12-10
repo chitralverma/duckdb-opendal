@@ -108,20 +108,20 @@ extension itself. Land them normally, then cut a release.
 See the [`extension-release`](.agents/skills/extension-release/SKILL.md) skill
 for the full checklist. Summary:
 
-1. **Merge the open [version PR](#the-version-pr)**, if there is one. Then check
-   `version` in `opendal/Cargo.toml` (the source of truth).
-2. **Update the [compatibility matrix](README.md#compatibility)**: rename the
+1. **Merge the open [version PR](#the-version-pr)**, if there is one.
+2. **Check `version`** in `opendal/Cargo.toml` (the source of truth).
+3. **Update the [compatibility matrix](README.md#compatibility)**: rename the
    `X.Y.Z (unreleased)` row to `X.Y.Z` and check its DuckDB, OpenDAL and services
    cells. Release notes are generated from the merged pull requests — nothing to
    write by hand; curate the draft the tag produces.
-3. **Commit and push `main`.** Record the commit SHA — this is the release commit.
-4. **Tag `vX.Y.Z`** at that commit and push the tag. This triggers the
+4. **Commit and push `main`.** Record the commit SHA — this is the release commit.
+5. **Tag `vX.Y.Z`** at that commit and push the tag. This triggers the
    `create-release-draft` job, which builds the per-platform binaries and drafts a
    GitHub release with generated notes. Review and **publish the draft**.
-5. **Update the community-extensions `description.yml`**
+6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml`): set `version` to `X.Y.Z` and `ref` to
    the release commit, so the registry builds exactly the tagged commit.
-6. **Open/refresh the community-extensions PR** (or, if already listed, a
+7. **Open/refresh the community-extensions PR** (or, if already listed, a
    follow-up PR bumping `version` + `ref`).
 
 > **Invariant:** the git tag, the community-extensions `description.yml:ref`, and
@@ -147,10 +147,10 @@ is published, on each push to `main` and on each push to `ci/next-version`. It c
 | A new DuckDB minor line in `duckdb_version` | minor | major |
 | Any other change | patch | minor for a `feat` commit title, else patch |
 
-- Each run rebuilds the branch from `main` and force-pushes it. To release a
-  higher version, raise only `version` in `opendal/Cargo.toml` on the PR: the
-  workflow keeps a higher version, sets it in the other files and drops other
-  edits.
+- Each run rebuilds the branch from `main`. It force-pushes the branch only when
+  merging the PR would give a different result. To release a higher version,
+  raise only `version` in `opendal/Cargo.toml` on the PR: the workflow keeps a
+  higher version, sets it in the other files and drops other edits.
 - The workflow opens the PR with the built-in `GITHUB_TOKEN`. So the repo setting
   **Actions → General → Allow GitHub Actions to create and approve pull
   requests** must be on.

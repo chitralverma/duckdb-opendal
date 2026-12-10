@@ -36,13 +36,15 @@ jobs:
           number=$(gh pr list --head "$BRANCH" --base main --state open --json number,isCrossRepository \
             --jq 'map(select(.isCrossRepository | not))[0].number // empty')
           echo "number=$number" >> "$GITHUB_OUTPUT"
-          git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" || true
+          if git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" && [ -n "$number" ]; then
+            echo "ref=origin/$BRANCH" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Start the next version
         id: next
         env:
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-        run: python3 scripts/next_version.py --write ${PR_NUMBER:+--pr-ref "origin/$BRANCH"}
+          PR_REF: ${{ steps.pr.outputs.ref }}
+        run: python3 scripts/next_version.py --write ${PR_REF:+--pr-ref "$PR_REF"}
 
       - name: Open or update the version PR
         if: steps.next.outputs.version
@@ -57,7 +59,7 @@ jobs:
           git switch -C "$BRANCH"
           git commit -am "$title"
           pushed=$(git rev-parse -q --verify "refs/remotes/origin/$BRANCH" || true)
-          if [ -n "$pushed" ] && git diff --quiet "$pushed" HEAD; then
+          if [ -n "$pushed" ] && [ "$(git merge-tree --write-tree HEAD^ "$pushed")" = "$(git rev-parse "HEAD^{tree}")" ]; then
             echo "$BRANCH already has this change"
           else
             git push --force-with-lease="$BRANCH:$pushed" origin "$BRANCH"

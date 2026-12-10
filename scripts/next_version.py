@@ -120,11 +120,6 @@ def with_label(row, label):
 
 
 def set_readme(text, version, released):
-    """Label the unreleased row of the compatibility matrix `<version> (unreleased)`.
-
-    Without an unreleased row, or when that row is the release itself, copy the
-    newest release row above it.
-    """
     lines = text.split("\n")
     header = next((i for i, line in enumerate(lines) if COMPATIBILITY_HEADER.match(line)), None)
     if header is None:
@@ -136,7 +131,7 @@ def set_readme(text, version, released):
         lines[first] = with_label(lines[first], f"{version} (unreleased)")
     else:
         if match:
-            lines[first] = with_label(lines[first], match.group(1))
+            lines[first] = with_label(lines[first], show(released))
         lines.insert(first, with_label(lines[first], f"{version} (unreleased)"))
     return "\n".join(lines)
 
