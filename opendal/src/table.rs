@@ -628,8 +628,32 @@ pub unsafe extern "C" fn od_table_du_open(
                 },
             )
         } else {
+            let key = normalize_path(target);
+            let list_key = |options: ListOptions| {
+                list(target, options).map(|entries: Vec<(String, Metadata)>| {
+                    entries
+                        .into_iter()
+                        .filter(|(path, _)| *path == key)
+                        .collect::<Vec<_>>()
+                })
+            };
             match block_on(odop.op.stat(target)) {
-                Ok(metadata) if metadata.is_file() => Ok(vec![(target.to_owned(), metadata)]),
+                Ok(metadata) if metadata.is_file() && options == ListOptions::default() => {
+                    Ok(vec![(key.clone(), metadata)])
+                }
+                Ok(metadata) if metadata.is_file() => list_key(options),
+                // A deleted key has no current version for stat, but a listing
+                // with versions or deleted still returns its entries.
+                Err(error)
+                    if error.kind() == opendal::ErrorKind::NotFound
+                        && (options.versions || options.deleted)
+                        && !target.ends_with('/') =>
+                {
+                    match list_key(options) {
+                        Ok(entries) if entries.is_empty() => Err(from_opendal(error)),
+                        listed => listed,
+                    }
+                }
                 Ok(_) => {
                     let directory = if target.ends_with('/') {
                         target.to_owned()
@@ -1011,6 +1035,13 @@ pub unsafe extern "C" fn od_table_copy_open(
                 return std::ptr::null_mut();
             }
         };
+        let require_list = || require(&source_op.scheme, source_op.cap.list(), "list");
+        if source_split.is_some() || source.ends_with('/') {
+            if let Err((code, message)) = require_list() {
+                set_error(err, code, message);
+                return std::ptr::null_mut();
+            }
+        }
         if let Some((base, glob)) = source_split {
             if options.source_content_length_hint.is_some() || options.source_version.is_some() {
                 set_error(
@@ -1078,6 +1109,10 @@ pub unsafe extern "C" fn od_table_copy_open(
                         OdErrorCode::InvalidInput,
                         "source_content_length_hint and source_version are only valid for single-file copy",
                     );
+                    return std::ptr::null_mut();
+                }
+                if let Err((code, message)) = require_list() {
+                    set_error(err, code, message);
                     return std::ptr::null_mut();
                 }
                 let base = if source.ends_with('/') {

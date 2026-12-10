@@ -1567,4 +1567,155 @@ mod tests {
         assert_eq!(read(&[]), (4, 2));
         assert_eq!(read(&[("hedge.operations", "stat")]), (-1, 1));
     }
+
+    /// Serves the same 4-byte file at every path and counts the requests.
+    #[derive(Clone, Default)]
+    struct CountedFile(Arc<AtomicUsize>);
+
+    impl opendal::HttpTransport for CountedFile {
+        async fn fetch(
+            &self,
+            request: http::Request<opendal::Buffer>,
+        ) -> opendal::Result<http::Response<opendal::HttpBody>> {
+            const BODY: &[u8] = b"data";
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let chunk = opendal::Buffer::from(bytes::Bytes::from_static(BODY));
+            let body = opendal::HttpBody::new(futures::stream::iter([Ok(chunk)]), Some(4));
+            let response =
+                http::Response::builder().header(http::header::CONTENT_LENGTH, BODY.len());
+            let response = if request.headers().contains_key(http::header::RANGE) {
+                response
+                    .status(http::StatusCode::PARTIAL_CONTENT)
+                    .header(http::header::CONTENT_RANGE, "bytes 0-3/4")
+            } else {
+                response.status(http::StatusCode::OK)
+            };
+            Ok(response.body(body).unwrap())
+        }
+    }
+
+    #[test]
+    fn http_copy_checks_list_before_a_directory_or_glob_source() {
+        let source_op = build_operator("http://copy.invalid", &[], &[("retry.enabled", "false")])
+            .map_err(|(_, message)| message)
+            .unwrap();
+        let requests = CountedFile::default();
+        let transport = opendal::HttpTransporter::new(requests.clone());
+        let context = opendal::OperationContext::new().with_http_transport(transport);
+        unsafe { (*source_op).op = (*source_op).op.clone().with_context(context) };
+        let destination_op = build_operator("memory://", &[], &[])
+            .map_err(|(_, message)| message)
+            .unwrap();
+        let copy = |source: &str, pattern: Option<&str>, destination: &str| {
+            let source = CString::new(source).unwrap();
+            let pattern = pattern.map(|pattern| CString::new(pattern).unwrap());
+            let destination = CString::new(destination).unwrap();
+            let options = OdCopyOptions {
+                if_not_exists: 0,
+                if_match: std::ptr::null(),
+                if_none_match: std::ptr::null(),
+                if_version_match: std::ptr::null(),
+                if_version_not_match: std::ptr::null(),
+                source_version: std::ptr::null(),
+                source_content_length_hint: 0,
+                has_source_content_length_hint: 0,
+                concurrent: 0,
+                has_concurrent: 0,
+                chunk_size: 0,
+                has_chunk_size: 0,
+            };
+            let mut err = OdError::ok();
+            let cursor = unsafe {
+                od_table_copy_open(
+                    source_op,
+                    source.as_ptr(),
+                    pattern
+                        .as_ref()
+                        .map_or(std::ptr::null(), |pattern| pattern.as_ptr()),
+                    destination_op,
+                    destination.as_ptr(),
+                    options,
+                    &mut err,
+                )
+            };
+            if cursor.is_null() {
+                return Err(last_error(&err).1);
+            }
+            let mut row: OdCopyRow = unsafe { std::mem::zeroed() };
+            let mut bytes_copied = 0;
+            while unsafe { od_copy_cursor_next(cursor, &mut row, &mut err) } == 1 {
+                bytes_copied += row.bytes_copied;
+            }
+            unsafe { od_copy_cursor_free(cursor) };
+            match err.code {
+                OdErrorCode::Ok => Ok(bytes_copied),
+                _ => Err(last_error(&err).1),
+            }
+        };
+
+        let list_error = Err("service 'http' does not support list".to_owned());
+        assert_eq!(copy("", None, "copied/"), list_error);
+        assert_eq!(copy("data/", None, "copied/"), list_error);
+        assert_eq!(
+            copy("data/*.csv", Some("data/*.csv"), "copied/"),
+            list_error
+        );
+        assert_eq!(requests.0.load(Ordering::SeqCst), 0);
+        assert_eq!(copy("data/a.csv", None, "copied/a.csv"), Ok(4));
+        unsafe {
+            od_operator_free(source_op);
+            od_operator_free(destination_op);
+        }
+    }
+
+    #[test]
+    fn du_of_a_file_applies_the_list_options() {
+        let op = build_operator("memory://", &[], &[])
+            .map_err(|(_, message)| message)
+            .unwrap();
+        for path in ["after/a.parquet", "after/b.parquet", "after/b.parquet.bak"] {
+            crate::runtime::block_on(unsafe { &(*op).op }.write(path, b"1".to_vec())).unwrap();
+        }
+        let du = |target: &str, start_after: Option<&str>, versions: u8, deleted: u8| {
+            let start_after = start_after.map(|key| CString::new(key).unwrap());
+            let options = OdListOptions {
+                start_after: start_after
+                    .as_ref()
+                    .map_or(std::ptr::null(), |key| key.as_ptr()),
+                recursive: 0,
+                versions,
+                deleted,
+            };
+            let target = CString::new(target).unwrap();
+            let mut err = OdError::ok();
+            let cursor = unsafe {
+                od_table_du_open(op, target.as_ptr(), std::ptr::null(), options, &mut err)
+            };
+            if cursor.is_null() {
+                return Err(last_error(&err).1);
+            }
+            let mut row: OdDuRow = unsafe { std::mem::zeroed() };
+            let mut rows = Vec::new();
+            while unsafe { od_du_cursor_next(cursor, &mut row, &mut err) } == 1 {
+                let directory = unsafe { CStr::from_ptr(row.directory) };
+                rows.push((directory.to_str().unwrap().to_owned(), row.file_count));
+            }
+            unsafe { od_du_cursor_free(cursor) };
+            assert_eq!(err.code as i32, OdErrorCode::Ok as i32);
+            Ok(rows)
+        };
+
+        let file = "after/b.parquet";
+        let one_file = Ok(vec![("after".to_owned(), 1)]);
+        assert_eq!(du(file, None, 0, 0), one_file);
+        assert_eq!(du("after//b.parquet", None, 0, 0), one_file);
+        assert_eq!(du(file, Some("after/a.parquet"), 0, 0), one_file);
+        assert_eq!(du(file, Some("after/b.parquet"), 0, 0), Ok(vec![]));
+        for (versions, deleted) in [(1, 0), (0, 1)] {
+            let error = du(file, None, versions, deleted);
+            assert!(error.is_err());
+            assert_eq!(error, du("after/", None, versions, deleted));
+        }
+        unsafe { od_operator_free(op) };
+    }
 }

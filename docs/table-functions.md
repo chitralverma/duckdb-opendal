@@ -60,7 +60,11 @@ SELECT directory, file_count, total_size FROM opendal_du('s3://warehouse/data/')
 
 Rolls sizes up per parent directory. Accepts a file, a directory or a
 [glob](#glob-patterns); files and glob matches are grouped by their parent.
-Also takes `start_after`, `versions` and `deleted`.
+Also takes `start_after`, `versions` and `deleted`. They apply to a file too,
+so a file with one of these options needs a service that can list. With
+`versions`, each version counts as a file. With `deleted`, each deleted entry
+counts as a file too. Both also count a file that has no current version. If
+the service does not support an option, the query fails.
 
 ## `opendal_copy`
 
@@ -80,7 +84,8 @@ SELECT * FROM opendal_copy('s3://warehouse/data/**/*.parquet', 'azblob://backup/
 
 Returns one row per copied object — `source`, `destination`, `bytes_copied`,
 `metadata` — as each copy commits. For a directory or [glob](#glob-patterns)
-source, each file keeps its path relative to the fixed part of the source.
+source, each file keeps its path relative to the fixed part of the source. A
+directory or glob source needs a service that can list.
 
 Options: `if_not_exists`, `if_match`, `if_none_match`, `if_version_match`,
 `if_version_not_match` (conditions on the destination), `concurrent`,
