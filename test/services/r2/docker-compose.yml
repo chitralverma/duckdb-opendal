@@ -10,7 +10,7 @@ services:
     # Rebuild on every `up` (cached) so a bumped package-lock.json is picked up.
     pull_policy: build
     ports:
-      - "19120:8787"
+      - "127.0.0.1::8787"
     volumes:
       - ../fixtures:/fixtures:ro
     environment:

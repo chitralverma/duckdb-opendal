@@ -7,7 +7,7 @@
     { "env_name": "OPENDAL_SERVICE", "env_value": "azblob" },
     { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "azblob://warehouse/external" },
     { "env_name": "OPENDAL_AZBLOB_CONTAINER", "env_value": "warehouse" },
-    { "env_name": "OPENDAL_AZBLOB_ENDPOINT", "env_value": "http://127.0.0.1:19110/devstoreaccount1" },
+    { "env_name": "OPENDAL_AZBLOB_ENDPOINT", "env_value": "${OPENDAL_TIER_ENDPOINT}/devstoreaccount1" },
     { "env_name": "OPENDAL_AZBLOB_ACCOUNT_NAME", "env_value": "devstoreaccount1" },
     {
       "env_name": "OPENDAL_AZBLOB_ACCOUNT_KEY",

@@ -3,11 +3,11 @@
   "init_script": "test/services/http/secret.sql",
   "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
   "test_env": [
-    { "env_name": "OPENDAL_HTTP_BASE", "env_value": "http://127.0.0.1:19300/public" },
-    { "env_name": "OPENDAL_HTTP_PROTECTED_BASE", "env_value": "http://127.0.0.1:19300/protected" },
-    { "env_name": "OPENDAL_HTTP_HIVE_BASE", "env_value": "http://127.0.0.1:19300/hive" },
+    { "env_name": "OPENDAL_HTTP_BASE", "env_value": "${OPENDAL_TIER_ENDPOINT}/public" },
+    { "env_name": "OPENDAL_HTTP_PROTECTED_BASE", "env_value": "${OPENDAL_TIER_ENDPOINT}/protected" },
+    { "env_name": "OPENDAL_HTTP_HIVE_BASE", "env_value": "${OPENDAL_TIER_ENDPOINT}/hive" },
     { "env_name": "OPENDAL_HTTP_USER", "env_value": "odfs" },
     { "env_name": "OPENDAL_HTTP_PASSWORD", "env_value": "odfs-test-secret" },
-    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "http://127.0.0.1:19300/public/ext_big.parquet" }
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "${OPENDAL_TIER_ENDPOINT}/public/ext_big.parquet" }
   ]
 }

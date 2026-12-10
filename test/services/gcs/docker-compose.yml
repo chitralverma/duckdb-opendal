@@ -6,7 +6,7 @@ services:
   floci-gcp:
     image: docker.io/floci/floci-gcp:0.14.0@sha256:30ebee6fd89537e7be300a2d0111549c6c8a8bae5a3284ec95397db700d1f760
     ports:
-      - "19200:4588"
+      - "127.0.0.1::4588"
 
   init:
     image: docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40

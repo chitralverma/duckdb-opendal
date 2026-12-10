@@ -75,17 +75,19 @@ its own directory in `test/services/<svc>/`:
 
 | File                   | Role                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------ |
-| `config.json`          | The `--test-config`: `test_env` binds `{OPENDAL_BASE}` and the service parameters.          |
+| `config.json`          | The `--test-config`: `test_env` binds `{OPENDAL_BASE}` and the service parameters. An emulator tier writes its endpoint as `${OPENDAL_TIER_ENDPOINT}`. |
 | `config.template.json` | A cloud service's config instead of `config.json`, with `${VAR}` credential placeholders.   |
 | `secret.sql`           | The config's `init_script`: the `CREATE SECRET` statements for the service.                          |
 | `<svc>.test`           | Optional tests for rules specific to the service. Gate them on a variable that only its config sets, unless they need no service. |
-| `docker-compose.yml`   | Makes the service an emulator tier. `<svc>-up` runs `up -d --wait`, so give each long-running container a healthcheck. |
+| `docker-compose.yml`   | Makes the service an emulator tier. `<svc>-up` runs `up -d --wait`, so give each long-running container a healthcheck. Publish exactly one port, as `127.0.0.1::<container port>`. |
 | `init.sh`, `init.py`   | Optional seed script for a compose service named `init` behind `profiles: ["init"]`. `<svc>-up` runs it after the other services are healthy. |
-| `client.env`           | Optional `KEY=value` lines that `test-common-<svc>` exports to the test process.            |
+| `client.env`           | Optional `KEY=value` lines that `test-common-<svc>` exports to the test process. A value can use `${OPENDAL_TIER_ENDPOINT}`. |
 
 `make test-common-<svc>` exports `client.env`, then runs `test/sql/*` and
 `<svc>.test` with `DUCKDB_TEST_CONFIG` set to the config that
 `render_config.py` prints. It prints each `unittest` command, so you can run a failed one again.
+For an emulator tier, it first sets `OPENDAL_TIER_ENDPOINT` to the endpoint of
+the running tier. If the tier is not up, it fails.
 
 ```sh
 make test-local            # fs, memory and the C++ tests: no Docker needed
@@ -119,6 +121,18 @@ tier table shows it. `make test-tiers` (CI's `Run test tiers` step) runs every
 tier, also after a failure, and prints one result per tier: passed, failed at
 a step, or skipped. Under GitHub Actions the table also goes to the job
 summary. No CI step names a service; only `test-local` names `fs` and `memory`.
+
+Each worktree runs its emulator tiers in its own compose project,
+`opendal-<svc>-<id>`, where `<id>` is a hash of the worktree path. Docker
+gives each tier a free port on `127.0.0.1`. So several worktrees can run the
+same tiers at the same time. `make <svc>-up` prints the endpoint of the tier,
+and `docker compose ls` lists the running projects. A worktree that you remove
+without `make <svc>-down` leaves its project running. This command removes the
+tier projects of all worktrees, so run it only when no worktree runs a tier:
+
+```sh
+docker compose ls -aq --filter name=opendal- | xargs -I {} docker compose -p {} down -v --rmi local
+```
 
 ### Cloud services
 

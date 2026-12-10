@@ -18,7 +18,9 @@ UNITTEST_BIN := ./build/release/test/unittest
 SERVICES_DIR := test/services
 FIXTURES_DIR := $(SERVICES_DIR)/fixtures
 SERVICE_DIR = $(SERVICES_DIR)/$*
-COMPOSE = docker compose -f $(SERVICE_DIR)/docker-compose.yml
+TIER_ID := $(shell printf '%s' '$(realpath $(PROJ_DIR))' | cksum | cut -d ' ' -f 1)
+COMPOSE = docker compose -p opendal-$*-$(TIER_ID) -f $(SERVICE_DIR)/docker-compose.yml
+TIER_ENDPOINT = $(COMPOSE) ps --format '{{range .Publishers}}{{if .PublishedPort}}http://{{.URL}}:{{.PublishedPort}}{{end}}{{end}}'
 NEED_COMPOSE = test -f $(SERVICE_DIR)/docker-compose.yml || \
 	{ echo "no $(SERVICE_DIR)/docker-compose.yml — '$*' is not an emulator tier" >&2; exit 2; }
 
@@ -31,7 +33,10 @@ fixtures: ## Generate the shared external-object test fixtures
 
 # Echoes each unittest command, so that a failed tier can be run again directly.
 test-common-%: ## Run the common suite and the service tests for a service (e.g. test-common-fs)
-	@cfg=$$(python3 $(SERVICES_DIR)/render_config.py $*) || exit $$?; \
+	@if [ -f $(SERVICE_DIR)/docker-compose.yml ]; then \
+	    OPENDAL_TIER_ENDPOINT=$$($(TIER_ENDPOINT)) || exit $$?; \
+	    echo "export OPENDAL_TIER_ENDPOINT=$$OPENDAL_TIER_ENDPOINT"; export OPENDAL_TIER_ENDPOINT; fi; \
+	  cfg=$$(python3 $(SERVICES_DIR)/render_config.py $*) || exit $$?; \
 	  [ -n "$$cfg" ] || exit 0; \
 	  env_file=$(SERVICE_DIR)/client.env; \
 	  if [ -f "$$env_file" ]; then echo "set -a; . ./$$env_file; set +a"; set -a; . "./$$env_file"; set +a; fi; \
@@ -53,10 +58,11 @@ test-tiers: ## Run every tier like CI does (needs Docker), then print results
 	@$(NEED_COMPOSE)
 	$(COMPOSE) up -d --wait
 	@if $(COMPOSE) config --profiles | grep -qx init; then $(COMPOSE) run --rm init; fi
+	@echo "$* endpoint: $$($(TIER_ENDPOINT))"
 
 %-down: ## Stop and remove a service tier (e.g. s3-down)
 	@$(NEED_COMPOSE)
-	$(COMPOSE) down -v
+	$(COMPOSE) down -v --rmi local
 
 # ── Rust convenience targets (crate lives in opendal/core) ───────────────────
 .PHONY: rust-build rust-test rust-fmt rust-fmt-check cpp-fmt format-all rust-lint rust-clean cargo-clean clean-all help
