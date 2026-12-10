@@ -83,17 +83,6 @@ pub unsafe extern "C" fn od_writer_open(
             set_error(err, code, msg);
             return std::ptr::null_mut();
         }
-        if if_not_exists != 0 && !odop.cap.write_with_if_not_exists() {
-            set_error(
-                err,
-                OdErrorCode::Unsupported,
-                format!(
-                    "service '{}' does not support write_with_if_not_exists",
-                    odop.scheme
-                ),
-            );
-            return std::ptr::null_mut();
-        }
         let path = match cstr(path) {
             Some(s) => s,
             None => {

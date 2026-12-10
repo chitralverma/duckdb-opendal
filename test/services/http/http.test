@@ -56,6 +56,11 @@ SELECT * FROM opendal_ls('{OPENDAL_HTTP_BASE}/');
 service 'http' does not support list
 
 statement error
+SELECT * FROM opendal_du('{OPENDAL_HTTP_BASE}/');
+----
+service 'http' does not support list
+
+statement error
 SELECT * FROM opendal_copy('{OPENDAL_HTTP_BASE}/ext_seed.csv', '{OPENDAL_HTTP_BASE}/copy.csv');
 ----
 does not support

@@ -28,7 +28,7 @@ SELECT * FROM opendal_copy(
     if_not_exists := true
 );
 ----
-does not support copy_with_if_not_exists
+{ service: gcs } => The service does not support the operation copy with the arguments if_not_exists.
 
 # DuckDB treats `gcs://` as remote and writes in place, with no temp object.
 statement ok
