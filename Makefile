@@ -20,7 +20,7 @@ FIXTURES_DIR := $(SERVICES_DIR)/fixtures
 SERVICE_DIR = $(SERVICES_DIR)/$*
 TIER_ID := $(shell pwd -P | cksum | cut -d ' ' -f 1)
 COMPOSE = docker compose -p opendal-$*-$(TIER_ID) -f $(SERVICE_DIR)/docker-compose.yml
-TIER_ENDPOINT = $(COMPOSE) ps --format '{{range .Publishers}}{{if .PublishedPort}}http://{{.URL}}:{{.PublishedPort}}{{println}}{{end}}{{end}}' | \
+TIER_ADDRESS = $(COMPOSE) ps --format '{{range .Publishers}}{{if .PublishedPort}}{{.URL}}:{{.PublishedPort}}{{println}}{{end}}{{end}}' | \
 	awk 'NF { n++; e = $$0 } END { if (n != 1) { print "$* publishes " n + 0 " ports, not 1. Is the tier up?" > "/dev/stderr"; exit 1 } print e }'
 NEED_COMPOSE = test -f $(SERVICE_DIR)/docker-compose.yml || \
 	{ echo "no $(SERVICE_DIR)/docker-compose.yml — '$*' is not an emulator tier" >&2; exit 2; }
@@ -35,8 +35,8 @@ fixtures: ## Generate the shared external-object test fixtures
 # Echoes each unittest command, so that a failed tier can be run again directly.
 test-common-%: ## Run the common suite and the service tests for a service (e.g. test-common-fs)
 	@if [ -f $(SERVICE_DIR)/docker-compose.yml ]; then \
-	    OPENDAL_TIER_ENDPOINT=$$($(TIER_ENDPOINT)) || exit $$?; \
-	    echo "export OPENDAL_TIER_ENDPOINT=$$OPENDAL_TIER_ENDPOINT"; export OPENDAL_TIER_ENDPOINT; fi; \
+	    OPENDAL_TIER_ADDRESS=$$($(TIER_ADDRESS)) || exit $$?; \
+	    echo "export OPENDAL_TIER_ADDRESS=$$OPENDAL_TIER_ADDRESS"; export OPENDAL_TIER_ADDRESS; fi; \
 	  cfg=$$(python3 $(SERVICES_DIR)/render_config.py $*) || exit $$?; \
 	  [ -n "$$cfg" ] || exit 0; \
 	  env_file=$(SERVICE_DIR)/client.env; \
@@ -59,7 +59,7 @@ test-tiers: ## Run every tier like CI does (needs Docker), then print results
 	@$(NEED_COMPOSE)
 	$(COMPOSE) up -d --wait
 	@if $(COMPOSE) config --profiles | grep -qx init; then $(COMPOSE) run --rm init; fi
-	@endpoint=$$($(TIER_ENDPOINT)) && echo "$* endpoint: $$endpoint"
+	@address=$$($(TIER_ADDRESS)) && echo "$* address: $$address"
 
 %-down: ## Stop and remove a service tier (e.g. s3-down)
 	@$(NEED_COMPOSE)
