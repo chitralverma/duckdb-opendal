@@ -905,6 +905,7 @@ unsafe fn copy_one(
             }
         }
         let metadata = block_on(copier.close())?;
+        // A one-shot server-side copy reports no progress bytes, so count the source size.
         (copied.max(source_size), metadata)
     } else {
         let mut reader_options = ReaderOptions {
