@@ -68,6 +68,7 @@ struct EntryBindData : public TableFunctionData {
 struct EntryGlobalState : public GlobalTableFunctionState {
 	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor {nullptr, FreeCursor};
 	std::string target;
+	OpenDalLogTarget log;
 	bool finished = false;
 };
 
@@ -159,6 +160,7 @@ static unique_ptr<GlobalTableFunctionState> EntryInit(ClientContext &context, Ta
 		throw InvalidInputException("opendal table scan: unsupported or invalid URL: " + bind.target);
 	}
 	auto *op = bind.fs->OperatorForPublic(scheme, authority, bind.target, &context);
+	auto log = OpenDalLogTarget::For(context, scheme, bind.target);
 	OdError err = {};
 	OdTableCursor *cursor = nullptr;
 	if (bind.kind == EntryScanKind::STAT) {
@@ -170,15 +172,15 @@ static unique_ptr<GlobalTableFunctionState> EntryInit(ClientContext &context, Ta
 		options.has_if_modified_since = bind.has_if_modified_since;
 		options.if_unmodified_since_ms = bind.if_unmodified_since_ms;
 		options.has_if_unmodified_since = bind.has_if_unmodified_since;
-		cursor = od_table_stat_open(op, path.c_str(), options, &err);
+		cursor = od_table_stat_open(op, path.c_str(), options, log.Sink().Pass(), &err);
 	} else {
 		OdListOptions options = {};
 		options.start_after = bind.start_after.empty() ? nullptr : bind.start_after.c_str();
 		options.recursive = bind.recursive;
 		options.versions = bind.versions;
 		options.deleted = bind.deleted;
-		cursor = pattern.empty() ? od_table_list_open(op, path.c_str(), nullptr, options, &err)
-		                         : od_table_glob_open(op, pattern.c_str(), options, &err);
+		cursor = pattern.empty() ? od_table_list_open(op, path.c_str(), nullptr, options, log.Sink().Pass(), &err)
+		                         : od_table_glob_open(op, pattern.c_str(), options, log.Sink().Pass(), &err);
 	}
 	if (!cursor) {
 		ThrowIfError(err, bind.kind == EntryScanKind::STAT ? "stat" : "list", bind.target);
@@ -188,6 +190,7 @@ static unique_ptr<GlobalTableFunctionState> EntryInit(ClientContext &context, Ta
 	auto state = make_uniq<EntryGlobalState>();
 	state->cursor.reset(cursor);
 	state->target = bind.target;
+	state->log = std::move(log);
 	return std::move(state);
 }
 
@@ -235,7 +238,7 @@ static void EntryFunc(ClientContext &, TableFunctionInput &data, DataChunk &outp
 	while (count < STANDARD_VECTOR_SIZE) {
 		OdEntryRow row = {};
 		OdError err = {};
-		int8_t result = od_table_cursor_next(state.cursor.get(), &row, &err);
+		int8_t result = od_table_cursor_next(state.cursor.get(), &row, state.log.Sink().Pass(), &err);
 		if (result < 0) {
 			ThrowIfError(err, "scan", state.target);
 		}
@@ -275,12 +278,14 @@ static unique_ptr<GlobalTableFunctionState> DuInit(ClientContext &context, Table
 		throw InvalidInputException("opendal du: unsupported or invalid URL: " + bind.url);
 	}
 	auto *op = bind.fs->OperatorForPublic(scheme, authority, bind.url, &context);
+	auto log = OpenDalLogTarget::For(context, scheme, bind.url);
 	OdListOptions options = {};
 	options.start_after = bind.start_after.empty() ? nullptr : bind.start_after.c_str();
 	options.versions = bind.versions;
 	options.deleted = bind.deleted;
 	OdError err = {};
-	auto *cursor = od_table_du_open(op, path.c_str(), pattern.empty() ? nullptr : pattern.c_str(), options, &err);
+	auto *cursor = od_table_du_open(op, path.c_str(), pattern.empty() ? nullptr : pattern.c_str(), options,
+	                                log.Sink().Pass(), &err);
 	if (!cursor) {
 		ThrowIfError(err, "du", bind.url);
 		throw IOException("opendal du: null cursor for '" + bind.url + "'");
@@ -354,6 +359,7 @@ struct CopyBindData : public TableFunctionData {
 
 struct CopyGlobalState : public GlobalTableFunctionState {
 	std::unique_ptr<OdCopyCursor, void (*)(OdCopyCursor *)> cursor {nullptr, od_copy_cursor_free};
+	OpenDalLogTarget log;
 	bool opened = false;
 	bool finished = false;
 };
@@ -424,10 +430,11 @@ static void OpenCopyCursor(ClientContext &context, const CopyBindData &bind, Cop
 	options.has_concurrent = bind.has_concurrent;
 	options.chunk_size = bind.chunk_size;
 	options.has_chunk_size = bind.has_chunk_size;
+	state.log = OpenDalLogTarget::For(context, source_scheme, bind.source);
 	OdError err = {};
 	OdCopyCursor *cursor =
 	    od_table_copy_open(source_op, source_path.c_str(), source_pattern.empty() ? nullptr : source_pattern.c_str(),
-	                       destination_op, destination_path.c_str(), options, &err);
+	                       destination_op, destination_path.c_str(), options, state.log.Sink().Pass(), &err);
 	if (!cursor) {
 		ThrowIfError(err, "copy", bind.source + "' -> '" + bind.destination);
 		throw IOException("opendal copy: null cursor");
@@ -451,7 +458,7 @@ static void CopyFunc(ClientContext &context, TableFunctionInput &data, DataChunk
 	while (count < STANDARD_VECTOR_SIZE) {
 		OdCopyRow row = {};
 		OdError err = {};
-		auto result = od_copy_cursor_next(state.cursor.get(), &row, &err);
+		auto result = od_copy_cursor_next(state.cursor.get(), &row, state.log.Sink().Pass(), &err);
 		if (result < 0) {
 			ThrowIfError(err, "copy", bind.source + "' -> '" + bind.destination);
 		}

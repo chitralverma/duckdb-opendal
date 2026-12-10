@@ -1,0 +1,106 @@
+# name: test/sql/http_logging.test
+# description: Each HTTP request of a query writes one `HTTP` entry with its `query_id`
+# group: [sql]
+
+# Only the emulator object stores set `OPENDAL_EXTERNAL_BASE`.
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+require-env OPENDAL_EXTERNAL_BASE
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CALL enable_logging(['HTTP', 'QueryLog'], storage='memory');
+
+# `entries(text)` counts the `HTTP` entries of the first query that contains
+# `text`, by method. `requests()` counts the requests in `opendal_metrics()`.
+statement ok
+CREATE MACRO entries(text) AS TABLE
+SELECT request.type AS method, count(*) AS n FROM duckdb_logs_parsed('HTTP')
+WHERE query_id = (SELECT min(query_id) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, text))
+GROUP BY ALL;
+
+statement ok
+CREATE MACRO requests() AS TABLE
+SELECT http_method AS method, sum(count)::BIGINT AS n FROM opendal_metrics()
+WHERE metric = 'http_request_duration_seconds'
+GROUP BY ALL;
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SELECT count(*) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet') -- read;
+
+query I
+SELECT count(*) FROM (FROM entries('-- read') AS e FULL JOIN requests() AS r USING (method) WHERE e.n IS DISTINCT FROM r.n);
+----
+0
+
+# A multipart upload sends its parts from background tasks.
+statement ok
+SET GLOBAL opendal_io_config = MAP{'write.chunk_size': '5 MiB', 'write.concurrent': '4'};
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(30000))
+TO '{OPENDAL_BASE}/http_logging/parts/data.csv' -- parts;
+
+statement ok
+RESET opendal_io_config;
+
+query I
+SELECT n >= 2 FROM entries('-- parts') WHERE method = 'PUT';
+----
+true
+
+query I
+SELECT count(*) FROM (FROM entries('-- parts') AS e FULL JOIN requests() AS r USING (method) WHERE e.n IS DISTINCT FROM r.n);
+----
+0
+
+# Each listing of a glob has the `query_id` of the glob.
+statement ok
+COPY (SELECT 1 AS id) TO '{OPENDAL_BASE}/http_logging/glob/a/x.parquet';
+
+statement ok
+COPY (SELECT 2 AS id) TO '{OPENDAL_BASE}/http_logging/glob/b/x.parquet';
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/http_logging/glob/*/x.parquet') -- glob;
+----
+2
+
+query I
+SELECT count(*) FROM (FROM entries('-- glob') AS e FULL JOIN requests() AS r USING (method) WHERE e.n IS DISTINCT FROM r.n);
+----
+0
+
+query I
+SELECT count(*) FROM duckdb_logs WHERE type = 'HTTP' AND query_id IS NULL;
+----
+0
+
+# An entry keeps no query string and no header value: either can hold a credential.
+query I
+SELECT count(*) FROM duckdb_logs_parsed('HTTP')
+WHERE contains(regexp_replace(request.url, '\?redacted$', ''), '?')
+   OR contains(request.url, '@')
+   OR list_filter(map_values(request.headers), lambda value: value <> 'redacted') <> []
+   OR list_filter(map_values(response.headers), lambda value: value <> 'redacted') <> [];
+----
+0
+
+statement ok
+CALL disable_logging();

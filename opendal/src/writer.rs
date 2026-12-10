@@ -14,8 +14,8 @@ use opendal::Writer;
 use crate::capability::require;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
+use crate::logging::{block_on, OdLogSink, Sink};
 use crate::operator::OdOperator;
-use crate::runtime::block_on;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WriterState {
@@ -44,7 +44,7 @@ impl OdWriter {
     }
 
     fn abort_after_failure(&mut self, primary: &opendal::Error) -> String {
-        match block_on(self.writer.abort()) {
+        match block_on(None, self.writer.abort()) {
             Ok(()) => {
                 self.state = WriterState::Aborted;
                 primary.to_string()
@@ -71,9 +71,11 @@ pub unsafe extern "C" fn od_writer_open(
     op: *const OdOperator,
     path: *const c_char,
     if_not_exists: u8,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> *mut OdWriter {
     ffi_guard!(err, std::ptr::null_mut(), "od_writer_open", {
+        let sink = Sink::take(sink);
         if op.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null operator");
             return std::ptr::null_mut();
@@ -101,7 +103,7 @@ pub unsafe extern "C" fn od_writer_open(
         if let Some(chunk) = odop.io.write_chunk() {
             b = b.chunk(chunk);
         }
-        match block_on(b.into_future()) {
+        match block_on(sink.as_ref(), b.into_future()) {
             Ok(writer) => {
                 set_ok(err);
                 Box::into_raw(Box::new(OdWriter {
@@ -128,9 +130,11 @@ pub unsafe extern "C" fn od_writer_write(
     writer: *mut OdWriter,
     data: *const u8,
     len: u64,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i32 {
     ffi_guard!(err, -1, "od_writer_write", {
+        let sink = Sink::take(sink);
         if writer.is_null() || (data.is_null() && len != 0) {
             set_error(err, OdErrorCode::InvalidInput, "null writer or data");
             return -1;
@@ -165,7 +169,7 @@ pub unsafe extern "C" fn od_writer_write(
         }
         // Copy the caller's bytes into an owned buffer for the async write.
         let bytes = std::slice::from_raw_parts(data, len).to_vec();
-        match block_on(writer.writer.write(bytes)) {
+        match block_on(sink.as_ref(), writer.writer.write(bytes)) {
             Ok(()) => {
                 set_ok(err);
                 0
@@ -187,8 +191,13 @@ pub unsafe extern "C" fn od_writer_write(
 /// # Safety
 /// `writer` must be a live handle from `od_writer_open`.
 #[no_mangle]
-pub unsafe extern "C" fn od_writer_close(writer: *mut OdWriter, err: *mut OdError) -> i32 {
+pub unsafe extern "C" fn od_writer_close(
+    writer: *mut OdWriter,
+    sink: *const OdLogSink,
+    err: *mut OdError,
+) -> i32 {
     ffi_guard!(err, -1, "od_writer_close", {
+        let sink = Sink::take(sink);
         if writer.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null writer");
             return -1;
@@ -198,7 +207,7 @@ pub unsafe extern "C" fn od_writer_close(writer: *mut OdWriter, err: *mut OdErro
             set_error(err, OdErrorCode::InvalidInput, message);
             return -1;
         }
-        match block_on(writer.writer.close()) {
+        match block_on(sink.as_ref(), writer.writer.close()) {
             Ok(_meta) => {
                 writer.state = WriterState::Closed;
                 set_ok(err);
@@ -220,8 +229,13 @@ pub unsafe extern "C" fn od_writer_close(writer: *mut OdWriter, err: *mut OdErro
 /// # Safety
 /// `writer` must be a live handle from `od_writer_open`.
 #[no_mangle]
-pub unsafe extern "C" fn od_writer_abort(writer: *mut OdWriter, err: *mut OdError) -> i32 {
+pub unsafe extern "C" fn od_writer_abort(
+    writer: *mut OdWriter,
+    sink: *const OdLogSink,
+    err: *mut OdError,
+) -> i32 {
     ffi_guard!(err, -1, "od_writer_abort", {
+        let sink = Sink::take(sink);
         if writer.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null writer");
             return -1;
@@ -231,7 +245,7 @@ pub unsafe extern "C" fn od_writer_abort(writer: *mut OdWriter, err: *mut OdErro
             set_error(err, OdErrorCode::InvalidInput, message);
             return -1;
         }
-        match block_on(writer.writer.abort()) {
+        match block_on(sink.as_ref(), writer.writer.abort()) {
             Ok(()) => {
                 writer.state = WriterState::Aborted;
                 set_ok(err);

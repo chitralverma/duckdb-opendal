@@ -189,11 +189,27 @@ ORDER BY ALL;
 statement ok
 PRAGMA opendal_reset_metrics;
 
+statement ok
+CALL enable_logging(['OpenDAL', 'QueryLog'], storage='memory');
+
 statement error
 COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(15000))
 TO 's3://warehouse/svc/fault/multipart.csv';
 ----
 InternalFailure
+
+# Each retry writes an `OpenDAL` event with the `query_id` of the failing COPY.
+query IIIIII
+SELECT event, path, scheme, operation, attempt, error_kind FROM duckdb_logs_parsed('OpenDAL')
+WHERE query_id = (SELECT min(query_id) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, 'fault/multipart.csv'))
+ORDER BY attempt;
+----
+retry	s3://warehouse/svc/fault/multipart.csv	s3	write	1	Unexpected
+retry	s3://warehouse/svc/fault/multipart.csv	s3	write	2	Unexpected
+retry	s3://warehouse/svc/fault/multipart.csv	s3	write	3	Unexpected
+
+statement ok
+CALL disable_logging();
 
 query II
 FROM fault_requests();

@@ -1,4 +1,5 @@
 #include "opendal_filesystem.hpp"
+#include "opendal_logging.hpp"
 #include "opendal_sections.hpp"
 
 #include "duckdb/common/exception.hpp"
@@ -97,7 +98,7 @@ static void FreeReader(OdReader *reader) {
 
 static void AbortAndFreeWriter(OdWriter *writer) {
 	OdError err = {};
-	od_writer_abort(writer, &err);
+	od_writer_abort(writer, nullptr, &err);
 	ClearError(err);
 	od_writer_free(writer);
 }
@@ -139,7 +140,8 @@ void OpenDalFileHandle::CloseInternal(bool throw_on_error) {
 		std::string close_error;
 		if (!write_finished) {
 			OdError err = {};
-			int result = write_committable ? od_writer_close(writer, &err) : od_writer_abort(writer, &err);
+			int result = write_committable ? od_writer_close(writer, log.Sink().Pass(), &err)
+			                               : od_writer_abort(writer, log.Sink().Pass(), &err);
 			if (result != 0) {
 				close_error = err.message ? err.message : "unknown error";
 				if (logger) {
@@ -535,7 +537,7 @@ static FileMetadata ToFileMetadata(const OdEntryMetadata &metadata) {
 	return ToFileMetadata(metadata.content_length, last_modified_ms, metadata.mode == OD_ENTRY_MODE_DIR, metadata.etag);
 }
 
-static bool ReadRows(OdTableCursor *cursor, OdError &err, const std::string &context,
+static bool ReadRows(OdTableCursor *cursor, OdError &err, const OpenDalLogTarget &log, const std::string &context,
                      const std::function<void(const OdEntryRow &row)> &on_row) {
 	if (!cursor) {
 		if (err.code == OdErrorCode::NotFound) {
@@ -548,7 +550,7 @@ static bool ReadRows(OdTableCursor *cursor, OdError &err, const std::string &con
 	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor_guard(cursor, od_table_cursor_free);
 	while (true) {
 		OdEntryRow row = {};
-		auto next = od_table_cursor_next(cursor, &row, &err);
+		auto next = od_table_cursor_next(cursor, &row, log.Sink().Pass(), &err);
 		if (next < 0 && err.code == OdErrorCode::NotFound) {
 			ClearError(err);
 			return false;
@@ -620,6 +622,7 @@ unique_ptr<FileHandle> OpenDalFileSystem::OpenFileExtended(const OpenFileInfo &f
 		throw IOException("opendal: open: unrecognized URL: " + path);
 	}
 	auto *op = OperatorFor(scheme, auth, path, opener);
+	auto log = OpenDalLogTarget::For(opener, flags, scheme, path);
 
 	if (flags.OpenForWriting()) {
 		if (!flags.OverwriteExistingFile()) {
@@ -628,7 +631,7 @@ unique_ptr<FileHandle> OpenDalFileSystem::OpenFileExtended(const OpenFileInfo &f
 		// Streaming, append-only write. OpenDAL overwrites any existing object
 		// on close unless exclusive creation was requested.
 		OdError werr = {};
-		OdWriter *writer = od_writer_open(op, rel.c_str(), flags.ExclusiveCreate() ? 1 : 0, &werr);
+		OdWriter *writer = od_writer_open(op, rel.c_str(), flags.ExclusiveCreate() ? 1 : 0, log.Sink().Pass(), &werr);
 		if (!writer) {
 			ThrowIfError(werr, "opendal: open (write): " + path);
 		}
@@ -636,6 +639,7 @@ unique_ptr<FileHandle> OpenDalFileSystem::OpenFileExtended(const OpenFileInfo &f
 		std::unique_ptr<OdWriter, void (*)(OdWriter *)> writer_guard(writer, AbortAndFreeWriter);
 		auto handle = make_uniq<OpenDalFileHandle>(*this, path, flags, writer);
 		writer_guard.release();
+		handle->log = std::move(log);
 		handle->on_disk = false;
 		if (opener) {
 			handle->TryAddLogger(*opener);
@@ -652,7 +656,7 @@ unique_ptr<FileHandle> OpenDalFileSystem::OpenFileExtended(const OpenFileInfo &f
 	std::unique_ptr<char, void (*)(char *)> etag_guard(nullptr, od_string_free);
 	if (!TryKnownMetadata(file, meta, known_etag)) {
 		OdError serr = {};
-		od_stat(op, rel.c_str(), &meta, &serr);
+		od_stat(op, rel.c_str(), &meta, log.Sink().Pass(), &serr);
 		if (serr.code == OdErrorCode::NotFound && flags.ReturnNullIfNotExists()) {
 			ClearError(serr);
 			return nullptr;
@@ -668,7 +672,7 @@ unique_ptr<FileHandle> OpenDalFileSystem::OpenFileExtended(const OpenFileInfo &f
 	}
 
 	OdError rerr = {};
-	OdReader *reader = od_reader_open(op, rel.c_str(), &rerr);
+	OdReader *reader = od_reader_open(op, rel.c_str(), log.Sink().Pass(), &rerr);
 	if (!reader) {
 		ThrowIfError(rerr, "opendal: open: " + path);
 	}
@@ -681,6 +685,7 @@ unique_ptr<FileHandle> OpenDalFileSystem::OpenFileExtended(const OpenFileInfo &f
 	auto handle = make_uniq<OpenDalFileHandle>(*this, path, flags, reader, static_cast<int64_t>(meta.content_length),
 	                                           meta.last_modified_ms);
 	handle->etag = std::move(known_etag);
+	handle->log = std::move(log);
 	handle->cached = od_operator_cached(op) != 0;
 	reader_guard.release();
 	handle->on_disk = false;
@@ -716,7 +721,8 @@ void OpenDalFileSystem::Write(FileHandle &handle, void *buffer, int64_t nr_bytes
 		throw IOException("opendal: write: byte count overflows signed 64-bit range: " + h.path);
 	}
 	OdError err = {};
-	if (od_writer_write(h.writer, static_cast<const uint8_t *>(buffer), (uint64_t)nr_bytes, &err) != 0) {
+	if (od_writer_write(h.writer, static_cast<const uint8_t *>(buffer), (uint64_t)nr_bytes, h.log.Sink().Pass(),
+	                    &err) != 0) {
 		h.write_finished = true;
 		ThrowIfError(err, "opendal: write: " + h.path);
 	}
@@ -737,7 +743,7 @@ void OpenDalFileSystem::FileSync(FileHandle &handle) {
 		return;
 	}
 	OdError err = {};
-	if (od_writer_close(h.writer, &err) != 0) {
+	if (od_writer_close(h.writer, h.log.Sink().Pass(), &err) != 0) {
 		h.write_finished = true;
 		ThrowIfError(err, "opendal: close (write): " + h.path);
 	}
@@ -759,7 +765,8 @@ void OpenDalFileSystem::Read(FileHandle &handle, void *buffer, int64_t nr_bytes,
 		throw IOException("opendal: read: handle is closed: " + h.path);
 	}
 	OdError err = {};
-	int64_t n = od_reader_read(h.reader, (uint64_t)location, (uint64_t)nr_bytes, static_cast<uint8_t *>(buffer), &err);
+	int64_t n = od_reader_read(h.reader, (uint64_t)location, (uint64_t)nr_bytes, static_cast<uint8_t *>(buffer),
+	                           h.log.Sink().Pass(), &err);
 	if (n < 0) {
 		ThrowIfError(err, "opendal: read: " + h.path);
 	}
@@ -789,7 +796,8 @@ int64_t OpenDalFileSystem::Read(FileHandle &handle, void *buffer, int64_t nr_byt
 	int64_t to_read = nr_bytes < remaining ? nr_bytes : remaining;
 
 	OdError err = {};
-	int64_t n = od_reader_read(h.reader, (uint64_t)h.position, (uint64_t)to_read, static_cast<uint8_t *>(buffer), &err);
+	int64_t n = od_reader_read(h.reader, (uint64_t)h.position, (uint64_t)to_read, static_cast<uint8_t *>(buffer),
+	                           h.log.Sink().Pass(), &err);
 	if (n < 0) {
 		ThrowIfError(err, "opendal: read: " + h.path);
 	}
@@ -842,9 +850,10 @@ bool OpenDalFileSystem::FileExists(const string &filename, optional_ptr<FileOpen
 		return false;
 	}
 	OdOperator *op = OperatorFor(scheme, auth, filename, opener);
+	auto log = OpenDalLogTarget::For(opener, scheme, filename);
 	OdMetadata meta = {};
 	OdError err = {};
-	od_stat(op, rel.c_str(), &meta, &err);
+	od_stat(op, rel.c_str(), &meta, log.Sink().Pass(), &err);
 	if (err.code == OdErrorCode::NotFound) {
 		ClearError(err);
 		return false;
@@ -868,9 +877,10 @@ optional<FileMetadata> OpenDalFileSystem::GetStatsIfExists(const OpenFileInfo &f
 		return nullopt;
 	}
 	OdOperator *op = OperatorFor(scheme, auth, file.path, opener);
+	auto log = OpenDalLogTarget::For(opener, scheme, file.path);
 	OdMetadata meta = {};
 	OdError err = {};
-	od_stat(op, rel.c_str(), &meta, &err);
+	od_stat(op, rel.c_str(), &meta, log.Sink().Pass(), &err);
 	if (err.code == OdErrorCode::NotFound) {
 		ClearError(err);
 		return nullopt;
@@ -886,8 +896,9 @@ bool OpenDalFileSystem::DirectoryExists(const string &directory, optional_ptr<Fi
 		return false;
 	}
 	OdOperator *op = OperatorFor(scheme, auth, directory, opener);
+	auto log = OpenDalLogTarget::For(opener, scheme, directory);
 	OdError err = {};
-	int8_t exists = od_dir_exists(op, rel.c_str(), &err);
+	int8_t exists = od_dir_exists(op, rel.c_str(), log.Sink().Pass(), &err);
 	ThrowIfError(err, "opendal: dir_exists: " + directory);
 	return exists == 1;
 }
@@ -904,6 +915,7 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 		return false;
 	}
 	OdOperator *op = OperatorFor(scheme, auth, directory, opener.get());
+	auto log = OpenDalLogTarget::For(opener.get(), scheme, directory);
 	// OpenDAL expects a trailing slash to list a directory's children.
 	std::string dir = rel;
 	if (dir.empty() || dir.back() != '/') {
@@ -911,7 +923,7 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 	}
 
 	OdError err = {};
-	return ReadRows(od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, &err), err,
+	return ReadRows(od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, log.Sink().Pass(), &err), err, log,
 	                "opendal: list: " + directory, [&](const OdEntryRow &row) {
 		                std::string name = row.name;
 		                if (!name.empty() && name.back() == '/') {
@@ -959,8 +971,9 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 	}
 
 	OdOperator *op = OperatorFor(scheme, auth, path, opener);
+	auto log = OpenDalLogTarget::For(opener, scheme, path);
 	OdError err = {};
-	auto found = ReadRows(od_table_glob_open(op, pattern.c_str(), OdListOptions {}, &err), err,
+	auto found = ReadRows(od_table_glob_open(op, pattern.c_str(), OdListOptions {}, log.Sink().Pass(), &err), err, log,
 	                      "opendal: glob: " + path, [&](const OdEntryRow &row) {
 		                      if (row.metadata.mode == OD_ENTRY_MODE_DIR) {
 			                      return;
@@ -1000,8 +1013,9 @@ void OpenDalFileSystem::CreateDirectory(const string &directory, optional_ptr<Fi
 		throw IOException("opendal: create_dir: unrecognized URL: " + directory);
 	}
 	auto *op = OperatorFor(scheme, auth, directory, opener);
+	auto log = OpenDalLogTarget::For(opener, scheme, directory);
 	OdError err = {};
-	if (od_create_dir(op, rel.c_str(), &err) != 0) {
+	if (od_create_dir(op, rel.c_str(), log.Sink().Pass(), &err) != 0) {
 		ThrowIfError(err, "opendal: create_dir: " + directory);
 	}
 	ClearError(err);
@@ -1013,8 +1027,9 @@ void OpenDalFileSystem::RemoveFile(const string &filename, optional_ptr<FileOpen
 		throw IOException("opendal: remove: unrecognized URL: " + filename);
 	}
 	auto *op = OperatorFor(scheme, auth, filename, opener);
+	auto log = OpenDalLogTarget::For(opener, scheme, filename);
 	OdError err = {};
-	if (od_remove(op, rel.c_str(), /*recursive=*/0, &err) != 0) {
+	if (od_remove(op, rel.c_str(), /*recursive=*/0, log.Sink().Pass(), &err) != 0) {
 		ThrowIfError(err, "opendal: remove: " + filename);
 	}
 	ClearError(err);
@@ -1026,8 +1041,9 @@ bool OpenDalFileSystem::TryRemoveFile(const string &filename, optional_ptr<FileO
 		return false;
 	}
 	auto *op = OperatorFor(scheme, auth, filename, opener);
+	auto log = OpenDalLogTarget::For(opener, scheme, filename);
 	OdError err = {};
-	if (od_remove(op, rel.c_str(), /*recursive=*/0, &err) != 0) {
+	if (od_remove(op, rel.c_str(), /*recursive=*/0, log.Sink().Pass(), &err) != 0) {
 		if (err.code == OdErrorCode::NotFound) {
 			ClearError(err);
 			return false;
@@ -1043,29 +1059,38 @@ bool OpenDalFileSystem::TryRemoveFile(const string &filename, optional_ptr<FileO
 // per file. Some S3/GCS-compatible stores reject the batch endpoint; fall back
 // to one delete per file in that case.
 void OpenDalFileSystem::RemoveFiles(const vector<string> &filenames, optional_ptr<FileOpener> opener) {
-	std::map<OdOperator *, std::vector<std::string>> groups;
+	struct Group {
+		OpenDalLogTarget log;
+		std::vector<std::string> rels;
+	};
+	std::map<OdOperator *, Group> groups;
 	for (auto &filename : filenames) {
 		std::string scheme, auth, rel;
 		if (!ParseUrl(filename, scheme, auth, rel)) {
 			throw IOException("opendal: remove: unrecognized URL: " + filename);
 		}
-		groups[OperatorFor(scheme, auth, filename, opener)].push_back(std::move(rel));
+		auto &group = groups[OperatorFor(scheme, auth, filename, opener)];
+		if (group.rels.empty()) {
+			group.log = OpenDalLogTarget::For(opener, scheme, filename);
+		}
+		group.rels.push_back(std::move(rel));
 	}
-	for (auto &group : groups) {
+	for (auto &entry : groups) {
+		auto &group = entry.second;
 		std::vector<const char *> ptrs;
-		ptrs.reserve(group.second.size());
-		for (auto &rel : group.second) {
+		ptrs.reserve(group.rels.size());
+		for (auto &rel : group.rels) {
 			ptrs.push_back(rel.c_str());
 		}
 		OdError err = {};
-		if (od_remove_many(group.first, ptrs.data(), ptrs.size(), &err) == 0) {
+		if (od_remove_many(entry.first, ptrs.data(), ptrs.size(), group.log.Sink().Pass(), &err) == 0) {
 			ClearError(err);
 			continue;
 		}
 		ClearError(err);
-		for (auto &rel : group.second) {
+		for (auto &rel : group.rels) {
 			OdError single = {};
-			if (od_remove(group.first, rel.c_str(), /*recursive=*/0, &single) != 0) {
+			if (od_remove(entry.first, rel.c_str(), /*recursive=*/0, group.log.Sink().Pass(), &single) != 0) {
 				ThrowIfError(single, "opendal: remove: " + rel);
 			}
 			ClearError(single);
@@ -1079,13 +1104,14 @@ void OpenDalFileSystem::RemoveDirectory(const string &directory, optional_ptr<Fi
 		throw IOException("opendal: remove_dir: unrecognized URL: " + directory);
 	}
 	auto *op = OperatorFor(scheme, auth, directory, opener);
+	auto log = OpenDalLogTarget::For(opener, scheme, directory);
 	// Recursive delete for a directory tree.
 	std::string dir = rel;
 	if (dir.empty() || dir.back() != '/') {
 		dir += "/";
 	}
 	OdError err = {};
-	if (od_remove(op, dir.c_str(), /*recursive=*/1, &err) != 0) {
+	if (od_remove(op, dir.c_str(), /*recursive=*/1, log.Sink().Pass(), &err) != 0) {
 		ThrowIfError(err, "opendal: remove (dir): " + directory);
 	}
 	ClearError(err);
@@ -1101,6 +1127,7 @@ void OpenDalFileSystem::MoveFile(const string &source, const string &target, opt
 	}
 	auto *op = OperatorFor(s_scheme, s_auth, source, opener);
 	auto *target_op = OperatorFor(t_scheme, t_auth, target, opener);
+	auto log = OpenDalLogTarget::For(opener, s_scheme, source);
 	if (op != target_op) {
 		throw IOException("opendal: move: cross-operator move is not supported: " + source + " -> " + target);
 	}
@@ -1110,7 +1137,7 @@ void OpenDalFileSystem::MoveFile(const string &source, const string &target, opt
 	// If neither is available, surface a clear error.
 	if (OperatorSupports(op, "rename")) {
 		OdError err = {};
-		if (od_rename(op, s_rel.c_str(), t_rel.c_str(), &err) != 0) {
+		if (od_rename(op, s_rel.c_str(), t_rel.c_str(), log.Sink().Pass(), &err) != 0) {
 			ThrowIfError(err, "opendal: move: " + source + " -> " + target);
 		}
 		ClearError(err);
@@ -1119,12 +1146,12 @@ void OpenDalFileSystem::MoveFile(const string &source, const string &target, opt
 
 	if (OperatorSupports(op, "copy")) {
 		OdError cerr = {};
-		if (od_copy(op, s_rel.c_str(), t_rel.c_str(), &cerr) != 0) {
+		if (od_copy(op, s_rel.c_str(), t_rel.c_str(), log.Sink().Pass(), &cerr) != 0) {
 			ThrowIfError(cerr, "opendal: move (copy): " + source + " -> " + target);
 		}
 		ClearError(cerr);
 		OdError derr = {};
-		if (od_remove(op, s_rel.c_str(), /*recursive=*/0, &derr) != 0) {
+		if (od_remove(op, s_rel.c_str(), /*recursive=*/0, log.Sink().Pass(), &derr) != 0) {
 			ThrowIfError(derr, "opendal: move (delete source after copy): " + source);
 		}
 		ClearError(derr);

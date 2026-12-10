@@ -91,7 +91,8 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 set(EXTENSION_SOURCES src/opendal_extension.cpp src/opendal_filesystem.cpp
-                      src/opendal_table_functions.cpp src/opendal_secret.cpp)
+                      src/opendal_table_functions.cpp src/opendal_secret.cpp
+                      src/opendal_logging.cpp)
 
 # Build the static extension
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
