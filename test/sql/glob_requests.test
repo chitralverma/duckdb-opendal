@@ -68,7 +68,7 @@ SELECT count(*) FROM glob('{OPENDAL_BASE}/glob_requests/*/*.parquet');
 # A `*` component lists each directory that can match: 9 requests. On `s3`,
 # `minio` and `r2`, one page of the recursive listing holds this tree: 1 request.
 query II
-SELECT operation, requests = CASE WHEN '{OPENDAL_SERVICE}' IN ('azblob', 'gcs') THEN 9 ELSE 1 END
+SELECT operation, requests - CASE WHEN '{OPENDAL_SERVICE}' IN ('azblob', 'gcs') THEN 9 ELSE 1 END AS extra
 FROM requests();
 ----
-list	true
+list	0

@@ -82,7 +82,10 @@ on the version `opendal-service-foyer` uses.
 5. **Adjust** the FFI/core (`opendal/src/*.rs`) for any OpenDAL API changes.
    Map each new `MetricValue` variant in `Sample::of` (`opendal/src/metrics.rs`):
    `opendal_metrics()` skips a value that it does not know. Add the new metric
-   to the tables in [`docs/observability.md`](docs/observability.md).
+   to the tables in [`docs/observability.md`](docs/observability.md). Add each
+   new `MetricLabels` field to `SeriesKey`, `OdMetricRow` and the
+   `opendal_metrics()` columns: `observe` copies the labels one by one, so an
+   unknown label merges the series that it separates.
 6. **Update docs**: the OpenDAL column in the
    [compatibility matrix](README.md#compatibility) (version **or** short rev).
 

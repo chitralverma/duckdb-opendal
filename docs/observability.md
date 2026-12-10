@@ -4,11 +4,11 @@ The extension counts what it does on each storage service: the operations that
 DuckDB asks for, the HTTP requests that it sends, and its retries. Read these
 counts with `opendal_metrics()`.
 
-| Level                                                           | Question it answers                   | Where to look                                                    |
-| --------------------------------------------------------------- | ------------------------------------- | ---------------------------------------------------------------- |
-| Service: `scheme`, `authority`, `secret_name`                   | What did this database send to it?    | `opendal_metrics()`                                              |
-| Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation` and `service_operation` |
-| File                                                            | Which files did DuckDB read or write? | DuckDB's `FileSystem` log: `CALL enable_logging('FileSystem')`   |
+| Level                                                           | Question it answers                   | Where to look                                                                   |
+| --------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------- |
+| Service: `scheme`, `authority`, `secret_name`                   | What did this database send to it?    | `opendal_metrics()`                                                             |
+| Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation`, `service_operation` and `http_method` |
+| File                                                            | Which files did DuckDB read or write? | DuckDB's `FileSystem` log: `CALL enable_logging('FileSystem')`                  |
 
 [Examples](#examples) shows common queries.
 
@@ -190,9 +190,7 @@ A request without an operation, such as a request for credentials, has the
 operation `unknown`.
 
 The column `http_method` gives the method of each request, such as `GET`,
-`PUT`, `HEAD` or `POST`. The standard HTTP methods and the WebDAV methods
-`COPY`, `MKCOL`, `MOVE`, `PROPFIND` and `PROPPATCH` show by name. Other
-methods show as `_OTHER`.
+`PUT`, `HEAD` or `POST`.
 
 ## Examples
 
