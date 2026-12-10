@@ -1,0 +1,77 @@
+name: Next version
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main, ci/next-version]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version-pr:
+    name: Open or update the version PR
+    if: github.repository == 'chitralverma/duckdb-opendal'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: ci/next-version
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Find the open version PR
+        id: pr
+        run: |
+          number=$(gh pr list --head "$BRANCH" --base main --state open --json number,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))[0].number // empty')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          if git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" && [ -n "$number" ]; then
+            echo "ref=origin/$BRANCH" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Start the next version
+        id: next
+        env:
+          PR_REF: ${{ steps.pr.outputs.ref }}
+        run: python3 scripts/next_version.py --write ${PR_REF:+--pr-ref "$PR_REF"}
+
+      - name: Open or update the version PR
+        if: steps.next.outputs.version
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          title="chore: start version $VERSION"
+          body="Starts the next version. See [The version PR]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/MAINTAINING.md#the-version-pr)."
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -am "$title"
+          pushed=$(git rev-parse -q --verify "refs/remotes/origin/$BRANCH" || true)
+          if [ -n "$pushed" ] && [ "$(git merge-tree --write-tree HEAD^ "$pushed")" = "$(git rev-parse "HEAD^{tree}")" ]; then
+            echo "$BRANCH already has this change"
+          else
+            git push --force-with-lease="$BRANCH:$pushed" origin "$BRANCH"
+          fi
+          if [ -n "$PR_NUMBER" ]; then
+            gh pr edit "$PR_NUMBER" --title "$title" --body "$body"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$title" --body "$body"
+          fi
+
+      - name: Close a version PR that main already contains
+        if: ${{ !steps.next.outputs.version && steps.pr.outputs.number }}
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: gh pr close "$PR_NUMBER" --delete-branch --comment "\`main\` already has this version."

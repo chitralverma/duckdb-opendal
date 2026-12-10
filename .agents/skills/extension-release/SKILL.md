@@ -1,6 +1,6 @@
 ---
 name: extension-release
-description: Cut a duckdb-opendal release — bump the extension version, update the compatibility matrix, tag it (triggers the create-release-draft binaries), then bump description.yml:ref and sync the DuckDB community-extensions registry entry. Use when the user asks to release, cut a version, tag a release, publish the extension, or update the community registry ref.
+description: Cut a duckdb-opendal release — merge the version PR, update the compatibility matrix, tag it (triggers the create-release-draft binaries), then bump description.yml:ref and sync the DuckDB community-extensions registry entry. Use when the user asks to release, cut a version, tag a release, publish the extension, or update the community registry ref.
 ---
 
 # Release duckdb-opendal
@@ -24,12 +24,14 @@ DuckDB / OpenDAL upgrades for this release are already merged.
 
 ## Workflow (do not skip ahead)
 
-1. **Pre-flight**: `main` is green; working tree clean; decide the version.
-2. **Bump the version** in `opendal/Cargo.toml` (`version`) — the source of truth.
-   Run a build so `opendal/Cargo.lock` picks up the new version. Do **not** bump
-   `pyproject.toml` (that is the `duckdb-opendal-tooling` venv, not the extension).
-3. **Update the compatibility matrix** in `README.md` with the new row
-   (extension, DuckDB, OpenDAL `rev`, services).
+1. **Pre-flight**: `main` is green; working tree clean.
+2. **Merge the open version PR**, if there is one (see `MAINTAINING.md`, "The
+   version PR"). Then check `version` in `opendal/Cargo.toml` (the source of
+   truth). Do **not** bump `pyproject.toml` (that is the `duckdb-opendal-tooling`
+   venv, not the extension).
+3. **Update the compatibility matrix** in `README.md`: rename the
+   `X.Y.Z (unreleased)` row to `X.Y.Z` and check its DuckDB, OpenDAL `rev` and
+   services cells.
 4. **Commit** (e.g. `release: vX.Y.Z`) and **push `main`**. Record the commit SHA
    — this is the release commit that everything must point to.
 5. **Tag and push**:

@@ -211,7 +211,7 @@ CI then runs the new tier with no workflow change.
 ```sh
 uv run make format-all   # C++ (clang-format 11.0.1) + Rust (rustfmt)
 make rust-lint           # clippy -D warnings
-uv run ruff format test/services && uv run ruff check test/services   # settings in pyproject.toml
+uv run ruff format test/services scripts && uv run ruff check test/services scripts   # settings in pyproject.toml
 ```
 
 CI runs the C++ format/tidy checks, the Rust format/clippy checks, and the SQL
