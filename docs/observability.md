@@ -163,8 +163,8 @@ starts.
 
 HTTP metrics show each request that the extension sends to the service, with
 retries, [hedges](configuration.md#hedge_config), cache fills and the parts of
-a multipart write. `fs` and `memory` send no HTTP requests, so they have no
-HTTP metrics.
+a multipart write. `fs`, `memory` and `sftp` send no HTTP requests, so they
+have no HTTP metrics.
 
 | Metric                           | Kind      | Measures                                                                 |
 | -------------------------------- | --------- | ------------------------------------------------------------------------ |

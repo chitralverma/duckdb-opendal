@@ -1,0 +1,107 @@
+# name: test/services/sftp/sftp.test
+# description: sftp://-specific behavior (host key check, login and connection errors, server-side copy)
+# group: [sftp]
+
+# Only the sftp config sets `OPENDAL_SFTP_AUTHORITY`. Needs a running OpenSSH server.
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_SFTP_AUTHORITY
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+# By default the host key must be in `known_hosts`. Each new server container has a new key.
+statement ok
+CREATE SECRET sftp_strict (
+    TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/strict',
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'password': '{OPENDAL_SFTP_PASSWORD}', 'root': '/data'}
+);
+
+statement error
+SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/strict/');
+----
+host key verification failed
+
+# A failed login is permanent, so the extension does not retry it.
+statement ok
+CREATE SECRET sftp_wrong_password (
+    TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/wrong_password',
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'password': 'wrong', 'root': '/data', 'known_hosts_strategy': 'accept'}
+);
+
+statement error
+SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/wrong_password/');
+----
+SSH password authentication failed
+
+query II
+SELECT sum(value) FILTER (metric = 'operation_errors_total' AND error = 'PermissionDenied'),
+       count(*) FILTER (metric = 'operation_retries_total')
+FROM opendal_metrics()
+WHERE secret_name = 'sftp_wrong_password';
+----
+1	0
+
+# A refused connection is temporary, so the extension retries it. Nothing listens on port 1.
+statement ok
+CREATE SECRET sftp_refused (
+    TYPE sftp, SCOPE 'sftp://127.0.0.1:1',
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'password': '{OPENDAL_SFTP_PASSWORD}', 'known_hosts_strategy': 'accept'},
+    retry_config MAP{'max_times': '2', 'min_delay': '1ms', 'max_delay': '1ms'}
+);
+
+statement error
+SELECT * FROM opendal_ls('sftp://127.0.0.1:1/');
+----
+(persistent)
+
+query I
+SELECT value FROM opendal_metrics()
+WHERE secret_name = 'sftp_refused' AND metric = 'operation_retries_total';
+----
+2
+
+# A copy within one server runs on the server, so the extension reads and writes no data.
+statement ok
+COPY (SELECT range AS id FROM range(1000)) TO '{OPENDAL_BASE}/svc/copy_src.parquet' (FORMAT parquet);
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SELECT * FROM opendal_copy('{OPENDAL_BASE}/svc/copy_src.parquet', '{OPENDAL_BASE}/svc/copy_dst.parquet');
+
+query II
+SELECT sum(count) FILTER (operation = 'copy'), count(*) FILTER (operation IN ('read', 'write'))
+FROM opendal_metrics()
+WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_BASE}'))
+  AND metric = 'operation_duration_seconds';
+----
+1	0
+
+# A copy on the server replaces an existing target, so `if_not_exists` fails.
+statement error
+SELECT * FROM opendal_copy(
+    '{OPENDAL_BASE}/svc/copy_src.parquet',
+    '{OPENDAL_BASE}/svc/copy_dst.parquet',
+    if_not_exists := true
+);
+----
+{ service: sftp } => The service does not support the operation copy with the arguments if_not_exists.
+
+# The service keeps at most 64 SSH connections, and an operation waits for a
+# free one. A scan of 200 files with 32 threads uses all 64.
+statement ok
+COPY (SELECT range % 200 AS part, range AS v FROM range(20000))
+TO '{OPENDAL_BASE}/svc/many' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+statement ok
+SET threads = 32;
+
+query II
+SELECT count(*), sum(v) FROM read_parquet('{OPENDAL_BASE}/svc/many/*/*.parquet');
+----
+20000	199990000

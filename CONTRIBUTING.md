@@ -191,14 +191,16 @@ file once with the service's own tools.
 
 ### Request counts
 
-Tests count the requests of a statement with
+Tests count the HTTP requests of a statement with
 [`opendal_metrics()`](docs/observability.md): `PRAGMA opendal_reset_metrics`,
 the statement, then a filter on the `secret_name` of the URL. Two secrets on one
 bucket have the same `scheme` and `authority`, so only `secret_name` separates
 their requests. A tier that sets `OPENDAL_CACHED_FILE`, and has a secret with a
 data cache for that file, runs `cache.test`. `directory_requests.test` and
 `glob_requests.test` run only on the services in their
-`require-env OPENDAL_SERVICE` line, so add a new emulator tier there.
+`require-env OPENDAL_SERVICE` line, so add a new emulator tier there. A service
+that sends no HTTP requests has no HTTP metrics. So its tier does not set
+`OPENDAL_CACHED_FILE`, and it does not go in those lines.
 
 ### How env substitution works
 
@@ -221,6 +223,9 @@ see [issue #6](https://github.com/chitralverma/duckdb-opendal/issues/6)):
 
 1. **Cargo feature**: `services-<svc> = ["opendal/services-<svc>"]` in
    `opendal/Cargo.toml [features]`, and in `default` if it builds by default.
+   If Cargo cannot resolve the new crates against `opendal/Cargo.lock`, run
+   `cargo update -p <crate>` for the crate that the error names. Apart from the
+   new crates, the lock must change only the version of that crate.
 2. **Service directory**: `test/services/<svc>/` with the files in
    [SQL tests](#sql-tests-sqllogictest). The config sets `init_script` to
    `test/services/<svc>/secret.sql` and `statically_loaded_extensions` to
@@ -229,7 +234,10 @@ see [issue #6](https://github.com/chitralverma/duckdb-opendal/issues/6)):
    set `OPENDAL_EXTERNAL_BASE`; see [External-object fixtures](#external-object-fixtures).
 4. **Docs**: `docs/services/<svc>.md`, from the template in
    [docs/services/README.md](docs/services/README.md), linked from its table.
-   Service rules and emulator setup go in that page, not here.
+   Service rules and emulator setup go in that page, not here. Other pages
+   also list services, for example the README compatibility table. Search
+   `README.md` and `docs/` for a service like `<svc>`, and add `<svc>` to each
+   list where it belongs.
 
 CI then runs the new tier with no workflow change.
 

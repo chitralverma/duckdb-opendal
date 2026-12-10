@@ -92,8 +92,9 @@ Good to know:
 
 - Both URLs use their own matching secret, so cross-service and cross-account
   copies work.
-- Within one service the server-side copy API is used when available; otherwise
-  data is streamed through in bounded chunks.
+- When both URLs have the same authority and secret, the copy runs on the
+  server if the service can copy. Otherwise the data streams through the
+  extension in bounded chunks.
 - A copy is a side effect, not part of the transaction: rolling back the query
   does not undo it. Nothing is copied until the function is actually scanned, so
   `LIMIT 0` copies nothing.

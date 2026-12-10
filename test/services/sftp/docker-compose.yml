@@ -1,0 +1,26 @@
+# OpenSSH server for the `sftp://` test tier. The image runs on linux/amd64 and linux/arm64.
+
+services:
+  sftp:
+    image: lscr.io/linuxserver/openssh-server:10.3_p1-r2-ls246@sha256:ae9a29b4d2cc60991396f770ada9b63bff70dbbdc270975db8abf0d319109dcf
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      USER_NAME: odfs
+      USER_PASSWORD: odfs-test-secret
+      PASSWORD_ACCESS: "true"
+    ports:
+      - "127.0.0.1::2222"
+    # `secret.sql` sets `root` to /data. The login user owns this tmpfs, so it can write
+    # next to the read-only fixtures, and each start begins with no test data.
+    tmpfs:
+      - /data:uid=1000,gid=1000
+    volumes:
+      - ../fixtures:/data/external:ro
+      # The image includes the files in this folder in its `sshd_config`.
+      - ./sshd.conf:/config/sshd/sshd_config.d/sshd.conf:ro
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "2222"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
