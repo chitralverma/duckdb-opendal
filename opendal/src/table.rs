@@ -10,7 +10,9 @@ use opendal::{Entry, EntryMode, Lister, Metadata};
 
 use crate::capability::require;
 use crate::config::iec;
-use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
+use crate::error::{
+    opendal_error_code, set_error, set_ok, set_opendal_error, OdError, OdErrorCode,
+};
 use crate::ffi::{cstr, ffi_guard, free_handle};
 use crate::glob::split_glob;
 use crate::operator::OdOperator;
@@ -596,10 +598,6 @@ pub unsafe extern "C" fn od_table_du_open(
             }
         };
         let odop = &*op;
-        if let Err((code, message)) = require(&odop.scheme, odop.cap.list(), "list") {
-            set_error(err, code, message);
-            return std::ptr::null_mut();
-        }
         let options = match list_options(raw_options) {
             Ok(options) => options,
             Err(message) => {
@@ -614,15 +612,21 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
+        let from_opendal = |error: opendal::Error| (opendal_error_code(&error), error.to_string());
+        let list = |path: &str, options: ListOptions| {
+            require(&odop.scheme, odop.cap.list(), "list")?;
+            block_on(odop.op.list_options(path, options))
+                .map(|entries| entries.into_iter().map(Entry::into_parts).collect())
+                .map_err(from_opendal)
+        };
         let entries: Result<Vec<_>, _> = if let Some((root, glob)) = split {
-            block_on(odop.op.list_options(
+            list(
                 &root,
                 ListOptions {
                     glob: Some(glob.to_owned()),
                     ..options
                 },
-            ))
-            .map(|entries| entries.into_iter().map(Entry::into_parts).collect())
+            )
         } else {
             match block_on(odop.op.stat(target)) {
                 Ok(metadata) if metadata.is_file() => Ok(vec![(target.to_owned(), metadata)]),
@@ -632,22 +636,21 @@ pub unsafe extern "C" fn od_table_du_open(
                     } else {
                         format!("{target}/")
                     };
-                    block_on(odop.op.list_options(
+                    list(
                         &directory,
                         ListOptions {
                             recursive: true,
                             ..options
                         },
-                    ))
-                    .map(|entries| entries.into_iter().map(Entry::into_parts).collect())
+                    )
                 }
-                Err(error) => Err(error),
+                Err(error) => Err(from_opendal(error)),
             }
         };
         let entries = match entries {
             Ok(entries) => entries,
-            Err(error) => {
-                set_opendal_error(err, &error);
+            Err((code, message)) => {
+                set_error(err, code, message);
                 return std::ptr::null_mut();
             }
         };

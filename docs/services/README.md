@@ -64,10 +64,10 @@ Things that hold for all of them:
   same keys on every service — see [configuration](../configuration.md#secrets).
 - **Not every service does everything.** `http`/`https` are read-only, for
   example. `FROM opendal_info('<url>');` reports a service's capabilities. An
-  unsupported operation fails with `service '<x>' does not support <op>`, and
-  an unsupported option fails with `The service does not support the operation
-  <op> with the arguments <option>`, both rather than a confusing protocol
-  error.
+  unsupported operation fails with `service '<x>' does not support <op>`. An
+  unsupported option fails with `The service does not support the operation
+  <op> with the arguments <option>`. You get these errors, not a confusing
+  protocol error.
 - **Stuck?** That same function reports whether the URL is usable, which secret
   matched, and what is missing.
 

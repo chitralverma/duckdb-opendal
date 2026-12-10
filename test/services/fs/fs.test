@@ -88,6 +88,26 @@ SELECT count(*) FROM opendal_ls('fs:///{TEST_DIR}/svc/cp_dst2*');
 ----
 0
 
+# The options are checked before the copy plan, so a glob that matches no file
+# fails too. A copy to another service checks the write options.
+statement error
+SELECT * FROM opendal_copy(
+    'fs:///{TEST_DIR}/svc/no_match_*.parquet',
+    'fs:///{TEST_DIR}/svc/cp_dst3/',
+    if_none_match := '"etag"'
+);
+----
+{ service: fs } => The service does not support the operation copy with the arguments if_none_match.
+
+statement error
+SELECT * FROM opendal_copy(
+    'fs:///{TEST_DIR}/svc/no_match_*.parquet',
+    'memory:///cp_dst3/',
+    if_match := '"etag"'
+);
+----
+{ service: memory } => The service does not support the operation write with the arguments if_match.
+
 # A partitioned COPY with OVERWRITE removes the old partitions.
 statement ok
 COPY (SELECT 1 AS part, 'a' AS v) TO 'fs:///{TEST_DIR}/svc/ow_part' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
