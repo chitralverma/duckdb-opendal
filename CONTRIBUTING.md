@@ -87,8 +87,8 @@ its own directory in `test/services/<svc>/`:
 `<svc>.test` with `DUCKDB_TEST_CONFIG` set to the config that
 `render_config.py` prints. It prints each `unittest` command, so you can run a failed one again.
 For an emulator tier, it first sets `OPENDAL_TIER_ENDPOINT` to the endpoint of
-the running tier. If the tier is not up, it fails. Each `<svc>-up` gets a new
-port, so after a new `<svc>-up`, run `make test-common-<svc>` again, not a printed command.
+the running tier. If the tier is not up, it fails. `<svc>-down` deletes the
+rendered config, because the next `<svc>-up` gets a new port.
 
 ```sh
 make test-local            # fs, memory and the C++ tests: no Docker needed
