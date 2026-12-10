@@ -5,12 +5,14 @@ use std::ffi::{c_char, CString};
 use futures::TryStreamExt;
 use human_units::iec::Prefix;
 use opendal::options::{CopyOptions, ListOptions, ReaderOptions, StatOptions, WriteOptions};
-use opendal::raw::normalize_path;
+use opendal::raw::{normalize_path, OpCopy, OpRead, OpWrite};
 use opendal::{Entry, EntryMode, Lister, Metadata};
 
 use crate::capability::require;
 use crate::config::iec;
-use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
+use crate::error::{
+    opendal_error_code, set_error, set_ok, set_opendal_error, OdError, OdErrorCode,
+};
 use crate::ffi::{cstr, ffi_guard, free_handle};
 use crate::glob::split_glob;
 use crate::operator::OdOperator;
@@ -213,22 +215,6 @@ fn list_options(raw: OdListOptions) -> Result<ListOptions, String> {
     })
 }
 
-fn require_option(
-    scheme: &str,
-    requested: bool,
-    supported: bool,
-    name: &str,
-) -> Result<(), (OdErrorCode, String)> {
-    if requested && !supported {
-        Err((
-            OdErrorCode::Unsupported,
-            format!("service '{scheme}' does not support {name}"),
-        ))
-    } else {
-        Ok(())
-    }
-}
-
 fn cstring(value: &str, field: &str) -> Result<CString, String> {
     CString::new(value).map_err(|_| format!("OpenDAL {field} contains a NUL byte"))
 }
@@ -362,43 +348,6 @@ pub unsafe extern "C" fn od_table_stat_open(
                 return std::ptr::null_mut();
             }
         };
-        for check in [
-            require_option(
-                &odop.scheme,
-                options.version.is_some(),
-                odop.cap.stat_with_version(),
-                "stat_with_version",
-            ),
-            require_option(
-                &odop.scheme,
-                options.if_match.is_some(),
-                odop.cap.stat_with_if_match(),
-                "stat_with_if_match",
-            ),
-            require_option(
-                &odop.scheme,
-                options.if_none_match.is_some(),
-                odop.cap.stat_with_if_none_match(),
-                "stat_with_if_none_match",
-            ),
-            require_option(
-                &odop.scheme,
-                options.if_modified_since.is_some(),
-                odop.cap.stat_with_if_modified_since(),
-                "stat_with_if_modified_since",
-            ),
-            require_option(
-                &odop.scheme,
-                options.if_unmodified_since.is_some(),
-                odop.cap.stat_with_if_unmodified_since(),
-                "stat_with_if_unmodified_since",
-            ),
-        ] {
-            if let Err((code, message)) = check {
-                set_error(err, code, message);
-                return std::ptr::null_mut();
-            }
-        }
         match block_on(odop.op.stat_options(path, options)) {
             Ok(metadata) => {
                 set_ok(err);
@@ -463,31 +412,6 @@ pub unsafe extern "C" fn od_table_list_open(
                 return std::ptr::null_mut();
             }
         };
-        for check in [
-            require_option(
-                &odop.scheme,
-                options.start_after.is_some(),
-                odop.cap.list_with_start_after(),
-                "list_with_start_after",
-            ),
-            require_option(
-                &odop.scheme,
-                options.versions,
-                odop.cap.list_with_versions(),
-                "list_with_versions",
-            ),
-            require_option(
-                &odop.scheme,
-                options.deleted,
-                odop.cap.list_with_deleted(),
-                "list_with_deleted",
-            ),
-        ] {
-            if let Err((code, message)) = check {
-                set_error(err, code, message);
-                return std::ptr::null_mut();
-            }
-        }
         match block_on(odop.op.lister_options(path, options)) {
             Ok(lister) => {
                 set_ok(err);
@@ -688,15 +612,21 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
+        let from_opendal = |error: opendal::Error| (opendal_error_code(&error), error.to_string());
+        let list = |path: &str, options: ListOptions| {
+            require(&odop.scheme, odop.cap.list(), "list")?;
+            block_on(odop.op.list_options(path, options))
+                .map(|entries| entries.into_iter().map(Entry::into_parts).collect())
+                .map_err(from_opendal)
+        };
         let entries: Result<Vec<_>, _> = if let Some((root, glob)) = split {
-            block_on(odop.op.list_options(
+            list(
                 &root,
                 ListOptions {
                     glob: Some(glob.to_owned()),
                     ..options
                 },
-            ))
-            .map(|entries| entries.into_iter().map(Entry::into_parts).collect())
+            )
         } else {
             match block_on(odop.op.stat(target)) {
                 Ok(metadata) if metadata.is_file() => Ok(vec![(target.to_owned(), metadata)]),
@@ -706,22 +636,21 @@ pub unsafe extern "C" fn od_table_du_open(
                     } else {
                         format!("{target}/")
                     };
-                    block_on(odop.op.list_options(
+                    list(
                         &directory,
                         ListOptions {
                             recursive: true,
                             ..options
                         },
-                    ))
-                    .map(|entries| entries.into_iter().map(Entry::into_parts).collect())
+                    )
                 }
-                Err(error) => Err(error),
+                Err(error) => Err(from_opendal(error)),
             }
         };
         let entries = match entries {
             Ok(entries) => entries,
-            Err(error) => {
-                set_opendal_error(err, &error);
+            Err((code, message)) => {
+                set_error(err, code, message);
                 return std::ptr::null_mut();
             }
         };
@@ -843,6 +772,52 @@ fn copy_options(raw: OdCopyOptions) -> Result<CopyOptions, String> {
     })
 }
 
+fn copy_reader_options(options: &CopyOptions, source_size: Option<u64>) -> ReaderOptions {
+    ReaderOptions {
+        version: options.source_version.clone(),
+        content_length_hint: source_size,
+        concurrent: options.concurrent.max(1),
+        chunk: options.chunk,
+        ..Default::default()
+    }
+}
+
+fn copy_writer_options(options: &CopyOptions) -> WriteOptions {
+    WriteOptions {
+        if_not_exists: options.if_not_exists,
+        if_match: options.if_match.clone(),
+        if_none_match: options.if_none_match.clone(),
+        if_version_match: options.if_version_match.clone(),
+        if_version_not_match: options.if_version_not_match.clone(),
+        concurrent: options.concurrent,
+        chunk: options.chunk,
+        ..Default::default()
+    }
+}
+
+/// OpenDAL checks copy options per file, after the plan, and never for an
+/// empty plan. Check them first, so an unsupported option copies nothing.
+fn check_copy_options(
+    source_op: &OdOperator,
+    destination_op: &OdOperator,
+    options: &CopyOptions,
+    same_op_copy: bool,
+) -> opendal::Result<()> {
+    let in_service = |op: &OdOperator| {
+        let scheme = op.op.info().scheme();
+        move |error: opendal::Error| error.with_context("service", scheme)
+    };
+    if same_op_copy {
+        OpCopy::from_options(&source_op.cap, options.clone()).map_err(in_service(source_op))?;
+    } else {
+        OpRead::from_reader_options(&source_op.cap, copy_reader_options(options, None))
+            .map_err(in_service(source_op))?;
+        OpWrite::from_options(&destination_op.cap, copy_writer_options(options))
+            .map_err(in_service(destination_op))?;
+    }
+    Ok(())
+}
+
 fn abort_writer(writer: &mut opendal::Writer, primary: opendal::Error) -> opendal::Error {
     match block_on(writer.abort()) {
         Ok(()) => primary,
@@ -908,31 +883,15 @@ unsafe fn copy_one(
         // A one-shot server-side copy reports no progress bytes, so count the source size.
         (copied.max(source_size), metadata)
     } else {
-        let mut reader_options = ReaderOptions {
-            version: options.source_version.clone(),
-            content_length_hint: Some(source_size),
-            concurrent: options.concurrent,
-            chunk: options.chunk,
-            ..Default::default()
-        };
-        if reader_options.concurrent == 0 {
-            reader_options.concurrent = 1;
-        }
-        let reader = block_on(source_op.op.reader_options(source, reader_options))?;
-        let writer_options = WriteOptions {
-            if_not_exists: options.if_not_exists,
-            if_match: options.if_match.clone(),
-            if_none_match: options.if_none_match.clone(),
-            if_version_match: options.if_version_match.clone(),
-            if_version_not_match: options.if_version_not_match.clone(),
-            concurrent: options.concurrent,
-            chunk: options.chunk,
-            ..Default::default()
-        };
+        let reader = block_on(
+            source_op
+                .op
+                .reader_options(source, copy_reader_options(&options, Some(source_size))),
+        )?;
         let mut writer = block_on(
             destination_op
                 .op
-                .writer_options(destination, writer_options),
+                .writer_options(destination, copy_writer_options(&options)),
         )?;
         let chunk = options.chunk.unwrap_or(iec(8, Prefix::Mebi)) as u64;
         let mut offset = 0u64;
@@ -1027,93 +986,20 @@ pub unsafe extern "C" fn od_table_copy_open(
         let source_op = &*source_op;
         let destination_op = &*destination_op;
         let same_op_copy = std::ptr::eq(source_op, destination_op) && source_op.cap.copy();
-        // Per-operator capability guards, validated once for every planned file.
-        let checks = if same_op_copy {
-            vec![
-                require_option(
-                    &source_op.scheme,
-                    options.if_not_exists,
-                    source_op.cap.copy_with_if_not_exists(),
-                    "copy_with_if_not_exists",
-                ),
-                require_option(
-                    &source_op.scheme,
-                    options.if_match.is_some(),
-                    source_op.cap.copy_with_if_match(),
-                    "copy_with_if_match",
-                ),
-                require_option(
-                    &source_op.scheme,
-                    options.if_none_match.is_some(),
-                    source_op.cap.copy_with_if_none_match(),
-                    "copy_with_if_none_match",
-                ),
-                require_option(
-                    &source_op.scheme,
-                    options.if_version_match.is_some(),
-                    source_op.cap.copy_with_if_version_match(),
-                    "copy_with_if_version_match",
-                ),
-                require_option(
-                    &source_op.scheme,
-                    options.if_version_not_match.is_some(),
-                    source_op.cap.copy_with_if_version_not_match(),
-                    "copy_with_if_version_not_match",
-                ),
-                require_option(
-                    &source_op.scheme,
-                    options.source_version.is_some(),
-                    source_op.cap.copy_with_source_version(),
-                    "copy_with_source_version",
-                ),
-            ]
-        } else {
-            vec![
+        if !same_op_copy {
+            for check in [
                 require(&source_op.scheme, source_op.cap.read(), "read"),
                 require(&destination_op.scheme, destination_op.cap.write(), "write"),
-                require_option(
-                    &source_op.scheme,
-                    options.source_version.is_some(),
-                    source_op.cap.read_with_version(),
-                    "read_with_version",
-                ),
-                require_option(
-                    &destination_op.scheme,
-                    options.if_not_exists,
-                    destination_op.cap.write_with_if_not_exists(),
-                    "write_with_if_not_exists",
-                ),
-                require_option(
-                    &destination_op.scheme,
-                    options.if_match.is_some(),
-                    destination_op.cap.write_with_if_match(),
-                    "write_with_if_match",
-                ),
-                require_option(
-                    &destination_op.scheme,
-                    options.if_none_match.is_some(),
-                    destination_op.cap.write_with_if_none_match(),
-                    "write_with_if_none_match",
-                ),
-                require_option(
-                    &destination_op.scheme,
-                    options.if_version_match.is_some(),
-                    destination_op.cap.write_with_if_version_match(),
-                    "write_with_if_version_match",
-                ),
-                require_option(
-                    &destination_op.scheme,
-                    options.if_version_not_match.is_some(),
-                    destination_op.cap.write_with_if_version_not_match(),
-                    "write_with_if_version_not_match",
-                ),
-            ]
-        };
-        for check in checks {
-            if let Err((code, message)) = check {
-                set_error(err, code, message);
-                return std::ptr::null_mut();
+            ] {
+                if let Err((code, message)) = check {
+                    set_error(err, code, message);
+                    return std::ptr::null_mut();
+                }
             }
+        }
+        if let Err(error) = check_copy_options(source_op, destination_op, &options, same_op_copy) {
+            set_opendal_error(err, &error);
+            return std::ptr::null_mut();
         }
         // Plan (source, destination, size) pairs. Directory/glob copies keep the
         // path relative to the static base; hint/version are single-file only.

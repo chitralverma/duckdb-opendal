@@ -591,6 +591,14 @@ mod tests {
         unsafe { od_operator_free(op) };
     }
 
+    fn last_error(err: &OdError) -> (i32, String) {
+        let message = unsafe { std::ffi::CStr::from_ptr(err.message) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { od_string_free(err.message) };
+        (err.code as i32, message)
+    }
+
     #[test]
     fn recursive_remove_requires_delete_with_recursive() {
         let op = build_operator("memory://", &[], &[])
@@ -612,17 +620,41 @@ mod tests {
         );
         operator.cap = operator.op.info().capability();
         assert_eq!(unsafe { od_remove(op, dir.as_ptr(), 1, &mut err) }, -1);
-        assert_eq!(err.code as i32, OdErrorCode::Unsupported as i32);
-        let message = unsafe { std::ffi::CStr::from_ptr(err.message) }
-            .to_string_lossy()
-            .into_owned();
-        unsafe { od_string_free(err.message) };
-        assert_eq!(
-            message,
-            "service 'memory' does not support delete_with_recursive"
+        let (code, message) = last_error(&err);
+        assert_eq!(code, OdErrorCode::Unsupported as i32);
+        assert!(
+            message.contains("{ service: memory } => The service does not support the operation delete with the arguments recursive."),
+            "{message}"
         );
         let mut err = OdError::ok();
         assert_eq!(unsafe { od_exists(op, file.as_ptr(), &mut err) }, 1);
+
+        unsafe { od_operator_free(op) };
+    }
+
+    #[test]
+    fn exclusive_writer_requires_write_with_if_not_exists() {
+        let op = build_operator("memory://", &[], &[])
+            .map_err(|(_, message)| message)
+            .unwrap();
+        let operator = unsafe { &mut *op };
+        operator.op = operator.op.clone().layer(
+            opendal::layers::CapabilityOverrideLayer::from_overrides(
+                "write_with_if_not_exists=false",
+            )
+            .unwrap(),
+        );
+        operator.cap = operator.op.info().capability();
+        let path = CString::new("a.txt").unwrap();
+        let mut err = OdError::ok();
+
+        assert!(unsafe { od_writer_open(op, path.as_ptr(), 1, &mut err) }.is_null());
+        let (code, message) = last_error(&err);
+        assert_eq!(code, OdErrorCode::Unsupported as i32);
+        assert!(
+            message.contains("{ service: memory } => The service does not support the operation write with the arguments if_not_exists."),
+            "{message}"
+        );
 
         unsafe { od_operator_free(op) };
     }

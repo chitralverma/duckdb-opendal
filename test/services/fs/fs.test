@@ -52,7 +52,7 @@ SELECT * FROM opendal_copy(
     if_not_exists := true
 );
 ----
-does not support copy_with_if_not_exists
+{ service: fs } => The service does not support the operation copy with the arguments if_not_exists.
 
 # fs does not support the ETag and version conditions. Each condition fails with
 # a capability error before the copy writes a file.
@@ -63,7 +63,7 @@ SELECT * FROM opendal_copy(
     if_none_match := '"etag"'
 );
 ----
-does not support copy_with_if_none_match
+{ service: fs } => The service does not support the operation copy with the arguments if_none_match.
 
 statement error
 SELECT * FROM opendal_copy(
@@ -72,7 +72,7 @@ SELECT * FROM opendal_copy(
     if_version_match := 'v1'
 );
 ----
-does not support copy_with_if_version_match
+{ service: fs } => The service does not support the operation copy with the arguments if_version_match.
 
 statement error
 SELECT * FROM opendal_copy(
@@ -81,12 +81,32 @@ SELECT * FROM opendal_copy(
     if_version_not_match := 'v1'
 );
 ----
-does not support copy_with_if_version_not_match
+{ service: fs } => The service does not support the operation copy with the arguments if_version_not_match.
 
 query I
 SELECT count(*) FROM opendal_ls('fs:///{TEST_DIR}/svc/cp_dst2*');
 ----
 0
+
+# The options are checked before the copy plan, so a glob that matches no file
+# fails too. A copy to another service checks the write options.
+statement error
+SELECT * FROM opendal_copy(
+    'fs:///{TEST_DIR}/svc/no_match_*.parquet',
+    'fs:///{TEST_DIR}/svc/cp_dst3/',
+    if_none_match := '"etag"'
+);
+----
+{ service: fs } => The service does not support the operation copy with the arguments if_none_match.
+
+statement error
+SELECT * FROM opendal_copy(
+    'fs:///{TEST_DIR}/svc/no_match_*.parquet',
+    'memory:///cp_dst3/',
+    if_match := '"etag"'
+);
+----
+{ service: memory } => The service does not support the operation write with the arguments if_match.
 
 # A partitioned COPY with OVERWRITE removes the old partitions.
 statement ok

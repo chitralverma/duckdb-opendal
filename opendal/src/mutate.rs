@@ -60,14 +60,8 @@ pub unsafe extern "C" fn od_remove(
             Some(s) => s,
             None => return Err(MutErr::Invalid("path is null or not UTF-8".into())),
         };
-        let cap = o.cap;
-        guard(&o.scheme, cap.delete(), "delete")?;
+        guard(&o.scheme, o.cap.delete(), "delete")?;
         if recursive != 0 {
-            guard(
-                &o.scheme,
-                cap.delete_with_recursive(),
-                "delete_with_recursive",
-            )?;
             block_on(o.op.delete_with(p).recursive(true).into_future()).map_err(MutErr::Opendal)
         } else {
             block_on(o.op.delete(p)).map_err(MutErr::Opendal)
