@@ -1,13 +1,11 @@
 # The tier sends no https:// request. A self-signed certificate needs a test CA
 # that the extension trusts on each machine; on macOS that is a keychain change.
 
-name: opendal-http-test
-
 services:
   nginx:
     image: nginx:1.27-alpine
     ports:
-      - "19300:80"
+      - "127.0.0.1::80"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./htpasswd:/etc/nginx/htpasswd:ro

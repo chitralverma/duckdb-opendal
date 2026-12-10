@@ -18,7 +18,11 @@ UNITTEST_BIN := ./build/release/test/unittest
 SERVICES_DIR := test/services
 FIXTURES_DIR := $(SERVICES_DIR)/fixtures
 SERVICE_DIR = $(SERVICES_DIR)/$*
-COMPOSE = docker compose -f $(SERVICE_DIR)/docker-compose.yml
+TIER_ID := $(shell pwd -P | cksum | cut -d ' ' -f 1)
+COMPOSE = docker compose -p opendal-$*-$(TIER_ID) -f $(SERVICE_DIR)/docker-compose.yml
+TIER_ADDRESSES = $(COMPOSE) ps --format '{{$$s := .Service}}{{range .Publishers}}{{if .PublishedPort}}{{$$s}} {{.TargetPort}} {{.URL}}:{{.PublishedPort}}{{println}}{{end}}{{end}}' | \
+	awk 'NF == 3 && !seen[$$1 FS $$2]++ { s = toupper($$1); gsub(/[^A-Z0-9]/, "_", s); n++; a = $$3; print "export OPENDAL_TIER_ADDRESS_" s "_" $$2 "=" a } \
+	END { if (!n) { print "$* publishes no port. Is the tier up?" > "/dev/stderr"; exit 1 } if (n == 1) print "export OPENDAL_TIER_ADDRESS=" a }'
 NEED_COMPOSE = test -f $(SERVICE_DIR)/docker-compose.yml || \
 	{ echo "no $(SERVICE_DIR)/docker-compose.yml — '$*' is not an emulator tier" >&2; exit 2; }
 
@@ -31,7 +35,10 @@ fixtures: ## Generate the shared external-object test fixtures
 
 # Echoes each unittest command, so that a failed tier can be run again directly.
 test-common-%: ## Run the common suite and the service tests for a service (e.g. test-common-fs)
-	@cfg=$$(python3 $(SERVICES_DIR)/render_config.py $*) || exit $$?; \
+	@if [ -f $(SERVICE_DIR)/docker-compose.yml ]; then \
+	    addresses=$$($(TIER_ADDRESSES)) || exit $$?; \
+	    echo "$$addresses"; eval "$$addresses"; fi; \
+	  cfg=$$(python3 $(SERVICES_DIR)/render_config.py $*) || exit $$?; \
 	  [ -n "$$cfg" ] || exit 0; \
 	  env_file=$(SERVICE_DIR)/client.env; \
 	  if [ -f "$$env_file" ]; then echo "set -a; . ./$$env_file; set +a"; set -a; . "./$$env_file"; set +a; fi; \
@@ -53,10 +60,12 @@ test-tiers: ## Run every tier like CI does (needs Docker), then print results
 	@$(NEED_COMPOSE)
 	$(COMPOSE) up -d --wait
 	@if $(COMPOSE) config --profiles | grep -qx init; then $(COMPOSE) run --rm init; fi
+	@$(TIER_ADDRESSES)
 
 %-down: ## Stop and remove a service tier (e.g. s3-down)
 	@$(NEED_COMPOSE)
-	$(COMPOSE) down -v
+	$(COMPOSE) down -v --rmi local
+	rm -f build/test-configs/$*.json
 
 # ── Rust convenience targets (crate lives in opendal/core) ───────────────────
 .PHONY: rust-build rust-test rust-fmt rust-fmt-check cpp-fmt format-all rust-lint rust-clean cargo-clean clean-all help

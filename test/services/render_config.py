@@ -6,9 +6,10 @@ service has `config.template.json` instead, with `${VAR}` placeholders for its
 endpoint and credentials. The SQLLogicTest runner reads the environment only
 through `env_passthrough`, and a name missing there fails the whole run, so this
 script fills the placeholders. When every placeholder is set, it writes
-`build/test-configs/<name>.json` with mode `0600`, because it holds the
-credentials. Otherwise it prints nothing, so the tier skips, or it fails if
-`OPENDAL_REQUIRE_CLOUD_TIERS=1`.
+`build/test-configs/<name>.json` with mode `0600`, because it can hold
+credentials. If a placeholder of an emulator config is not set, it fails. If a
+placeholder of a cloud config is not set, it prints nothing, so the tier skips,
+or it fails if `OPENDAL_REQUIRE_CLOUD_TIERS=1`.
 
 Usage:
   render_config.py <service>
@@ -39,24 +40,33 @@ def json_string_content(value):
     return json.dumps(value)[1:-1]
 
 
+def unset_placeholders(body):
+    return sorted({name for name in PLACEHOLDER.findall(body) if not os.environ.get(name)})
+
+
 def missing_credentials(service):
     """The env vars that a service's config template needs but are unset ([] if none)."""
     path = config_path(service)
     if not is_template(path):
         return []
     with open(path, encoding="utf-8") as handle:
-        body = handle.read()
-    return sorted({name for name in PLACEHOLDER.findall(body) if not os.environ.get(name)})
+        return unset_placeholders(handle.read())
 
 
 def render(service):
     path = config_path(service)
     if not os.path.exists(path):
         sys.exit(f"{service}: no {os.path.relpath(path, REPO_ROOT)}")
-    if not is_template(path):
+    with open(path, encoding="utf-8") as handle:
+        body = handle.read()
+    if not PLACEHOLDER.search(body):
         return path
 
-    missing = missing_credentials(service)
+    missing = unset_placeholders(body)
+    if missing and not is_template(path):
+        sys.exit(
+            f"{service}: {', '.join(missing)} not set; `make test-common-{service}` sets an address for each port that the tier publishes"
+        )
     if missing:
         message = f"{service}: credentials not configured ({', '.join(missing)})"
         if os.environ.get("OPENDAL_REQUIRE_CLOUD_TIERS") == "1":
@@ -64,8 +74,6 @@ def render(service):
         print(f"{message}, skipping", file=sys.stderr)
         return None
 
-    with open(path, encoding="utf-8") as handle:
-        body = handle.read()
     rendered = PLACEHOLDER.sub(lambda m: json_string_content(os.environ[m.group(1)]), body)
     out_dir = os.path.join(REPO_ROOT, "build", "test-configs")
     os.makedirs(out_dir, exist_ok=True)

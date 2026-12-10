@@ -2,15 +2,13 @@
 # It enforces R2 rules, such as equal-size multipart parts.
 # `server.mjs` seeds the fixtures, so this tier has no `init` service.
 
-name: opendal-r2-test
-
 services:
   miniflare:
     build: .
     # Rebuild on every `up` (cached) so a bumped package-lock.json is picked up.
     pull_policy: build
     ports:
-      - "19120:8787"
+      - "127.0.0.1::8787"
     volumes:
       - ../fixtures:/fixtures:ro
     environment:

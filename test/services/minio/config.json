@@ -7,7 +7,7 @@
     { "env_name": "OPENDAL_SERVICE", "env_value": "minio" },
     { "env_name": "OPENDAL_VERSIONED_BASE", "env_value": "minio://versioned/odfs-minio" },
     { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "minio://warehouse/external" },
-    { "env_name": "OPENDAL_MINIO_ENDPOINT", "env_value": "http://127.0.0.1:19130" },
+    { "env_name": "OPENDAL_MINIO_ENDPOINT", "env_value": "http://${OPENDAL_TIER_ADDRESS}" },
     { "env_name": "OPENDAL_MINIO_ACCESS_KEY_ID", "env_value": "minioadmin" },
     { "env_name": "OPENDAL_MINIO_SECRET_ACCESS_KEY", "env_value": "minioadmin" },
     { "env_name": "OPENDAL_CACHED_FILE", "env_value": "minio://warehouse/external/ext_big.parquet" }
