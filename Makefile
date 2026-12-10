@@ -18,7 +18,7 @@ UNITTEST_BIN := ./build/release/test/unittest
 SERVICES_DIR := test/services
 FIXTURES_DIR := $(SERVICES_DIR)/fixtures
 SERVICE_DIR = $(SERVICES_DIR)/$*
-TIER_ID := $(shell printf '%s' '$(realpath $(PROJ_DIR))' | cksum | cut -d ' ' -f 1)
+TIER_ID := $(shell pwd -P | cksum | cut -d ' ' -f 1)
 COMPOSE = docker compose -p opendal-$*-$(TIER_ID) -f $(SERVICE_DIR)/docker-compose.yml
 TIER_ENDPOINT = $(COMPOSE) ps --format '{{range .Publishers}}{{if .PublishedPort}}http://{{.URL}}:{{.PublishedPort}}{{println}}{{end}}{{end}}' | \
 	awk 'NF { n++; e = $$0 } END { if (n != 1) { print "$* publishes " n + 0 " ports, not 1. Is the tier up?" > "/dev/stderr"; exit 1 } print e }'
