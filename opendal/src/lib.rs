@@ -210,6 +210,7 @@ pub unsafe extern "C" fn od_init(worker_threads: usize, err: *mut OdError) -> i3
             opendal::init_default_registry();
             opendal::Executor::install_default(opendal_executor_tokio::TokioExecutor::default());
             // Another extension may already have installed a process provider.
+            #[expect(deprecated, reason = "Cargo.toml says why this crate uses ring")]
             if rustls::crypto::CryptoProvider::get_default().is_none()
                 && rustls::crypto::ring::default_provider()
                     .install_default()
