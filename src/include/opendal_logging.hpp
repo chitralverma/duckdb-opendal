@@ -27,21 +27,18 @@ public:
 
 class OpenDalLogSink;
 
-//! Where the HTTP entries and events of the FFI calls on one URL go. It is
-//! empty outside a query, and when the logger accepts neither `HTTP` nor
-//! `OpenDAL`. DuckDB writes its log file outside a query, with its log lock held.
+//! Where the entries of the FFI calls on one URL go. Empty without a client
+//! context, or when the logger accepts neither `HTTP` nor `OpenDAL`.
 struct OpenDalLogTarget {
 	shared_ptr<Logger> logger;
 	weak_ptr<DatabaseInstance> db;
-	std::string scheme;
 	std::string path;
 
 	//! The logger of the opener's query.
-	static OpenDalLogTarget For(optional_ptr<FileOpener> opener, const std::string &scheme, const std::string &path);
+	static OpenDalLogTarget For(optional_ptr<FileOpener> opener, const std::string &path);
 	//! Empty for a file that DuckDB opens without logging, such as its own log file.
-	static OpenDalLogTarget For(optional_ptr<FileOpener> opener, FileOpenFlags flags, const std::string &scheme,
-	                            const std::string &path);
-	static OpenDalLogTarget For(ClientContext &context, const std::string &scheme, const std::string &path);
+	static OpenDalLogTarget For(optional_ptr<FileOpener> opener, FileOpenFlags flags, const std::string &path);
+	static OpenDalLogTarget For(ClientContext &context, const std::string &path);
 
 	//! The sink of one FFI call.
 	OpenDalLogSink Sink() const;

@@ -672,6 +672,7 @@ mod tests {
         opendal::Result<opendal::Metadata>,
         std::sync::Arc<crate::logging::recording::Records>,
     ) {
+        crate::tests::init();
         let http = opendal::services::Http::default().endpoint("http://mock.invalid");
         let op = Operator::new(http)
             .unwrap()
@@ -704,6 +705,7 @@ mod tests {
         );
         let retry = crate::logging::recording::EventRecord {
             event: "retry".into(),
+            scheme: "http".into(),
             operation: "stat".into(),
             attempt: 1,
             retry_after_ms: 10,

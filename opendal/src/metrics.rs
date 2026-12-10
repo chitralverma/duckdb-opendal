@@ -242,6 +242,7 @@ fn retry_operation(op: RetryOperation) -> &'static str {
 /// the DuckDB log, each independently of the other.
 pub(crate) struct RetryEvents {
     pub(crate) metrics: Option<Metrics>,
+    pub(crate) scheme: &'static str,
 }
 
 impl RetryInterceptor for RetryEvents {
@@ -249,7 +250,7 @@ impl RetryInterceptor for RetryEvents {
         if let Some(metrics) = &self.metrics {
             metrics.retried(event.op, event.err.kind());
         }
-        Sink::retry(&event, retry_operation(event.op));
+        Sink::retry(&event, self.scheme, retry_operation(event.op));
     }
 }
 

@@ -1,13 +1,5 @@
-//! DuckDB log entries for the HTTP requests and retries of one DuckDB call.
-//!
-//! C++ passes a sink to each FFI call that does I/O, or null when its logger
-//! accepts neither `HTTP` nor `OpenDAL`. The call keeps the sink in a task
-//! local, and the executor copies it into each task that the call spawns.
-//!
-//! One thread writes the entries to DuckDB. DuckDB holds its log lock while it
-//! flushes a log file, and the flush can wait for the extension's requests, so
-//! a request never waits for that lock. A call returns after its entries are
-//! written.
+//! DuckDB log entries for the HTTP requests and retries of each DuckDB call.
+//! One thread writes them, because DuckDB can flush a log file through this extension.
 
 use std::cell::Cell;
 use std::ffi::{c_char, c_void};
@@ -61,6 +53,7 @@ pub struct OdHttpLogEntry {
 #[repr(C)]
 pub struct OdLogEvent {
     pub event: OdStr,
+    pub scheme: OdStr,
     pub operation: OdStr,
     pub attempt: u32,
     pub retry_after_ms: u64,
@@ -76,17 +69,14 @@ pub struct OdLogSink {
     pub http: u8,
     /// 1 if the logger accepts `OpenDAL` events.
     pub events: u8,
+    /// The text that replaces a secret.
+    pub redacted: OdStr,
     pub write_http: unsafe extern "C" fn(*mut c_void, *const OdHttpLogEntry),
     pub write_event: unsafe extern "C" fn(*mut c_void, *const OdLogEvent),
     pub release: unsafe extern "C" fn(*mut c_void),
 }
 
-struct OwnedSink {
-    raw: OdLogSink,
-    /// Entries that the delivery thread has not written yet.
-    pending: Mutex<usize>,
-    written: Condvar,
-}
+struct OwnedSink(OdLogSink);
 
 // C++ writes through a thread-safe DuckDB logger.
 unsafe impl Send for OwnedSink {}
@@ -94,7 +84,7 @@ unsafe impl Sync for OwnedSink {}
 
 impl Drop for OwnedSink {
     fn drop(&mut self) {
-        unsafe { (self.raw.release)(self.raw.context) }
+        unsafe { (self.0.release)(self.0.context) }
     }
 }
 
@@ -108,6 +98,7 @@ tokio::task_local! {
 enum Record {
     Http(HttpEntry),
     Retry {
+        scheme: &'static str,
         operation: &'static str,
         attempt: u32,
         retry_after_ms: u64,
@@ -124,6 +115,27 @@ thread_local! {
     static ON_DELIVERY_THREAD: Cell<bool> = const { Cell::new(false) };
 }
 
+/// The records sent and the records written, both in send order.
+static SENT: Mutex<u64> = Mutex::new(0);
+static WRITTEN: Mutex<u64> = Mutex::new(0);
+static WROTE: Condvar = Condvar::new();
+
+fn count(counter: &Mutex<u64>) -> std::sync::MutexGuard<'_, u64> {
+    counter.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Wait until each record sent before this call is written. A background task
+/// can send a record for an earlier call. The delivery thread does not wait.
+fn wait_for_sent() {
+    if ON_DELIVERY_THREAD.get() {
+        return;
+    }
+    let sent = *count(&SENT);
+    let _written = WROTE
+        .wait_while(count(&WRITTEN), |written| *written < sent)
+        .unwrap_or_else(PoisonError::into_inner);
+}
+
 fn delivery() -> Option<&'static Sender<Delivery>> {
     static SENDER: OnceLock<Option<Sender<Delivery>>> = OnceLock::new();
     SENDER
@@ -135,7 +147,8 @@ fn delivery() -> Option<&'static Sender<Delivery>> {
                     ON_DELIVERY_THREAD.set(true);
                     for Delivery { sink, record } in receiver {
                         sink.write(&record);
-                        sink.written();
+                        *count(&WRITTEN) += 1;
+                        WROTE.notify_all();
                     }
                 })
                 .ok()
@@ -146,7 +159,6 @@ fn delivery() -> Option<&'static Sender<Delivery>> {
 
 const RETRY: &str = "retry";
 const CANCELLED: &str = "cancelled";
-const REDACTED: &str = "redacted";
 
 impl Sink {
     /// Take ownership of the context of `raw`. Null gives no sink.
@@ -155,13 +167,8 @@ impl Sink {
     /// `raw` must be null or point to a valid sink whose context is not owned
     /// by anyone else.
     pub(crate) unsafe fn take(raw: *const OdLogSink) -> Option<Self> {
-        raw.as_ref().map(|raw| {
-            Sink(Arc::new(OwnedSink {
-                raw: std::ptr::read(raw),
-                pending: Mutex::new(0),
-                written: Condvar::new(),
-            }))
-        })
+        raw.as_ref()
+            .map(|raw| Sink(Arc::new(OwnedSink(std::ptr::read(raw)))))
     }
 
     fn current() -> Option<Self> {
@@ -169,45 +176,23 @@ impl Sink {
     }
 
     fn raw(&self) -> &OdLogSink {
-        &self.0.raw
+        &self.0 .0
     }
 
-    fn pending(&self) -> std::sync::MutexGuard<'_, usize> {
-        self.0
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn redacted(&self) -> &str {
+        let text = self.raw().redacted;
+        let bytes = unsafe { std::slice::from_raw_parts(text.data.cast::<u8>(), text.len) };
+        std::str::from_utf8(bytes).unwrap_or_default()
     }
 
     fn send(self, record: Record) {
         let Some(sender) = delivery() else {
             return;
         };
-        *self.pending() += 1;
-        if let Err(mpsc::SendError(unsent)) = sender.send(Delivery { sink: self, record }) {
-            unsent.sink.written();
+        let mut sent = count(&SENT);
+        if sender.send(Delivery { sink: self, record }).is_ok() {
+            *sent += 1;
         }
-    }
-
-    fn written(&self) {
-        let mut pending = self.pending();
-        *pending -= 1;
-        if *pending == 0 {
-            self.0.written.notify_all();
-        }
-    }
-
-    /// Wait until the delivery thread has written every entry sent so far.
-    fn wait_written(&self) {
-        if ON_DELIVERY_THREAD.get() {
-            return;
-        }
-        let pending = self.pending();
-        let _written = self
-            .0
-            .written
-            .wait_while(pending, |pending| *pending > 0)
-            .unwrap_or_else(PoisonError::into_inner);
     }
 
     fn write(&self, record: &Record) {
@@ -228,6 +213,7 @@ impl Sink {
                 unsafe { (raw.write_http)(raw.context, &entry) }
             }
             Record::Retry {
+                scheme,
                 operation,
                 attempt,
                 retry_after_ms,
@@ -235,6 +221,7 @@ impl Sink {
             } => {
                 let event = OdLogEvent {
                     event: RETRY.into(),
+                    scheme: (*scheme).into(),
                     operation: (*operation).into(),
                     attempt: *attempt,
                     retry_after_ms: *retry_after_ms,
@@ -245,7 +232,7 @@ impl Sink {
         }
     }
 
-    pub(crate) fn retry(event: &RetryEvent<'_>, operation: &'static str) {
+    pub(crate) fn retry(event: &RetryEvent<'_>, scheme: &'static str, operation: &'static str) {
         let Some(sink) = Self::current() else {
             return;
         };
@@ -253,6 +240,7 @@ impl Sink {
             return;
         }
         sink.send(Record::Retry {
+            scheme,
             operation,
             attempt: event.attempt,
             retry_after_ms: u64::try_from(event.retry_after.as_millis()).unwrap_or(u64::MAX),
@@ -267,7 +255,7 @@ pub(crate) fn block_on<F: Future>(sink: Option<&Sink>, fut: F) -> F::Output {
     match sink {
         Some(sink) => {
             let output = crate::runtime::block_on(CURRENT.scope(sink.clone(), fut));
-            sink.wait_written();
+            wait_for_sent();
             output
         }
         None => crate::runtime::block_on(fut),
@@ -379,12 +367,13 @@ impl Attempt {
             .map_or(0, |since| {
                 i64::try_from(since.as_micros()).unwrap_or(i64::MAX)
             });
+        let url = redacted_url(request.uri(), sink.redacted());
         Attempt {
             sink: Some(sink),
             started: Instant::now(),
             entry: HttpEntry {
                 method: request.method().clone(),
-                url: redacted_url(request.uri()),
+                url,
                 request_headers: header_names(request.headers()),
                 request_body_length: request.body().len() as u64,
                 start_us,
@@ -465,7 +454,7 @@ impl Drop for LoggedBody {
 
 /// The URL without userinfo and with `?redacted` for any query, which can
 /// hold a SAS signature or a presigned signature.
-fn redacted_url(uri: &Uri) -> String {
+fn redacted_url(uri: &Uri, redacted: &str) -> String {
     let mut url = String::new();
     if let Some(scheme) = uri.scheme_str() {
         url.push_str(scheme);
@@ -473,7 +462,7 @@ fn redacted_url(uri: &Uri) -> String {
     }
     if let Some(authority) = uri.authority() {
         if authority.as_str().contains('@') {
-            url.push_str(REDACTED);
+            url.push_str(redacted);
             url.push('@');
         }
         url.push_str(authority.host());
@@ -485,7 +474,7 @@ fn redacted_url(uri: &Uri) -> String {
     url.push_str(uri.path());
     if uri.query().is_some() {
         url.push('?');
-        url.push_str(REDACTED);
+        url.push_str(redacted);
     }
     url
 }
@@ -518,6 +507,7 @@ pub(crate) mod recording {
     #[derive(Clone, Debug, PartialEq)]
     pub(crate) struct EventRecord {
         pub(crate) event: String,
+        pub(crate) scheme: String,
         pub(crate) operation: String,
         pub(crate) attempt: u32,
         pub(crate) retry_after_ms: u64,
@@ -571,6 +561,7 @@ pub(crate) mod recording {
         let event = &*event;
         records.events.lock().unwrap().push(EventRecord {
             event: text(event.event),
+            scheme: text(event.scheme),
             operation: text(event.operation),
             attempt: event.attempt,
             retry_after_ms: event.retry_after_ms,
@@ -588,6 +579,7 @@ pub(crate) mod recording {
             context: Arc::into_raw(records.clone()).cast_mut().cast(),
             http: u8::from(http),
             events: u8::from(events),
+            redacted: "<redacted>".into(),
             write_http,
             write_event,
             release,
@@ -611,29 +603,34 @@ mod tests {
 
     #[test]
     fn a_url_keeps_its_host_port_and_path() {
-        let url = redacted_url(&uri("https://bucket.s3.amazonaws.com:8443/a/b.parquet"));
+        let url = redacted_url(
+            &uri("https://bucket.s3.amazonaws.com:8443/a/b.parquet"),
+            "redacted",
+        );
         assert_eq!(url, "https://bucket.s3.amazonaws.com:8443/a/b.parquet");
     }
 
     #[test]
     fn a_url_loses_its_userinfo() {
-        let url = redacted_url(&uri("https://user:secret@example.com/a"));
+        let url = redacted_url(&uri("https://user:secret@example.com/a"), "redacted");
         assert_eq!(url, "https://redacted@example.com/a");
     }
 
     #[test]
     fn a_sas_signature_is_redacted() {
-        let url = redacted_url(&uri(
-            "https://acct.blob.core.windows.net/c/a?sv=2022-11-02&sig=c2VjcmV0",
-        ));
+        let url = redacted_url(
+            &uri("https://acct.blob.core.windows.net/c/a?sv=2022-11-02&sig=c2VjcmV0"),
+            "redacted",
+        );
         assert_eq!(url, "https://acct.blob.core.windows.net/c/a?redacted");
     }
 
     #[test]
     fn a_presigned_signature_is_redacted() {
-        let url = redacted_url(&uri(
-            "http://localhost:9000/b/a?X-Amz-Credential=key&X-Amz-Signature=deadbeef",
-        ));
+        let url = redacted_url(
+            &uri("http://localhost:9000/b/a?X-Amz-Credential=key&X-Amz-Signature=deadbeef"),
+            "redacted",
+        );
         assert_eq!(url, "http://localhost:9000/b/a?redacted");
     }
 
@@ -755,6 +752,12 @@ mod tests {
     }
 
     #[test]
+    fn a_status_without_a_phrase_has_no_reason() {
+        let fixed = body(520, &[LENGTH_5], &["hello"]);
+        assert_eq!(reason_after(Method::GET, fixed, 1), "");
+    }
+
+    #[test]
     fn a_failed_body_gives_its_error_kind() {
         let fixed = Fixed {
             status: 200,
@@ -814,6 +817,7 @@ mod tests {
 
     fn retry_record() -> Record {
         Record::Retry {
+            scheme: "s3",
             operation: "stat",
             attempt: 1,
             retry_after_ms: 0,
@@ -836,6 +840,7 @@ mod tests {
             context: std::ptr::null_mut(),
             http: 0,
             events: 1,
+            redacted: "redacted".into(),
             write_http: ignore_http,
             write_event: write_with_a_call,
             release: release_nothing,
@@ -849,6 +854,32 @@ mod tests {
         finished
             .recv_timeout(Duration::from_secs(5))
             .expect("the delivery thread waited for itself");
+    }
+
+    static SLOW_WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    unsafe extern "C" fn write_slowly(_: *mut c_void, _: *const OdLogEvent) {
+        std::thread::sleep(Duration::from_millis(100));
+        SLOW_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_call_waits_for_entries_that_an_earlier_call_sent() {
+        let raw = OdLogSink {
+            context: std::ptr::null_mut(),
+            http: 0,
+            events: 1,
+            redacted: "redacted".into(),
+            write_http: ignore_http,
+            write_event: write_slowly,
+            release: release_nothing,
+        };
+        let earlier = unsafe { Sink::take(&raw) }.unwrap();
+        // A background task of the earlier call sends after that call returned.
+        earlier.send(retry_record());
+        let (later, _records) = recording::sink(true, true);
+        block_on(Some(&later), async {});
+        assert_eq!(SLOW_WRITES.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]

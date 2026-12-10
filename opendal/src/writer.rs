@@ -43,8 +43,8 @@ impl OdWriter {
         }
     }
 
-    fn abort_after_failure(&mut self, primary: &opendal::Error) -> String {
-        match block_on(None, self.writer.abort()) {
+    fn abort_after_failure(&mut self, sink: Option<&Sink>, primary: &opendal::Error) -> String {
+        match block_on(sink, self.writer.abort()) {
             Ok(()) => {
                 self.state = WriterState::Aborted;
                 primary.to_string()
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn od_writer_write(
             }
             Err(e) => {
                 let code = crate::error::opendal_error_code(&e);
-                let message = writer.abort_after_failure(&e);
+                let message = writer.abort_after_failure(sink.as_ref(), &e);
                 set_error(err, code, message);
                 -1
             }
@@ -215,7 +215,7 @@ pub unsafe extern "C" fn od_writer_close(
             }
             Err(e) => {
                 let code = crate::error::opendal_error_code(&e);
-                let message = writer.abort_after_failure(&e);
+                let message = writer.abort_after_failure(sink.as_ref(), &e);
                 set_error(err, code, message);
                 -1
             }
@@ -268,4 +268,83 @@ pub unsafe extern "C" fn od_writer_abort(
 #[no_mangle]
 pub unsafe extern "C" fn od_writer_free(writer: *mut OdWriter) {
     free_handle(writer);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::IntoFuture;
+    use std::time::Duration;
+
+    use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext, Operator};
+
+    use super::{OdWriter, WriterState};
+    use crate::logging::{block_on, recording};
+
+    /// Starts a multipart upload, fails each part and accepts the abort.
+    struct FailedParts;
+
+    impl HttpTransport for FailedParts {
+        async fn fetch(
+            &self,
+            request: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            let query = request.uri().query().unwrap_or_default();
+            let (status, body) = match *request.method() {
+                http::Method::POST if query.contains("uploads") => (
+                    200,
+                    "<InitiateMultipartUploadResult><UploadId>id</UploadId></InitiateMultipartUploadResult>",
+                ),
+                http::Method::DELETE => (204, ""),
+                _ => (500, ""),
+            };
+            let body = Buffer::from(body);
+            Ok(http::Response::builder()
+                .status(status)
+                .header(http::header::CONTENT_LENGTH, body.len())
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(body.clone())]),
+                    Some(body.len() as u64),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[test]
+    fn the_abort_after_a_failed_part_writes_an_entry() {
+        let s3 = opendal::services::S3::default()
+            .bucket("bucket")
+            .region("us-east-1")
+            .access_key_id("key")
+            .secret_access_key("secret");
+        let context =
+            OperationContext::new().with_http_transport(HttpTransporter::new(FailedParts));
+        crate::tests::init();
+        let op = Operator::new(s3)
+            .unwrap()
+            .with_context(context)
+            .layer(crate::logging::HttpLogLayer);
+        let chunk = 5 * 1024 * 1024;
+        let writer = block_on(None, op.writer_with("a.csv").chunk(chunk).into_future()).unwrap();
+        let mut writer = OdWriter {
+            writer,
+            state: WriterState::Open,
+        };
+        let (sink, records) = recording::sink(true, false);
+        let written = block_on(Some(&sink), async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                writer.writer.write(vec![0u8; chunk + 1]).await?;
+                writer.writer.close().await.map(|_| ())
+            })
+            .await
+            .expect("the write must end")
+        });
+        let error = written.expect_err("each part fails");
+        writer.abort_after_failure(Some(&sink), &error);
+        let methods: Vec<String> = records
+            .http()
+            .into_iter()
+            .map(|entry| entry.method)
+            .collect();
+        assert!(methods.contains(&"DELETE".to_string()), "{methods:?}");
+    }
 }

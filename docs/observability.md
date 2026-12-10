@@ -221,14 +221,14 @@ fill writes no entries.
 
 An `HTTP` entry has these values:
 
-| Field                                        | Value                                                                                                                                                        |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `request.type`                               | The HTTP method, such as `GET` or `PUT`                                                                                                                      |
-| `request.url`                                | The URL that the extension sent, without user information. A query string becomes `?redacted`                                                                |
-| `request.headers`, `response.headers`        | The header names. Each value is `redacted`                                                                                                                   |
-| `request.duration_ms`, `request.duration_us` | From the start of the request until the last byte of its response, or until it fails or stops                                                                |
-| `response.status`                            | The status code, or `NULL` when no response arrived                                                                                                          |
-| `response.reason`                            | The status phrase, such as `OK`; `cancelled` when the extension stops the request before its response ends; else the kind of the error, such as `Unexpected` |
+| Field                                        | Value                                                                                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `request.type`                               | The HTTP method, such as `GET` or `PUT`                                                                                                                                                          |
+| `request.url`                                | The URL that the extension sent, without user information. A query string becomes `?redacted`                                                                                                    |
+| `request.headers`, `response.headers`        | The header names. Each value is `redacted`                                                                                                                                                       |
+| `request.duration_ms`, `request.duration_us` | From the start of the request until the last byte of its response, or until it fails or stops                                                                                                    |
+| `response.status`                            | The status code, or `NULL` when no response arrived                                                                                                                                              |
+| `response.reason`                            | The status phrase, such as `OK`, or `NULL` for a status without one; `cancelled` when the extension stops the request before its response ends; else the kind of the error, such as `Unexpected` |
 
 The duration of an entry does not include the wait for a
 [`concurrent_limit`](configuration.md#io_config) slot. It ends with the last
@@ -244,10 +244,19 @@ The extension always redacts, whatever the value of `redact_http_logs`.
 `response.reason` never contains the text of an error, because that text can
 contain a URL or a header.
 
-Only operations in a query write entries. DuckDB writes its own log file
-outside a query, so the writes of a log file on an `opendal` URL write no
-entries. Each read and write of an open file uses the query that opened the
-file, as DuckDB's `FileSystem` log does.
+An `OpenDAL` event has the `scheme` of the service that retried. Its `path` is
+the URL of the DuckDB call: the source of an `opendal_copy`, and `NULL` for a
+delete of several files in one request.
+
+Each read and write of an open file uses the query that opened the file, as
+DuckDB's `FileSystem` log does. Work outside a statement, such as the binding of
+a relation in a client API, writes entries without a `query_id`. DuckDB writes
+its own log file without logging, so the writes of a log file on an `opendal`
+URL write no entries.
+
+One thread writes the entries of all databases, and each call waits until its
+entries are written. A slow log storage, such as a log file on a remote URL,
+slows the logged calls of every database in the process.
 
 ## Examples
 

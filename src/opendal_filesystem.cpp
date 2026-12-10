@@ -537,7 +537,7 @@ static FileMetadata ToFileMetadata(const OdEntryMetadata &metadata) {
 	return ToFileMetadata(metadata.content_length, last_modified_ms, metadata.mode == OD_ENTRY_MODE_DIR, metadata.etag);
 }
 
-static bool ReadRows(OdTableCursor *cursor, OdError &err, const OpenDalLogTarget &log, const std::string &context,
+static bool ReadRows(OdTableCursor *cursor, OdError &err, const std::string &context,
                      const std::function<void(const OdEntryRow &row)> &on_row) {
 	if (!cursor) {
 		if (err.code == OdErrorCode::NotFound) {
@@ -550,7 +550,7 @@ static bool ReadRows(OdTableCursor *cursor, OdError &err, const OpenDalLogTarget
 	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor_guard(cursor, od_table_cursor_free);
 	while (true) {
 		OdEntryRow row = {};
-		auto next = od_table_cursor_next(cursor, &row, log.Sink().Pass(), &err);
+		auto next = od_table_cursor_next(cursor, &row, &err);
 		if (next < 0 && err.code == OdErrorCode::NotFound) {
 			ClearError(err);
 			return false;
@@ -622,7 +622,7 @@ unique_ptr<FileHandle> OpenDalFileSystem::OpenFileExtended(const OpenFileInfo &f
 		throw IOException("opendal: open: unrecognized URL: " + path);
 	}
 	auto *op = OperatorFor(scheme, auth, path, opener);
-	auto log = OpenDalLogTarget::For(opener, flags, scheme, path);
+	auto log = OpenDalLogTarget::For(opener, flags, path);
 
 	if (flags.OpenForWriting()) {
 		if (!flags.OverwriteExistingFile()) {
@@ -850,7 +850,7 @@ bool OpenDalFileSystem::FileExists(const string &filename, optional_ptr<FileOpen
 		return false;
 	}
 	OdOperator *op = OperatorFor(scheme, auth, filename, opener);
-	auto log = OpenDalLogTarget::For(opener, scheme, filename);
+	auto log = OpenDalLogTarget::For(opener, filename);
 	OdMetadata meta = {};
 	OdError err = {};
 	od_stat(op, rel.c_str(), &meta, log.Sink().Pass(), &err);
@@ -877,7 +877,7 @@ optional<FileMetadata> OpenDalFileSystem::GetStatsIfExists(const OpenFileInfo &f
 		return nullopt;
 	}
 	OdOperator *op = OperatorFor(scheme, auth, file.path, opener);
-	auto log = OpenDalLogTarget::For(opener, scheme, file.path);
+	auto log = OpenDalLogTarget::For(opener, file.path);
 	OdMetadata meta = {};
 	OdError err = {};
 	od_stat(op, rel.c_str(), &meta, log.Sink().Pass(), &err);
@@ -896,7 +896,7 @@ bool OpenDalFileSystem::DirectoryExists(const string &directory, optional_ptr<Fi
 		return false;
 	}
 	OdOperator *op = OperatorFor(scheme, auth, directory, opener);
-	auto log = OpenDalLogTarget::For(opener, scheme, directory);
+	auto log = OpenDalLogTarget::For(opener, directory);
 	OdError err = {};
 	int8_t exists = od_dir_exists(op, rel.c_str(), log.Sink().Pass(), &err);
 	ThrowIfError(err, "opendal: dir_exists: " + directory);
@@ -915,7 +915,7 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 		return false;
 	}
 	OdOperator *op = OperatorFor(scheme, auth, directory, opener.get());
-	auto log = OpenDalLogTarget::For(opener.get(), scheme, directory);
+	auto log = OpenDalLogTarget::For(opener.get(), directory);
 	// OpenDAL expects a trailing slash to list a directory's children.
 	std::string dir = rel;
 	if (dir.empty() || dir.back() != '/') {
@@ -923,7 +923,7 @@ bool OpenDalFileSystem::ListFilesExtended(const string &directory,
 	}
 
 	OdError err = {};
-	return ReadRows(od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, log.Sink().Pass(), &err), err, log,
+	return ReadRows(od_table_list_open(op, dir.c_str(), nullptr, OdListOptions {}, log.Sink().Pass(), &err), err,
 	                "opendal: list: " + directory, [&](const OdEntryRow &row) {
 		                std::string name = row.name;
 		                if (!name.empty() && name.back() == '/') {
@@ -971,9 +971,9 @@ vector<OpenFileInfo> OpenDalFileSystem::Glob(const string &path, FileOpener *ope
 	}
 
 	OdOperator *op = OperatorFor(scheme, auth, path, opener);
-	auto log = OpenDalLogTarget::For(opener, scheme, path);
+	auto log = OpenDalLogTarget::For(opener, path);
 	OdError err = {};
-	auto found = ReadRows(od_table_glob_open(op, pattern.c_str(), OdListOptions {}, log.Sink().Pass(), &err), err, log,
+	auto found = ReadRows(od_table_glob_open(op, pattern.c_str(), OdListOptions {}, log.Sink().Pass(), &err), err,
 	                      "opendal: glob: " + path, [&](const OdEntryRow &row) {
 		                      if (row.metadata.mode == OD_ENTRY_MODE_DIR) {
 			                      return;
@@ -1013,7 +1013,7 @@ void OpenDalFileSystem::CreateDirectory(const string &directory, optional_ptr<Fi
 		throw IOException("opendal: create_dir: unrecognized URL: " + directory);
 	}
 	auto *op = OperatorFor(scheme, auth, directory, opener);
-	auto log = OpenDalLogTarget::For(opener, scheme, directory);
+	auto log = OpenDalLogTarget::For(opener, directory);
 	OdError err = {};
 	if (od_create_dir(op, rel.c_str(), log.Sink().Pass(), &err) != 0) {
 		ThrowIfError(err, "opendal: create_dir: " + directory);
@@ -1027,7 +1027,7 @@ void OpenDalFileSystem::RemoveFile(const string &filename, optional_ptr<FileOpen
 		throw IOException("opendal: remove: unrecognized URL: " + filename);
 	}
 	auto *op = OperatorFor(scheme, auth, filename, opener);
-	auto log = OpenDalLogTarget::For(opener, scheme, filename);
+	auto log = OpenDalLogTarget::For(opener, filename);
 	OdError err = {};
 	if (od_remove(op, rel.c_str(), /*recursive=*/0, log.Sink().Pass(), &err) != 0) {
 		ThrowIfError(err, "opendal: remove: " + filename);
@@ -1041,7 +1041,7 @@ bool OpenDalFileSystem::TryRemoveFile(const string &filename, optional_ptr<FileO
 		return false;
 	}
 	auto *op = OperatorFor(scheme, auth, filename, opener);
-	auto log = OpenDalLogTarget::For(opener, scheme, filename);
+	auto log = OpenDalLogTarget::For(opener, filename);
 	OdError err = {};
 	if (od_remove(op, rel.c_str(), /*recursive=*/0, log.Sink().Pass(), &err) != 0) {
 		if (err.code == OdErrorCode::NotFound) {
@@ -1060,7 +1060,7 @@ bool OpenDalFileSystem::TryRemoveFile(const string &filename, optional_ptr<FileO
 // to one delete per file in that case.
 void OpenDalFileSystem::RemoveFiles(const vector<string> &filenames, optional_ptr<FileOpener> opener) {
 	struct Group {
-		OpenDalLogTarget log;
+		std::vector<std::string> urls;
 		std::vector<std::string> rels;
 	};
 	std::map<OdOperator *, Group> groups;
@@ -1070,9 +1070,7 @@ void OpenDalFileSystem::RemoveFiles(const vector<string> &filenames, optional_pt
 			throw IOException("opendal: remove: unrecognized URL: " + filename);
 		}
 		auto &group = groups[OperatorFor(scheme, auth, filename, opener)];
-		if (group.rels.empty()) {
-			group.log = OpenDalLogTarget::For(opener, scheme, filename);
-		}
+		group.urls.push_back(filename);
 		group.rels.push_back(std::move(rel));
 	}
 	for (auto &entry : groups) {
@@ -1082,15 +1080,19 @@ void OpenDalFileSystem::RemoveFiles(const vector<string> &filenames, optional_pt
 		for (auto &rel : group.rels) {
 			ptrs.push_back(rel.c_str());
 		}
+		// A batch delete names no single file.
+		auto batch_log = OpenDalLogTarget::For(opener, group.urls.size() == 1 ? group.urls[0] : std::string());
 		OdError err = {};
-		if (od_remove_many(entry.first, ptrs.data(), ptrs.size(), group.log.Sink().Pass(), &err) == 0) {
+		if (od_remove_many(entry.first, ptrs.data(), ptrs.size(), batch_log.Sink().Pass(), &err) == 0) {
 			ClearError(err);
 			continue;
 		}
 		ClearError(err);
-		for (auto &rel : group.rels) {
+		for (idx_t i = 0; i < group.rels.size(); i++) {
+			auto &rel = group.rels[i];
+			auto log = OpenDalLogTarget::For(opener, group.urls[i]);
 			OdError single = {};
-			if (od_remove(entry.first, rel.c_str(), /*recursive=*/0, group.log.Sink().Pass(), &single) != 0) {
+			if (od_remove(entry.first, rel.c_str(), /*recursive=*/0, log.Sink().Pass(), &single) != 0) {
 				ThrowIfError(single, "opendal: remove: " + rel);
 			}
 			ClearError(single);
@@ -1104,7 +1106,7 @@ void OpenDalFileSystem::RemoveDirectory(const string &directory, optional_ptr<Fi
 		throw IOException("opendal: remove_dir: unrecognized URL: " + directory);
 	}
 	auto *op = OperatorFor(scheme, auth, directory, opener);
-	auto log = OpenDalLogTarget::For(opener, scheme, directory);
+	auto log = OpenDalLogTarget::For(opener, directory);
 	// Recursive delete for a directory tree.
 	std::string dir = rel;
 	if (dir.empty() || dir.back() != '/') {
@@ -1127,7 +1129,7 @@ void OpenDalFileSystem::MoveFile(const string &source, const string &target, opt
 	}
 	auto *op = OperatorFor(s_scheme, s_auth, source, opener);
 	auto *target_op = OperatorFor(t_scheme, t_auth, target, opener);
-	auto log = OpenDalLogTarget::For(opener, s_scheme, source);
+	auto log = OpenDalLogTarget::For(opener, source);
 	if (op != target_op) {
 		throw IOException("opendal: move: cross-operator move is not supported: " + source + " -> " + target);
 	}

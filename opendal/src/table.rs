@@ -131,6 +131,8 @@ pub struct OdCopyCursor {
     same_op_copy: bool,
     plan: std::vec::IntoIter<(String, String, u64)>,
     current: Option<OwnedCopyRow>,
+    /// The log target of the call that opened the cursor.
+    sink: Option<Sink>,
 }
 
 struct OwnedRow {
@@ -165,6 +167,8 @@ pub struct OdTableCursor {
     source: CursorSource,
     self_path: Option<String>,
     current: Option<OwnedRow>,
+    /// The log target of the call that opened the cursor.
+    sink: Option<Sink>,
 }
 
 fn optional_cstr(value: *const c_char, name: &str) -> Result<Option<String>, String> {
@@ -357,6 +361,7 @@ pub unsafe extern "C" fn od_table_stat_open(
                     source: CursorSource::One(Box::new(Some((path.to_owned(), metadata)))),
                     self_path: None,
                     current: None,
+                    sink,
                 }))
             }
             Err(error) => {
@@ -433,6 +438,7 @@ unsafe fn list_open(
                     source: CursorSource::List(lister),
                     self_path: Some(normalize_path(path).trim_matches('/').to_owned()),
                     current: None,
+                    sink,
                 }))
             }
             Err(error) => {
@@ -503,11 +509,9 @@ pub unsafe extern "C" fn od_table_glob_open(
 pub unsafe extern "C" fn od_table_cursor_next(
     cursor: *mut OdTableCursor,
     out: *mut OdEntryRow,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i8 {
     ffi_guard!(err, -1, "od_table_cursor_next", {
-        let sink = Sink::take(sink);
         if cursor.is_null() || out.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null cursor or row output");
             return -1;
@@ -518,13 +522,15 @@ pub unsafe extern "C" fn od_table_cursor_next(
                 CursorSource::One(entry) => entry
                     .take()
                     .map(|(path, metadata)| OwnedRow::from_parts(path, metadata)),
-                CursorSource::List(lister) => match block_on(sink.as_ref(), lister.try_next()) {
-                    Ok(entry) => entry.map(OwnedRow::new),
-                    Err(error) => {
-                        set_opendal_error(err, &error);
-                        return -1;
+                CursorSource::List(lister) => {
+                    match block_on(cursor.sink.as_ref(), lister.try_next()) {
+                        Ok(entry) => entry.map(OwnedRow::new),
+                        Err(error) => {
+                            set_opendal_error(err, &error);
+                            return -1;
+                        }
                     }
-                },
+                }
             };
             let Some(row) = row else {
                 set_ok(err);
@@ -872,8 +878,8 @@ unsafe fn copy_one(
     source: &str,
     destination: &str,
     source_size: u64,
-    sink: Option<&Sink>,
 ) -> Result<(u64, Metadata), opendal::Error> {
+    let sink = cursor.sink.as_ref();
     let source_op = &*cursor.source_op;
     let destination_op = &*cursor.destination_op;
     let same_op_copy = cursor.same_op_copy;
@@ -1157,6 +1163,7 @@ pub unsafe extern "C" fn od_table_copy_open(
             same_op_copy,
             plan: pairs.into_iter(),
             current: None,
+            sink,
         }))
     })
 }
@@ -1172,11 +1179,9 @@ pub unsafe extern "C" fn od_table_copy_open(
 pub unsafe extern "C" fn od_copy_cursor_next(
     cursor: *mut OdCopyCursor,
     out: *mut OdCopyRow,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i8 {
     ffi_guard!(err, -1, "od_copy_cursor_next", {
-        let sink = Sink::take(sink);
         if cursor.is_null() || out.is_null() {
             set_error(
                 err,
@@ -1190,14 +1195,14 @@ pub unsafe extern "C" fn od_copy_cursor_next(
             set_ok(err);
             return 0;
         };
-        let (bytes_copied, metadata) =
-            match copy_one(cursor, &source_path, &dest_path, source_size, sink.as_ref()) {
-                Ok(result) => result,
-                Err(error) => {
-                    set_opendal_error(err, &error);
-                    return -1;
-                }
-            };
+        let (bytes_copied, metadata) = match copy_one(cursor, &source_path, &dest_path, source_size)
+        {
+            Ok(result) => result,
+            Err(error) => {
+                set_opendal_error(err, &error);
+                return -1;
+            }
+        };
         let source = match cstring(&source_path, "copy source") {
             Ok(source) => source,
             Err(message) => {

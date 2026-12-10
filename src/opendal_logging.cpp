@@ -39,28 +39,26 @@ static bool AcceptsEvents(Logger &logger) {
 	return logger.ShouldLog(OpenDalLogType::NAME, OpenDalLogType::LEVEL);
 }
 
-OpenDalLogTarget OpenDalLogTarget::For(ClientContext &context, const std::string &scheme, const std::string &path) {
+OpenDalLogTarget OpenDalLogTarget::For(ClientContext &context, const std::string &path) {
 	if (!AcceptsHttp(*context.logger) && !AcceptsEvents(*context.logger)) {
 		return {};
 	}
-	return {context.logger, context.db->weak_from_this(), scheme, path};
+	return {context.logger, context.db->weak_from_this(), path};
 }
 
-OpenDalLogTarget OpenDalLogTarget::For(optional_ptr<FileOpener> opener, const std::string &scheme,
-                                       const std::string &path) {
+OpenDalLogTarget OpenDalLogTarget::For(optional_ptr<FileOpener> opener, const std::string &path) {
 	auto context = FileOpener::TryGetClientContext(opener);
 	if (!context) {
 		return {};
 	}
-	return For(*context, scheme, path);
+	return For(*context, path);
 }
 
-OpenDalLogTarget OpenDalLogTarget::For(optional_ptr<FileOpener> opener, FileOpenFlags flags, const std::string &scheme,
-                                       const std::string &path) {
+OpenDalLogTarget OpenDalLogTarget::For(optional_ptr<FileOpener> opener, FileOpenFlags flags, const std::string &path) {
 	if (flags.DisableLogging()) {
 		return {};
 	}
-	return For(opener, scheme, path);
+	return For(opener, path);
 }
 
 OpenDalLogSink OpenDalLogTarget::Sink() const {
@@ -75,12 +73,15 @@ namespace {
 struct SinkContext {
 	shared_ptr<Logger> logger;
 	weak_ptr<DatabaseInstance> db;
-	std::string scheme;
 	std::string path;
 };
 
 string ToString(const OdStr &value) {
 	return string(value.data, value.len);
+}
+
+Value OptionalString(const string &value) {
+	return value.empty() ? Value() : Value(value);
 }
 
 //! Header names only: a header value can hold a credential.
@@ -123,7 +124,7 @@ string HttpMessage(const OdHttpLogEntry &entry) {
 	};
 	child_list_t<Value> response = {
 	    {"status", entry.status ? Value(StatusName(entry.status)) : Value()},
-	    {"reason", Value(ToString(entry.reason))},
+	    {"reason", OptionalString(ToString(entry.reason))},
 	    {"headers", HeaderNames(entry.response_headers)},
 	};
 	child_list_t<Value> message = {{"request", Value::STRUCT(request)}, {"response", Value::STRUCT(response)}};
@@ -132,12 +133,9 @@ string HttpMessage(const OdHttpLogEntry &entry) {
 
 string EventMessage(const SinkContext &context, const OdLogEvent &event) {
 	child_list_t<Value> message = {
-	    {"event", Value(ToString(event.event))},
-	    {"path", Value(context.path)},
-	    {"scheme", Value(context.scheme)},
-	    {"operation", Value(ToString(event.operation))},
-	    {"attempt", Value::UINTEGER(event.attempt)},
-	    {"retry_after_ms", Value::UBIGINT(event.retry_after_ms)},
+	    {"event", Value(ToString(event.event))},           {"path", OptionalString(context.path)},
+	    {"scheme", Value(ToString(event.scheme))},         {"operation", Value(ToString(event.operation))},
+	    {"attempt", Value::UINTEGER(event.attempt)},       {"retry_after_ms", Value::UBIGINT(event.retry_after_ms)},
 	    {"error_kind", Value(ToString(event.error_kind))},
 	};
 	return Value::STRUCT(message).ToString();
@@ -181,9 +179,10 @@ OpenDalLogSink::OpenDalLogSink(const OpenDalLogTarget &target) {
 	if (!http && !events) {
 		return;
 	}
-	raw.context = new SinkContext {target.logger, target.db, target.scheme, target.path};
+	raw.context = new SinkContext {target.logger, target.db, target.path};
 	raw.http = http;
 	raw.events = events;
+	raw.redacted = OdStr {HTTPLogType::REDACTED_VALUE, strlen(HTTPLogType::REDACTED_VALUE)};
 	raw.write_http = WriteHttp;
 	raw.write_event = WriteEvent;
 	raw.release = Release;

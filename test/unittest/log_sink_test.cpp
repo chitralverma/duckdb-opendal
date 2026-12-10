@@ -16,7 +16,7 @@ OdStr Text(const char *text) {
 
 //! A sink of `connection`'s query, as an FFI call takes it.
 OdLogSink TakeSink(Connection &connection) {
-	auto target = OpenDalLogTarget::For(*connection.context, "s3", "s3://bucket/a.parquet");
+	auto target = OpenDalLogTarget::For(*connection.context, "s3://bucket/a.parquet");
 	auto sink = target.Sink();
 	auto raw = sink.Pass();
 	REQUIRE(raw);
@@ -32,6 +32,7 @@ void WriteBoth(const OdLogSink &sink) {
 	sink.write_http(sink.context, &entry);
 	OdLogEvent event = {};
 	event.event = Text("retry");
+	event.scheme = Text("s3");
 	event.operation = Text("read");
 	event.attempt = 1;
 	event.error_kind = Text("Unexpected");
@@ -87,7 +88,7 @@ TEST_CASE("A logger that accepts neither log type gives no sink", "[opendal]") {
 	Connection connection(database);
 	REQUIRE_NO_FAIL(connection.Query("LOAD opendal"));
 	EnableLogging(connection, "FileSystem");
-	auto target = OpenDalLogTarget::For(*connection.context, "s3", "s3://bucket/a.parquet");
+	auto target = OpenDalLogTarget::For(*connection.context, "s3://bucket/a.parquet");
 	REQUIRE(!target.Sink().Pass());
 }
 
@@ -97,10 +98,10 @@ TEST_CASE("A file opened without logging gives no sink", "[opendal]") {
 	REQUIRE_NO_FAIL(connection.Query("LOAD opendal"));
 	EnableLogging(connection, "HTTP,OpenDAL");
 	auto &opener = *ClientData::Get(*connection.context).file_opener;
-	auto logged = OpenDalLogTarget::For(&opener, FileFlags::FILE_FLAGS_WRITE, "s3", "s3://bucket/log.csv");
+	auto logged = OpenDalLogTarget::For(&opener, FileFlags::FILE_FLAGS_WRITE, "s3://bucket/log.csv");
 	REQUIRE(logged.Sink().Pass());
 	auto log_file = OpenDalLogTarget::For(&opener, FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_DISABLE_LOGGING,
-	                                      "s3", "s3://bucket/log.csv");
+	                                      "s3://bucket/log.csv");
 	REQUIRE(!log_file.Sink().Pass());
 }
 
