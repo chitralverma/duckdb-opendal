@@ -1,6 +1,7 @@
 #pragma once
 
 #include "duckdb/common/file_open_flags.hpp"
+#include "duckdb/common/mutex.hpp"
 #include "duckdb/common/optional_ptr.hpp"
 #include "duckdb/common/shared_ptr.hpp"
 #include "duckdb/logging/log_type.hpp"
@@ -27,11 +28,18 @@ public:
 
 class OpenDalLogSink;
 
+//! Open while the logger of its database can write. A write holds the gate, so
+//! the log thread never holds the last reference to a database.
+struct OpenDalLogGate {
+	mutex lock;
+	bool open = true;
+};
+
 //! Where the entries of the FFI calls on one URL go. Empty without a client
 //! context, or when the logger accepts neither `HTTP` nor `OpenDAL`.
 struct OpenDalLogTarget {
 	shared_ptr<Logger> logger;
-	weak_ptr<DatabaseInstance> db;
+	shared_ptr<OpenDalLogGate> gate;
 	std::string path;
 
 	//! The logger of the opener's query.
@@ -40,7 +48,6 @@ struct OpenDalLogTarget {
 	static OpenDalLogTarget For(optional_ptr<FileOpener> opener, FileOpenFlags flags, const std::string &path);
 	static OpenDalLogTarget For(ClientContext &context, const std::string &path);
 
-	//! The sink of one FFI call.
 	OpenDalLogSink Sink() const;
 };
 

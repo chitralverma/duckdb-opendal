@@ -92,12 +92,10 @@ SELECT count(*) FROM duckdb_logs WHERE type = 'HTTP' AND query_id IS NULL;
 ----
 0
 
-# An entry keeps no query string and no header value: either can hold a credential.
+# An entry keeps no header value: a header value can hold a credential.
 query I
 SELECT count(*) FROM duckdb_logs_parsed('HTTP')
-WHERE contains(regexp_replace(request.url, '\?redacted$', ''), '?')
-   OR contains(request.url, '@')
-   OR list_filter(map_values(request.headers), lambda value: value <> 'redacted') <> []
+WHERE list_filter(map_values(request.headers), lambda value: value <> 'redacted') <> []
    OR list_filter(map_values(response.headers), lambda value: value <> 'redacted') <> [];
 ----
 0

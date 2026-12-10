@@ -207,10 +207,10 @@ SELECT query_id, path, operation, attempt, retry_after_ms, error_kind
 FROM duckdb_logs_parsed('OpenDAL') WHERE event = 'retry';
 ```
 
-| Log type  | Level   | One entry for                    | Fields                                                                            |
-| --------- | ------- | -------------------------------- | --------------------------------------------------------------------------------- |
-| `HTTP`    | `DEBUG` | Each HTTP request                | `request` and `response`, the same structs as the `HTTP` entries of `httpfs`      |
-| `OpenDAL` | `INFO`  | Each event. The event is `retry` | `event`, `path`, `scheme`, `operation`, `attempt`, `retry_after_ms`, `error_kind` |
+| Log type  | Level   | One entry for                    | Fields                                                                                                                                               |
+| --------- | ------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HTTP`    | `DEBUG` | Each HTTP request                | `request` and `response`, the structs of the `HTTP` entries of `httpfs`, with the [differences](coexistence.md#differences-from-duckdbs-filesystems) |
+| `OpenDAL` | `INFO`  | Each event. The event is `retry` | `event`, `path`, `scheme`, `operation`, `attempt`, `retry_after_ms`, `error_kind`                                                                    |
 
 Each retry, each [hedge](configuration.md#hedge_config) and each request that a
 [timeout](configuration.md#timeout_config) stops writes its own `HTTP` entry.
@@ -224,7 +224,7 @@ An `HTTP` entry has these values:
 | Field                                        | Value                                                                                                                                                                                            |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `request.type`                               | The HTTP method, such as `GET` or `PUT`                                                                                                                                                          |
-| `request.url`                                | The URL that the extension sent, without user information. A query string becomes `?redacted`                                                                                                    |
+| `request.url`                                | The URL that the extension sent. User information becomes `redacted@`, and a query string becomes `?redacted`                                                                                    |
 | `request.headers`, `response.headers`        | The header names. Each value is `redacted`                                                                                                                                                       |
 | `request.duration_ms`, `request.duration_us` | From the start of the request until the last byte of its response, or until it fails or stops                                                                                                    |
 | `response.status`                            | The status code, or `NULL` when no response arrived                                                                                                                                              |

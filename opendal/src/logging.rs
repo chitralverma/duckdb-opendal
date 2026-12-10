@@ -15,7 +15,9 @@ use http::header::{CONTENT_ENCODING, CONTENT_LENGTH};
 use http::{HeaderMap, Method, Request, Response, Uri};
 use opendal::layers::RetryEvent;
 use opendal::raw::{BoxedStaticFuture, Layer, Servicer};
-use opendal::{Buffer, Execute, HttpBody, HttpTransport, HttpTransporter, OperationContext};
+use opendal::{
+    Buffer, ErrorKind, Execute, HttpBody, HttpTransport, HttpTransporter, OperationContext,
+};
 
 /// A string that C++ copies during the callback. Not NUL-terminated.
 #[repr(C)]
@@ -339,7 +341,6 @@ impl HttpTransport for HttpLog {
     }
 }
 
-/// The owned data of one `HTTP` entry.
 #[derive(Default)]
 struct HttpEntry {
     method: Method,
@@ -428,13 +429,27 @@ impl Stream for LoggedBody {
         self.polled = true;
         let item = ready!(self.stream.poll_next_unpin(cx));
         match &item {
-            Some(Ok(buffer)) => self.received += buffer.len() as u64,
+            Some(Ok(buffer)) => {
+                self.received += buffer.len() as u64;
+                if self.expected == Some(self.received) {
+                    self.attempt = None;
+                }
+            }
             Some(Err(error)) => {
                 if let Some(mut attempt) = self.attempt.take() {
                     attempt.entry.reason = error.kind().into_static();
                 }
             }
-            None => self.attempt = None,
+            None => {
+                if let Some(mut attempt) = self.attempt.take() {
+                    if self
+                        .expected
+                        .is_some_and(|expected| expected != self.received)
+                    {
+                        attempt.entry.reason = ErrorKind::Unexpected.into_static();
+                    }
+                }
+            }
         }
         Poll::Ready(item)
     }
@@ -749,6 +764,33 @@ mod tests {
     fn an_unread_error_response_keeps_its_status_phrase() {
         let fixed = body(404, &[LENGTH_5], &["hello"]);
         assert_eq!(reason_after(Method::GET, fixed, 0), "Not Found");
+    }
+
+    #[test]
+    fn a_body_shorter_than_its_content_length_is_an_error() {
+        let fixed = body(200, &[LENGTH_5], &["hell"]);
+        assert_eq!(reason_after(Method::GET, fixed, 2), "Unexpected");
+    }
+
+    #[test]
+    fn the_duration_ends_with_the_last_byte() {
+        let (sink, records) = recording::sink(true, false);
+        let transport = HttpLog(HttpTransporter::new(body(200, &[LENGTH_5], &["hello"])));
+        block_on(Some(&sink), async move {
+            let request = Request::get("http://mock.invalid/a")
+                .body(Buffer::new())
+                .unwrap();
+            let mut body = transport.fetch(request).await.unwrap().into_body();
+            let _ = opendal::raw::oio::ReadStream::read(&mut body).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        });
+        let entries = records.http();
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0].duration_us < 150_000,
+            "{}",
+            entries[0].duration_us
+        );
     }
 
     #[test]

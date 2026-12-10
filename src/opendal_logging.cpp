@@ -8,6 +8,7 @@
 #include "duckdb/logging/logger.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
+#include "duckdb/storage/object_cache.hpp"
 
 namespace duckdb {
 
@@ -24,11 +25,35 @@ LogicalType OpenDalLogType::GetLogType() {
 	return LogicalType::STRUCT(children);
 }
 
+//! DuckDB resets its object cache before its log manager.
+class OpenDalLogState : public ObjectCacheEntry {
+public:
+	static constexpr const char *KEY = "opendal_log_state";
+
+	~OpenDalLogState() override {
+		lock_guard<mutex> guard(gate->lock);
+		gate->open = false;
+	}
+
+	static string ObjectType() {
+		return KEY;
+	}
+	string GetObjectType() override {
+		return ObjectType();
+	}
+	optional_idx GetEstimatedCacheMemory() const override {
+		return optional_idx();
+	}
+
+	shared_ptr<OpenDalLogGate> gate = make_shared_ptr<OpenDalLogGate>();
+};
+
 void OpenDalLogType::Register(DatabaseInstance &db) {
 	auto &log_manager = db.GetLogManager();
 	if (!log_manager.LookupLogType(NAME)) {
 		log_manager.RegisterLogType(make_uniq<OpenDalLogType>());
 	}
+	db.GetObjectCache().GetOrCreate<OpenDalLogState>(OpenDalLogState::KEY);
 }
 
 static bool AcceptsHttp(Logger &logger) {
@@ -43,7 +68,11 @@ OpenDalLogTarget OpenDalLogTarget::For(ClientContext &context, const std::string
 	if (!AcceptsHttp(*context.logger) && !AcceptsEvents(*context.logger)) {
 		return {};
 	}
-	return {context.logger, context.db->weak_from_this(), path};
+	auto state = ObjectCache::GetObjectCache(context).Get<OpenDalLogState>(OpenDalLogState::KEY);
+	if (!state) {
+		return {};
+	}
+	return {context.logger, state->gate, path};
 }
 
 OpenDalLogTarget OpenDalLogTarget::For(optional_ptr<FileOpener> opener, const std::string &path) {
@@ -69,12 +98,6 @@ OpenDalLogSink OpenDalLogTarget::Sink() const {
 }
 
 namespace {
-
-struct SinkContext {
-	shared_ptr<Logger> logger;
-	weak_ptr<DatabaseInstance> db;
-	std::string path;
-};
 
 string ToString(const OdStr &value) {
 	return string(value.data, value.len);
@@ -131,9 +154,9 @@ string HttpMessage(const OdHttpLogEntry &entry) {
 	return Value::STRUCT(message).ToString();
 }
 
-string EventMessage(const SinkContext &context, const OdLogEvent &event) {
+string EventMessage(const OpenDalLogTarget &target, const OdLogEvent &event) {
 	child_list_t<Value> message = {
-	    {"event", Value(ToString(event.event))},           {"path", OptionalString(context.path)},
+	    {"event", Value(ToString(event.event))},           {"path", OptionalString(target.path)},
 	    {"scheme", Value(ToString(event.scheme))},         {"operation", Value(ToString(event.operation))},
 	    {"attempt", Value::UINTEGER(event.attempt)},       {"retry_after_ms", Value::UBIGINT(event.retry_after_ms)},
 	    {"error_kind", Value(ToString(event.error_kind))},
@@ -141,34 +164,34 @@ string EventMessage(const SinkContext &context, const OdLogEvent &event) {
 	return Value::STRUCT(message).ToString();
 }
 
-//! Runs on any thread, also after the query and its database end. An exception
-//! must not reach Rust; `warnings_as_errors` turns a log warning into one.
+//! Runs on the log thread, also after the query and its database end. No
+//! exception, such as `std::bad_alloc`, may reach Rust.
 template <class WRITE>
-void WriteIfAlive(void *context, WRITE &&write) noexcept {
+void WriteIfOpen(void *context, WRITE &&write) noexcept {
 	try {
-		auto &sink = *static_cast<SinkContext *>(context);
-		auto db = sink.db.lock();
-		if (db) {
-			write(sink);
+		auto &target = *static_cast<OpenDalLogTarget *>(context);
+		lock_guard<mutex> guard(target.gate->lock);
+		if (target.gate->open) {
+			write(target);
 		}
 	} catch (...) {
 	}
 }
 
 void WriteHttp(void *context, const OdHttpLogEntry *entry) {
-	WriteIfAlive(context, [&](SinkContext &sink) {
-		sink.logger->WriteLog(HTTPLogType::NAME, HTTPLogType::LEVEL, HttpMessage(*entry));
+	WriteIfOpen(context, [&](OpenDalLogTarget &target) {
+		target.logger->WriteLog(HTTPLogType::NAME, HTTPLogType::LEVEL, HttpMessage(*entry));
 	});
 }
 
 void WriteEvent(void *context, const OdLogEvent *event) {
-	WriteIfAlive(context, [&](SinkContext &sink) {
-		sink.logger->WriteLog(OpenDalLogType::NAME, OpenDalLogType::LEVEL, EventMessage(sink, *event));
+	WriteIfOpen(context, [&](OpenDalLogTarget &target) {
+		target.logger->WriteLog(OpenDalLogType::NAME, OpenDalLogType::LEVEL, EventMessage(target, *event));
 	});
 }
 
 void Release(void *context) {
-	delete static_cast<SinkContext *>(context);
+	delete static_cast<OpenDalLogTarget *>(context);
 }
 
 } // namespace
@@ -179,7 +202,7 @@ OpenDalLogSink::OpenDalLogSink(const OpenDalLogTarget &target) {
 	if (!http && !events) {
 		return;
 	}
-	raw.context = new SinkContext {target.logger, target.db, target.path};
+	raw.context = new OpenDalLogTarget(target);
 	raw.http = http;
 	raw.events = events;
 	raw.redacted = OdStr {HTTPLogType::REDACTED_VALUE, strlen(HTTPLogType::REDACTED_VALUE)};

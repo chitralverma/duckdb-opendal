@@ -131,7 +131,6 @@ pub struct OdCopyCursor {
     same_op_copy: bool,
     plan: std::vec::IntoIter<(String, String, u64)>,
     current: Option<OwnedCopyRow>,
-    /// The log target of the call that opened the cursor.
     sink: Option<Sink>,
 }
 
@@ -167,7 +166,6 @@ pub struct OdTableCursor {
     source: CursorSource,
     self_path: Option<String>,
     current: Option<OwnedRow>,
-    /// The log target of the call that opened the cursor.
     sink: Option<Sink>,
 }
 

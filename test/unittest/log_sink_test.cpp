@@ -1,5 +1,9 @@
 #include "catch.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <thread>
+
 #include "duckdb.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/client_data.hpp"
@@ -65,22 +69,52 @@ TEST_CASE("A sink writes to the database of its query", "[opendal]") {
 	REQUIRE(Entries(connection) == 2);
 }
 
-TEST_CASE("A sink that outlives its database writes nothing", "[opendal]") {
-	OdLogSink sink;
+TEST_CASE("A sink of a closed database writes nothing to another database", "[opendal]") {
+	OpenDalLogTarget closed_target;
 	{
 		DuckDB closed(nullptr);
 		Connection connection(closed);
 		REQUIRE_NO_FAIL(connection.Query("LOAD opendal"));
 		EnableLogging(connection, "HTTP,OpenDAL");
-		sink = TakeSink(connection);
+		closed_target = OpenDalLogTarget::For(*connection.context, "s3://bucket/a.parquet");
+		REQUIRE(closed_target.gate->open);
 	}
+	REQUIRE(!closed_target.gate->open);
+
 	DuckDB other(nullptr);
 	Connection connection(other);
 	REQUIRE_NO_FAIL(connection.Query("LOAD opendal"));
 	EnableLogging(connection, "HTTP,OpenDAL");
-	WriteBoth(sink);
-	sink.release(sink.context);
+	// The logger of a live database behind a closed gate: a write would show here.
+	auto target = OpenDalLogTarget::For(*connection.context, "s3://bucket/a.parquet");
+	target.gate = closed_target.gate;
+	auto sink = target.Sink();
+	auto raw = *sink.Pass();
+	WriteBoth(raw);
+	raw.release(raw.context);
 	REQUIRE(Entries(connection) == 0);
+}
+
+TEST_CASE("Closing a database waits for a log write in flight", "[opendal]") {
+	OdLogSink sink;
+	std::thread writer;
+	std::atomic<bool> closed {false};
+	{
+		DuckDB database(nullptr);
+		Connection connection(database);
+		REQUIRE_NO_FAIL(connection.Query("LOAD opendal"));
+		EnableLogging(connection, "HTTP,OpenDAL");
+		sink = TakeSink(connection);
+		writer = std::thread([&]() {
+			for (idx_t i = 0; i < 1000 && !closed; i++) {
+				WriteBoth(sink);
+			}
+		});
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	closed = true;
+	writer.join();
+	sink.release(sink.context);
 }
 
 TEST_CASE("A logger that accepts neither log type gives no sink", "[opendal]") {
