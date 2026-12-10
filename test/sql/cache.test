@@ -38,8 +38,8 @@ CREATE MACRO incomplete_reads() AS (
       AND metric = 'http_connection_errors_total' AND operation = 'read'
 );
 
-# Reading the footer fetches the two 256 KiB chunks at the end of the object,
-# not the whole file. With 1 MiB chunks it fetches 788,813 bytes.
+# Reading the footer fetches the last two default 256 KiB chunks: 264,525 bytes.
+# With 1 MiB chunks it fetches 788,813 bytes.
 statement ok
 PRAGMA opendal_reset_metrics;
 

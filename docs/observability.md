@@ -190,16 +190,17 @@ A request without an operation, such as a request for credentials, has the
 operation `unknown`.
 
 The column `http_method` gives the method of each request, such as `GET`,
-`PUT`, `HEAD`, `POST`, `PATCH` or `DELETE`. A method that is not a standard
-HTTP or WebDAV method shows as `_OTHER`.
+`PUT`, `HEAD` or `POST`. The standard HTTP methods and the WebDAV methods
+`COPY`, `MKCOL`, `MOVE`, `PROPFIND` and `PROPPATCH` show by name. Other
+methods show as `_OTHER`.
 
 ## Examples
 
 ### Time and requests for each service and operation
 
 ```sql
-SELECT scheme, authority, metric, operation, service_operation, count,
-       round(sum, 3) AS seconds
+SELECT scheme, authority, metric, operation, service_operation, http_method,
+       count, round(sum, 3) AS seconds
 FROM opendal_metrics()
 WHERE metric IN ('operation_duration_seconds', 'http_request_duration_seconds')
 ORDER BY seconds DESC;

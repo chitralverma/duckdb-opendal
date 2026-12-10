@@ -65,9 +65,8 @@ SELECT count(*) FROM glob('{OPENDAL_BASE}/glob_requests/*/*.parquet');
 ----
 8
 
-# A `*` component lists each directory that can match: 9 requests. Where the
-# service lists keys in order from a given key, the glob first filters one
-# listing of the tree, which here takes 1 request. `azblob` and `gcs` walk.
+# A `*` component lists each directory that can match: 9 requests. On `s3`,
+# `minio` and `r2`, one page of the recursive listing holds this tree: 1 request.
 query II
 SELECT operation, requests = CASE WHEN '{OPENDAL_SERVICE}' IN ('azblob', 'gcs') THEN 9 ELSE 1 END
 FROM requests();
