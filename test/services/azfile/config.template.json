@@ -6,7 +6,8 @@
     { "env_name": "OPENDAL_BASE", "env_value": "azfile://${OPENDAL_AZFILE_HOST}/odfs" },
     { "env_name": "OPENDAL_AZFILE_HOST", "env_value": "${OPENDAL_AZFILE_HOST}" },
     { "env_name": "OPENDAL_AZFILE_SHARE_NAME", "env_value": "${OPENDAL_AZFILE_SHARE_NAME}" },
-    { "env_name": "OPENDAL_AZFILE_ACCOUNT_KEY", "env_value": "${OPENDAL_AZFILE_ACCOUNT_KEY}" }
+    { "env_name": "OPENDAL_AZFILE_ACCOUNT_KEY", "env_value": "${OPENDAL_AZFILE_ACCOUNT_KEY}" },
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "azfile://${OPENDAL_AZFILE_HOST}/external/ext_big.parquet" }
   ],
   "skip_tests": [
     {

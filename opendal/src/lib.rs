@@ -591,6 +591,42 @@ mod tests {
     }
 
     #[test]
+    fn recursive_remove_requires_delete_with_recursive() {
+        let op = build_operator("memory://", &[], &[])
+            .map_err(|(_, message)| message)
+            .unwrap();
+        let operator = unsafe { &mut *op };
+        let dir = CString::new("dir/").unwrap();
+        let file = CString::new("dir/a.txt").unwrap();
+        let mut err = OdError::ok();
+
+        crate::runtime::block_on(operator.op.write("dir/a.txt", "a")).unwrap();
+        assert_eq!(unsafe { od_remove(op, dir.as_ptr(), 1, &mut err) }, 0);
+        assert_eq!(unsafe { od_exists(op, file.as_ptr(), &mut err) }, 0);
+
+        crate::runtime::block_on(operator.op.write("dir/a.txt", "a")).unwrap();
+        operator.op = operator.op.clone().layer(
+            opendal::layers::CapabilityOverrideLayer::from_overrides("delete_with_recursive=false")
+                .unwrap(),
+        );
+        operator.cap = operator.op.info().capability();
+        assert_eq!(unsafe { od_remove(op, dir.as_ptr(), 1, &mut err) }, -1);
+        assert_eq!(err.code as i32, OdErrorCode::Unsupported as i32);
+        let message = unsafe { std::ffi::CStr::from_ptr(err.message) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { od_string_free(err.message) };
+        assert_eq!(
+            message,
+            "service 'memory' does not support delete_with_recursive"
+        );
+        let mut err = OdError::ok();
+        assert_eq!(unsafe { od_exists(op, file.as_ptr(), &mut err) }, 1);
+
+        unsafe { od_operator_free(op) };
+    }
+
+    #[test]
     fn memory_operator_with_config_sections() {
         // Build a memory operator with retry + timeout + concurrent-limit layers
         // and confirm it still reads/writes (layers are transparent to callers).

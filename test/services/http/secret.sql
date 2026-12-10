@@ -19,8 +19,7 @@ CREATE SECRET http_protected (
     }
 );
 
--- test/sql/cache.test and test/sql/metrics_requests.test read this object and
--- filter the metrics by this secret.
+-- `test/sql/cache.test` reads this object and filters the metrics by this secret.
 CREATE SECRET http_cached (
     TYPE http, SCOPE '{OPENDAL_CACHED_FILE}',
     cache_config MAP{'memory_size': '64 MiB'}

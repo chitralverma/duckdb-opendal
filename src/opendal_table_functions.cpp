@@ -549,21 +549,15 @@ static unique_ptr<FunctionData> MetricsBind(ClientContext &, TableFunctionBindIn
                                             vector<Identifier> &names) {
 	auto result = make_uniq<MetricsBindData>();
 	result->fs = input.info->Cast<OpenDalTableInfo>().fs;
-	names = {"scheme", "authority",   "secret_name", "metric", "kind", "operation", "service_operation",
-	         "error",  "status_code", "value",       "count",  "sum",  "buckets"};
-	types = {LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,
-	         LogicalType::VARCHAR,
-	         LogicalType::USMALLINT,
-	         LogicalType::BIGINT,
-	         LogicalType::UBIGINT,
-	         LogicalType::DOUBLE,
-	         LogicalType::LIST(MetricBucketType())};
+	names = {"scheme",      "authority", "secret_name", "metric", "kind",  "operation", "service_operation",
+	         "http_method", "error",     "status_code", "value",  "count", "sum",       "buckets"};
+	types = {LogicalType::VARCHAR, LogicalType::VARCHAR,
+	         LogicalType::VARCHAR, LogicalType::VARCHAR,
+	         LogicalType::VARCHAR, LogicalType::VARCHAR,
+	         LogicalType::VARCHAR, LogicalType::VARCHAR,
+	         LogicalType::VARCHAR, LogicalType::USMALLINT,
+	         LogicalType::BIGINT,  LogicalType::UBIGINT,
+	         LogicalType::DOUBLE,  LogicalType::LIST(MetricBucketType())};
 	return std::move(result);
 }
 
@@ -605,12 +599,13 @@ static void MetricsFunc(ClientContext &, TableFunctionInput &data, DataChunk &ou
 		output.data[4].Append(Value(row.kind));
 		output.data[5].Append(Value(row.operation));
 		output.data[6].Append(NullableString(row.service_operation));
-		output.data[7].Append(NullableString(row.error));
-		output.data[8].Append(row.status_code ? Value::USMALLINT(row.status_code) : Value(LogicalType::USMALLINT));
-		output.data[9].Append(histogram ? Value(LogicalType::BIGINT) : Value::BIGINT(row.value));
-		output.data[10].Append(histogram ? Value::UBIGINT(row.count) : Value(LogicalType::UBIGINT));
-		output.data[11].Append(histogram ? Value::DOUBLE(row.sum) : Value(LogicalType::DOUBLE));
-		output.data[12].Append(histogram ? Value::LIST(MetricBucketType(), std::move(buckets))
+		output.data[7].Append(NullableString(row.http_method));
+		output.data[8].Append(NullableString(row.error));
+		output.data[9].Append(row.status_code ? Value::USMALLINT(row.status_code) : Value(LogicalType::USMALLINT));
+		output.data[10].Append(histogram ? Value(LogicalType::BIGINT) : Value::BIGINT(row.value));
+		output.data[11].Append(histogram ? Value::UBIGINT(row.count) : Value(LogicalType::UBIGINT));
+		output.data[12].Append(histogram ? Value::DOUBLE(row.sum) : Value(LogicalType::DOUBLE));
+		output.data[13].Append(histogram ? Value::LIST(MetricBucketType(), std::move(buckets))
 		                                 : Value(LogicalType::LIST(MetricBucketType())));
 		count++;
 	}

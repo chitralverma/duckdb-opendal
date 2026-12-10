@@ -162,6 +162,10 @@ read `OPENDAL_CACHED_FILE` run. Its read, stat and capability tests go in
 own `external/` prefix and sets `OPENDAL_EXTERNAL_BASE`, which makes
 `external_read.test` run. `http` serves them from `public/` and `protected/`. Do not make fixtures for one service only.
 
+No step seeds a cloud tier. Its account must hold `ext_big.parquet` at
+`external/ext_big.parquet`, which its `OPENDAL_CACHED_FILE` names. Upload the
+file once with the service's own tools.
+
 ### Request counts
 
 Tests count the requests of a statement with

@@ -4,11 +4,11 @@ The extension counts what it does on each storage service: the operations that
 DuckDB asks for, the HTTP requests that it sends, and its retries. Read these
 counts with `opendal_metrics()`.
 
-| Level                                                           | Question it answers                   | Where to look                                                    |
-| --------------------------------------------------------------- | ------------------------------------- | ---------------------------------------------------------------- |
-| Service: `scheme`, `authority`, `secret_name`                   | What did this database send to it?    | `opendal_metrics()`                                              |
-| Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation` and `service_operation` |
-| File                                                            | Which files did DuckDB read or write? | DuckDB's `FileSystem` log: `CALL enable_logging('FileSystem')`   |
+| Level                                                           | Question it answers                   | Where to look                                                                   |
+| --------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------- |
+| Service: `scheme`, `authority`, `secret_name`                   | What did this database send to it?    | `opendal_metrics()`                                                             |
+| Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation`, `service_operation` and `http_method` |
+| File                                                            | Which files did DuckDB read or write? | DuckDB's `FileSystem` log: `CALL enable_logging('FileSystem')`                  |
 
 [Examples](#examples) shows common queries.
 
@@ -45,6 +45,7 @@ One row for each series. A series is one combination of the label columns
 | `kind`              | `VARCHAR`                            | The [kind](#metric-kinds) of the metric: `counter`, `gauge` or `histogram`            |
 | `operation`         | `VARCHAR`                            | The operation, such as `read`, `write`, `stat`, `list` or `delete`                    |
 | `service_operation` | `VARCHAR`                            | The request type of the service, such as `GetObject`, or `NULL`                       |
+| `http_method`       | `VARCHAR`                            | The method of an [HTTP request](#http-metrics), such as `GET`, or `NULL`              |
 | `error`             | `VARCHAR`                            | The error kind of an error or a retry, such as `NotFound` or `RateLimited`, or `NULL` |
 | `status_code`       | `USMALLINT`                          | The HTTP status of `http_status_errors_total`, or `NULL`                              |
 | `value`             | `BIGINT`                             | The value of a [counter](#counters) or a [gauge](#gauges)                             |
@@ -193,8 +194,8 @@ operation `unknown`.
 ### Time and requests for each service and operation
 
 ```sql
-SELECT scheme, authority, metric, operation, service_operation, count,
-       round(sum, 3) AS seconds
+SELECT scheme, authority, metric, operation, service_operation, http_method,
+       count, round(sum, 3) AS seconds
 FROM opendal_metrics()
 WHERE metric IN ('operation_duration_seconds', 'http_request_duration_seconds')
 ORDER BY seconds DESC;

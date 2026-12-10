@@ -41,6 +41,7 @@ struct SeriesKey {
     metric: &'static str,
     operation: &'static str,
     service_operation: Option<&'static str>,
+    http_method: Option<&'static str>,
     error: Option<&'static str>,
     status_code: Option<u16>,
 }
@@ -196,6 +197,7 @@ impl MetricsIntercept for Metrics {
             metric: name.strip_prefix(NAME_PREFIX).unwrap_or(name),
             operation: labels.operation,
             service_operation: labels.service_operation,
+            http_method: labels.http_method,
             error: labels.error.map(ErrorKind::into_static),
             status_code: labels.status_code.map(|code| code.as_u16()),
         };
@@ -209,6 +211,7 @@ impl Metrics {
             metric: RETRIES,
             operation: retry_operation(op),
             service_operation: None,
+            http_method: None,
             error: Some(error.into_static()),
             status_code: None,
         };
@@ -335,6 +338,8 @@ pub struct OdMetricRow {
     pub operation: *const c_char,
     /// Null when the request has no service operation.
     pub service_operation: *const c_char,
+    /// Null on an operation metric.
+    pub http_method: *const c_char,
     /// Null without an error.
     pub error: *const c_char,
     /// 0 without a status code.
@@ -361,6 +366,7 @@ struct OwnedRow {
     kind: &'static CStr,
     operation: CString,
     service_operation: Option<CString>,
+    http_method: Option<CString>,
     error: Option<CString>,
     status_code: u16,
     value: i64,
@@ -390,6 +396,7 @@ impl From<Row> for OwnedRow {
             kind,
             operation: c_string(row.key.operation),
             service_operation: row.key.service_operation.map(c_string),
+            http_method: row.key.http_method.map(c_string),
             error: row.key.error.map(c_string),
             status_code: row.key.status_code.unwrap_or(0),
             value,
@@ -487,6 +494,7 @@ pub unsafe extern "C" fn od_metrics_entry(
             kind: row.kind.as_ptr(),
             operation: row.operation.as_ptr(),
             service_operation: optional(&row.service_operation),
+            http_method: optional(&row.http_method),
             error: optional(&row.error),
             status_code: row.status_code,
             value: row.value,
@@ -582,12 +590,15 @@ mod tests {
         ] {
             metrics.observe(failed(error), MetricValue::OperationErrorsTotal);
         }
-        let status = MetricLabels {
+        let status = |http_method| MetricLabels {
             status_code: Some(StatusCode::SERVICE_UNAVAILABLE),
             service_operation: Some("HeadObject"),
+            http_method: Some(http_method),
             ..labels("stat")
         };
-        metrics.observe(status, MetricValue::HttpStatusErrorsTotal);
+        for http_method in ["HEAD", "GET"] {
+            metrics.observe(status(http_method), MetricValue::HttpStatusErrorsTotal);
+        }
         let other = store.metrics(&Labels {
             secret_name: Some("other".to_string()),
             ..Labels::default()
@@ -605,6 +616,7 @@ mod tests {
                     row.labels.secret_name,
                     row.key.metric,
                     row.key.service_operation,
+                    row.key.http_method,
                     row.key.error,
                     row.key.status_code,
                     row.value,
@@ -618,6 +630,16 @@ mod tests {
                     None,
                     "http_status_errors_total",
                     Some("HeadObject"),
+                    Some("GET"),
+                    None,
+                    Some(503),
+                    RowValue::Counter(1)
+                ),
+                (
+                    None,
+                    "http_status_errors_total",
+                    Some("HeadObject"),
+                    Some("HEAD"),
                     None,
                     Some(503),
                     RowValue::Counter(1)
@@ -625,6 +647,7 @@ mod tests {
                 (
                     None,
                     "operation_errors_total",
+                    None,
                     None,
                     Some("NotFound"),
                     None,
@@ -634,6 +657,7 @@ mod tests {
                     None,
                     "operation_errors_total",
                     None,
+                    None,
                     Some("RateLimited"),
                     None,
                     RowValue::Counter(1)
@@ -641,6 +665,7 @@ mod tests {
                 (
                     Some("other".to_string()),
                     "operation_errors_total",
+                    None,
                     None,
                     Some("NotFound"),
                     None,

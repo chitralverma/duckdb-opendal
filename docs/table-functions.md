@@ -162,7 +162,11 @@ the path ends at the last `/` before the first wildcard. The extension lists
 from there. Without `start_after`, `versions` or `deleted`, a pattern such as
 `year=*/month=11/*.parquet` lists only the directories that can match. On an
 object store, each of these directories costs one list request for each page of
-entries in it. On services that list recursively, such as `s3`, `gcs` and
+entries in it. On `s3`, `minio` and `r2`, such a pattern first reads one page
+of the listing of everything below the fixed part. If that page holds the whole
+listing, the glob costs one request. Otherwise the glob lists the directories
+after that page arrives, so it costs one request more, and on a large prefix it
+waits for that page. On services that list recursively, such as `s3`, `gcs` and
 `azblob`, a `**` component lists everything below it in one listing. This costs
 fewer requests on a tree of many small directories.
 
