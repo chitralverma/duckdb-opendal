@@ -264,7 +264,6 @@ pub(crate) fn block_on<F: Future>(sink: Option<&Sink>, fut: F) -> F::Output {
     }
 }
 
-/// Runs each task with the log target of the code that spawned it.
 pub(crate) struct SinkExecutor<E>(pub(crate) E);
 
 fn inherit_sink(task: BoxedStaticFuture<()>) -> BoxedStaticFuture<()> {
@@ -292,7 +291,6 @@ impl<E: Execute> Execute for SinkExecutor<E> {
     }
 }
 
-/// Writes one `HTTP` entry for each request that the service sends.
 #[derive(Debug)]
 pub(crate) struct HttpLogLayer;
 

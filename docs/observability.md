@@ -194,7 +194,8 @@ operation `unknown`.
 ## Logs
 
 The extension writes each HTTP request and each retry to DuckDB's log, with the
-`query_id` of the query that caused it:
+`query_id` of the query that caused it. Load the extension before you enable
+the `OpenDAL` log type: before that, DuckDB rejects it as an unknown log type.
 
 ```sql
 CALL enable_logging(['HTTP', 'OpenDAL']);
