@@ -189,9 +189,6 @@ and stops the other requests when a hedge wins. Each stopped request counts in
 A request without an operation, such as a request for credentials, has the
 operation `unknown`.
 
-The column `http_method` gives the method of each request, such as `GET`,
-`PUT`, `HEAD` or `POST`.
-
 ## Examples
 
 ### Time and requests for each service and operation
