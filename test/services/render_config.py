@@ -64,7 +64,7 @@ def render(service):
 
     missing = unset_placeholders(body)
     if missing and not is_template(path):
-        sys.exit(f"{service}: {', '.join(missing)} not set; run `make test-common-{service}`")
+        sys.exit(f"{service}: {', '.join(missing)} not set; `make test-common-{service}` sets an address for each port that the tier publishes")
     if missing:
         message = f"{service}: credentials not configured ({', '.join(missing)})"
         if os.environ.get("OPENDAL_REQUIRE_CLOUD_TIERS") == "1":
