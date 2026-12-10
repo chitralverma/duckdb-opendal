@@ -216,7 +216,8 @@ FROM duckdb_logs_parsed('OpenDAL') WHERE event = 'retry';
 Each retry, each [hedge](configuration.md#hedge_config) and each request that a
 [timeout](configuration.md#timeout_config) stops writes its own `HTTP` entry.
 The requests of a query include the work that it starts in the background: the
-parts of a multipart write, concurrent reads and deletes, and cache fills. A cache fill can end after its query. Its entries then still have
+parts of a multipart write, the directory listings of a glob, concurrent reads
+and deletes, and cache fills. A cache fill can end after its query. Its entries then still have
 the `query_id` of that query. When the database of that query is closed, the
 fill writes no entries.
 

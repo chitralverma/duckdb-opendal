@@ -824,6 +824,92 @@ mod tests {
         assert_eq!(fills, [206]);
     }
 
+    /// An S3 bucket with `glob/d0/x.parquet` to `glob/d7/x.parquet`. The first
+    /// page of a recursive listing is incomplete, so a glob walks the directories.
+    struct PagedBucket {
+        requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    const GLOB_DIRECTORIES: usize = 8;
+
+    impl HttpTransport for PagedBucket {
+        async fn fetch(
+            &self,
+            request: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            self.requests
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let query = request.uri().query().unwrap_or_default();
+            let param = |name: &str| {
+                query.split('&').find_map(|pair| {
+                    let (key, value) = pair.split_once('=')?;
+                    (key == name).then(|| {
+                        percent_encoding::percent_decode_str(value)
+                            .decode_utf8_lossy()
+                            .into_owned()
+                    })
+                })
+            };
+            let object = |key: String| {
+                format!(
+                    "<Contents><Key>{key}</Key><Size>1</Size>\
+                     <LastModified>2026-01-01T00:00:00.000Z</LastModified></Contents>"
+                )
+            };
+            let prefix = param("prefix").unwrap_or_default();
+            let body = match (param("delimiter").is_some(), prefix.as_str()) {
+                (false, _) => format!(
+                    "<IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>{}",
+                    object("glob/d0/x.parquet".into())
+                ),
+                (true, "glob/") => (0..GLOB_DIRECTORIES)
+                    .map(|i| format!("<CommonPrefixes><Prefix>glob/d{i}/</Prefix></CommonPrefixes>"))
+                    .collect(),
+                (true, directory) => {
+                    // The foreground waits on one directory while the walk lists its siblings.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    object(format!("{directory}x.parquet"))
+                }
+            };
+            let body = if body.contains("<IsTruncated>") {
+                body
+            } else {
+                format!("<IsTruncated>false</IsTruncated>{body}")
+            };
+            let body = format!("<ListBucketResult>{body}</ListBucketResult>");
+            Ok(ok(Buffer::from(body)))
+        }
+    }
+
+    #[test]
+    fn a_glob_listing_in_a_spawned_task_writes_to_the_sink_of_the_glob() {
+        crate::tests::init();
+        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let bucket = PagedBucket {
+            requests: requests.clone(),
+        };
+        let executor = opendal::Executor::with(crate::logging::SinkExecutor(
+            opendal_executor_tokio::TokioExecutor::default(),
+        ));
+        let context = OperationContext::from_parts(HttpTransporter::new(bucket), executor);
+        let config = parse(&[("retry.enabled", "false")]).unwrap();
+        let op = config.apply_layers(s3().with_context(context), metrics).op;
+        let (sink, records) = crate::logging::recording::sink(true, false);
+        let entries = crate::logging::block_on(Some(&sink), async {
+            let glob = opendal::options::ListOptions {
+                glob: Some("*/x.parquet".into()),
+                ..Default::default()
+            };
+            op.list_options("glob/", glob).await
+        })
+        .unwrap();
+        assert_eq!(entries.len(), GLOB_DIRECTORIES);
+        let sent = requests.load(std::sync::atomic::Ordering::SeqCst);
+        // The probe, the listing of `glob/`, and one listing for each directory.
+        assert_eq!(sent, 2 + GLOB_DIRECTORIES);
+        assert_eq!(records.http().len(), sent);
+    }
+
     #[test]
     fn an_entry_excludes_the_wait_for_a_slot() {
         let context =
