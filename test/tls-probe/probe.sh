@@ -10,7 +10,7 @@ capture=${2:-}
 here=$(cd "$(dirname "$0")" && pwd)
 
 if [ "$capture" = --capture ]; then
-  pcap="$(mktemp -d)/tls.pcap"
+  pcap="${PCAP:-$(mktemp -d)/tls.pcap}"
   sudo tcpdump -i any -U -s 0 -w "$pcap" 'tcp port 443' &
   tcpdump_pid=$!
   sleep 3

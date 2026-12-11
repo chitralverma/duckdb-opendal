@@ -48,7 +48,10 @@ def handshakes(pcap):
     for field in FIELDS:
         command += ["-e", field]
     streams = collections.OrderedDict()
-    for line in subprocess.run(command, check=True, capture_output=True, text=True).stdout.splitlines():
+    result = subprocess.run(command, check=False, capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.exit(f"tshark exited with {result.returncode}:\n{result.stderr}")
+    for line in result.stdout.splitlines():
         stream, types, sni, random, groups, selected = (line.split("\t") + [""] * len(FIELDS))[: len(FIELDS)]
         state = streams.setdefault(stream, {"sni": "", "hellos": 0, "offered": [], "hrr": [], "group": ""})
         types = types.split(",")

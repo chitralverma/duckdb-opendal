@@ -1,0 +1,33 @@
+# name: test/tls-probe/tls.test
+# description: Read one public object per cloud host over TLS (issue 107 experiment)
+# group: [tls-probe]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_TLS_PROBE
+
+# s3
+query I
+SELECT count(*) > 0 FROM read_parquet('https://ookla-open-data.s3.amazonaws.com/parquet/performance/type=mobile/year=2019/quarter=1/2019-01-01_performance_mobile_tiles.parquet');
+----
+true
+
+# gcs
+query I
+SELECT count(*) > 0 FROM read_parquet('https://storage.googleapis.com/cloud-samples-data/bigquery/us-states/us-states.parquet');
+----
+true
+
+# azblob
+query I
+SELECT count(*) > 0 FROM read_parquet('https://azureopendatastorage.blob.core.windows.net/nyctlc/yellow/puYear=2019/puMonth=1/part-00000-tid-8898858832658823408-a1de80bd-eed3-4d11-b9d4-fa74bfbd47bc-426339-126.c000.snappy.parquet');
+----
+true
+
+# cloudflare
+query I
+SELECT count(*) > 0 FROM read_parquet('https://blobs.duckdb.org/train_services.parquet');
+----
+true
