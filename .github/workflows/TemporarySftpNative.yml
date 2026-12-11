@@ -1,0 +1,188 @@
+# Temporary: runs the sftp suites on Windows and macOS against the OpenSSH server of
+# the runner. Delete this file after the run.
+name: Temporary sftp check on Windows and macOS
+
+on:
+  pull_request:
+
+jobs:
+  sftp:
+    name: sftp on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      GEN: ninja
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: 'recursive'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install build tools
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            choco install ninja -y --no-progress
+            command -v make || choco install make -y --no-progress
+          else
+            brew install ninja
+          fi
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: make release
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          if exist "C:\Program Files\Git\usr\bin\link.exe" move "C:\Program Files\Git\usr\bin\link.exe" "C:\Program Files\Git\usr\bin\link-git.exe"
+          make release
+
+      - name: Make the test fixtures
+        run: make fixtures
+
+      - name: Start the OpenSSH server (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euxo pipefail
+          sshd_dir=/private/tmp/odfs-sshd
+          root=/private/tmp/odfs-data
+          sudo sysadminctl -addUser odfs -password odfs-test-secret
+          id odfs
+          sudo createhomedir -c -u odfs || true
+          if dseditgroup -o read com.apple.access_ssh >/dev/null 2>&1; then
+            sudo dseditgroup -o edit -a odfs -t user com.apple.access_ssh
+          fi
+          mkdir -p "$sshd_dir"
+          chmod 755 "$sshd_dir"
+          ssh-keygen -q -t ed25519 -N '' -f "$sshd_dir/host_key"
+          install -m 644 test/services/sftp/client_key.pub "$sshd_dir/authorized_keys"
+          cat > "$sshd_dir/sshd_config" <<EOF
+          Port 2222
+          ListenAddress 127.0.0.1
+          HostKey $sshd_dir/host_key
+          PidFile $sshd_dir/sshd.pid
+          AuthorizedKeysFile $sshd_dir/authorized_keys
+          PasswordAuthentication yes
+          KbdInteractiveAuthentication no
+          UsePAM yes
+          StrictModes no
+          LogLevel VERBOSE
+          Subsystem sftp /usr/libexec/sftp-server
+          EOF
+          if sudo /usr/sbin/sshd -t -f "$sshd_dir/sshd_config" -o PerSourcePenalties=no; then
+            echo "PerSourcePenalties no" >> "$sshd_dir/sshd_config"
+          fi
+          sudo mkdir -p "$root/external"
+          sudo cp -R test/services/fixtures/. "$root/external/"
+          sudo chown -R odfs "$root"
+          sudo /usr/sbin/sshd -f "$sshd_dir/sshd_config" -E "$sshd_dir/sshd.log"
+          for _ in $(seq 30); do nc -z 127.0.0.1 2222 && break; sleep 1; done
+          nc -z 127.0.0.1 2222
+          ssh -V
+          {
+            echo "SFTP_PASSWORD=odfs-test-secret"
+            echo "SFTP_ROOT=$root"
+            echo "SFTP_LOG=$sshd_dir/sshd.log"
+          } >> "$GITHUB_ENV"
+
+      - name: Start the OpenSSH server (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+          }
+          Stop-Service sshd -ErrorAction SilentlyContinue
+          & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -A
+          # The password policy needs 3 character classes and no part of the user name.
+          $password = 'Sftp-Test-Secret-1'
+          net user odfs $password /add
+          $root = 'C:\odfs-data'
+          New-Item -ItemType Directory -Force "$root\external" | Out-Null
+          Copy-Item -Recurse -Force test\services\fixtures\* "$root\external\"
+          icacls $root /grant 'odfs:(OI)(CI)F'
+          $sshdDir = 'C:\odfs-sshd'
+          New-Item -ItemType Directory -Force $sshdDir | Out-Null
+          Copy-Item test\services\sftp\client_key.pub "$sshdDir\authorized_keys"
+          icacls "$sshdDir\authorized_keys" /inheritance:r /grant:r 'odfs:(R)' /grant:r 'SYSTEM:(F)' /grant:r 'Administrators:(F)'
+          @"
+          Port 2222
+          ListenAddress 127.0.0.1
+          AuthorizedKeysFile C:/odfs-sshd/authorized_keys
+          PasswordAuthentication yes
+          StrictModes no
+          SyslogFacility LOCAL0
+          LogLevel VERBOSE
+          Subsystem sftp C:/Windows/System32/OpenSSH/sftp-server.exe
+          "@ | Set-Content -Path "$env:ProgramData\ssh\sshd_config" -Encoding ascii
+          Start-Service sshd
+          $listening = $false
+          for ($i = 0; $i -lt 30 -and -not $listening; $i++) {
+            $listening = (Test-NetConnection 127.0.0.1 -Port 2222 -WarningAction SilentlyContinue).TcpTestSucceeded
+            if (-not $listening) { Start-Sleep -Seconds 1 }
+          }
+          if (-not $listening) { throw 'sshd is not listening on port 2222' }
+          & "$env:WINDIR\System32\OpenSSH\ssh.exe" -V
+          "SFTP_PASSWORD=$password" >> $env:GITHUB_ENV
+          "SFTP_ROOT=/C:/odfs-data" >> $env:GITHUB_ENV
+          "SFTP_LOG=C:/ProgramData/ssh/logs/sshd.log" >> $env:GITHUB_ENV
+
+      - name: Run the sftp suites
+        run: |
+          set -euo pipefail
+          py=python3
+          key=$PWD/test/services/sftp/client_key
+          if [ "$RUNNER_OS" = Windows ]; then
+            py=python
+            key=$(cygpath -w "$key")
+          fi
+          cfg=$(OPENDAL_TIER_ADDRESS=127.0.0.1:2222 $py test/services/render_config.py sftp)
+          $py - "$cfg" "$SFTP_PASSWORD" "$SFTP_ROOT" "$key" <<'EOF'
+          import json, sys
+          path, password, root, key = sys.argv[1:]
+          with open(path) as f:
+              cfg = json.load(f)
+          values = {"OPENDAL_SFTP_PASSWORD": password, "OPENDAL_SFTP_ROOT": root, "OPENDAL_SFTP_KEY": key}
+          for item in cfg["test_env"]:
+              item["env_value"] = values.get(item["env_name"], item["env_value"])
+          with open(path, "w") as f:
+              json.dump(cfg, f, indent=2)
+          EOF
+          cat "$cfg"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The service has no SSH agent on Windows, so it logs in with `~/.ssh/id_ed25519`.
+            profile=$(mktemp -d)
+            mkdir -p "$profile/.ssh"
+            cp test/services/sftp/client_key "$profile/.ssh/id_ed25519"
+            USERPROFILE=$(cygpath -w "$profile")
+            export USERPROFILE
+            run() { DUCKDB_TEST_CONFIG=$cfg ./build/release/test/unittest.exe --keep-home "$1"; }
+          else
+            run() { DUCKDB_TEST_CONFIG=$cfg sh test/services/sftp/client.sh ./build/release/test/unittest "$1"; }
+          fi
+          run 'test/sql/*'
+          run test/services/sftp/sftp.test
+
+      - name: Show the logins that the server accepted
+        if: always()
+        run: |
+          log=${SFTP_LOG:-}
+          [ -n "$log" ] || exit 0
+          sudo=; [ "$RUNNER_OS" = macOS ] && sudo=sudo
+          $sudo cat "$log" | grep -oE "Accepted [a-z]+ for [a-z]+|Failed [a-z]+ for [a-z]+|ED25519 SHA256:[A-Za-z0-9+/]+" | sort | uniq -c || true
+          echo "--- last 60 lines"
+          $sudo tail -n 60 "$log" || true
