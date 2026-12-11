@@ -31,6 +31,7 @@ default = [
   "services-http",
   "services-minio",
   "services-r2",
+  "services-sftp",
 ]
 services-azblob = ["opendal/services-azblob"]
 services-azdls = ["opendal/services-azdls"]
@@ -41,6 +42,7 @@ services-http = ["opendal/services-http"]
 services-minio = ["opendal/services-minio"]
 services-r2 = ["opendal/services-r2"]
 services-s3 = ["opendal/services-s3"]
+services-sftp = ["opendal/services-sftp"]
 
 [dependencies.opendal]
 default-features = false

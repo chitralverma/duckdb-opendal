@@ -191,7 +191,7 @@ alias `file`, and `memory`. All other services are remote.
 | `read.chunk_size`  | Size of each read request                             | Default `8 MiB` on remote services; local ones read each range in one request |
 | `write.concurrent` | Parallel parts per multipart write                    | Default `4` on remote services, `1` on local ones                             |
 | `write.chunk_size` | Size of each uploaded part                            | Services impose their own minimums                                            |
-| `concurrent_limit` | Maximum number of HTTP requests in flight at one time | No effect on local services                                                   |
+| `concurrent_limit` | Maximum number of HTTP requests in flight at one time | No effect on services that send no HTTP requests                              |
 
 Remote services default to concurrent, prefetching reads and concurrent
 multipart uploads, since each request costs a network round trip. Any value you

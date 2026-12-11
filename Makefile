@@ -42,8 +42,9 @@ test-common-%: ## Run the common suite and the service tests for a service (e.g.
 	  [ -n "$$cfg" ] || exit 0; \
 	  env_file=$(SERVICE_DIR)/client.env; \
 	  if [ -f "$$env_file" ]; then echo "set -a; . ./$$env_file; set +a"; set -a; . "./$$env_file"; set +a; fi; \
-	  run() { echo "DUCKDB_TEST_CONFIG=$$cfg $(UNITTEST_BIN) '$$1'"; \
-	          DUCKDB_TEST_CONFIG=$$cfg $(UNITTEST_BIN) "$$1"; }; \
+	  client=; if [ -f $(SERVICE_DIR)/client.sh ]; then client="sh $(SERVICE_DIR)/client.sh "; fi; \
+	  run() { echo "DUCKDB_TEST_CONFIG=$$cfg $$client$(UNITTEST_BIN) '$$1'"; \
+	          DUCKDB_TEST_CONFIG=$$cfg $$client$(UNITTEST_BIN) "$$1"; }; \
 	  run "test/sql/*" || exit $$?; \
 	  if [ -f $(SERVICE_DIR)/$*.test ]; then run "$(SERVICE_DIR)/$*.test" || exit $$?; fi
 

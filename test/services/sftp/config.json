@@ -1,0 +1,15 @@
+{
+  "description": "opendal common suite over sftp:// (OpenSSH server)",
+  "init_script": "test/services/sftp/secret.sql",
+  "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
+  "test_env": [
+    { "env_name": "OPENDAL_BASE", "env_value": "sftp://${OPENDAL_TIER_ADDRESS}/odfs" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "sftp" },
+    { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "sftp://${OPENDAL_TIER_ADDRESS}/external" },
+    { "env_name": "OPENDAL_SFTP_AUTHORITY", "env_value": "${OPENDAL_TIER_ADDRESS}" },
+    { "env_name": "OPENDAL_SFTP_USER", "env_value": "odfs" },
+    { "env_name": "OPENDAL_SFTP_PASSWORD", "env_value": "odfs-test-secret" },
+    { "env_name": "OPENDAL_SFTP_ROOT", "env_value": "/data" },
+    { "env_name": "OPENDAL_SFTP_KEY", "env_value": "test/services/sftp/client_key" }
+  ]
+}
