@@ -247,6 +247,7 @@ jobs:
       GEN: ninja
       CI_PLATFORM: windows
       CI_MATRIX_RUNNER: windows-11-arm
+      CARGO_TERM_PROGRESS_WHEN: never
     steps:
       - name: Checkout / Configure line endings
         shell: bash
@@ -286,6 +287,9 @@ jobs:
         shell: bash
         run: |
           for c in clang clang-cl cl; do echo "$c -> $(command -v $c || echo none)"; done
+      - name: Fetch Rust crates outside ninja
+        shell: bash
+        run: cargo fetch --locked --manifest-path opendal/Cargo.toml
       - name: Build
         run: python "$env:CI_TOOLS_PATH/scripts/ci_phase.py" build
       - name: Local tiers (fs, memory) and TLS reads
