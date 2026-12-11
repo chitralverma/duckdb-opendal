@@ -8,6 +8,11 @@ EXT_CONFIG=${PROJ_DIR}extension_config.cmake
 # source there (DUCKDB_SRCDIR is declared with ?= so this override wins).
 DUCKDB_SRCDIR := ./duckdb/
 
+# On the windows-11-arm runner image 20261207, ninja stops with `GetOverlappedResult` at the Cargo step (#110).
+ifeq ($(DUCKDB_PLATFORM),windows_arm64)
+GEN :=
+endif
+
 # Include the Makefile from extension-ci-tools. Its first target (`all: release`)
 # stays the default goal, so a bare `make` still builds the extension.
 include extension-ci-tools/makefiles/duckdb_extension.Makefile
