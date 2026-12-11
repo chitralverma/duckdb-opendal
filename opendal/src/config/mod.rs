@@ -4,6 +4,7 @@ use std::fmt::Display;
 
 use opendal::Operator;
 
+use crate::logging::HttpLogLayer;
 use crate::metrics::{Metrics, MetricsLayer};
 
 mod cache;
@@ -195,6 +196,8 @@ impl OperatorConfig {
             })
         };
         let metrics = self.metrics.active(true).map(|_| metrics());
+        // Innermost: an entry times the request without its wait for a slot.
+        op = op.layer(HttpLogLayer);
         // Hedge inside timeout: the deadline of an attempt covers its hedges.
         if let Some(config) = self.hedge.active(false) {
             let mut options = Options::default();
@@ -634,6 +637,302 @@ mod tests {
         assert_eq!(count, 2);
         // 200ms for the first request, then a 200ms wait and 200ms for the second.
         assert!(seconds >= 0.55, "{seconds}");
+    }
+
+    /// Answers each request with the next status, or never once the list ends.
+    struct Statuses(std::sync::Mutex<std::collections::VecDeque<u16>>);
+
+    impl Statuses {
+        fn context(statuses: &[u16]) -> OperationContext {
+            let statuses = Statuses(std::sync::Mutex::new(statuses.iter().copied().collect()));
+            OperationContext::new().with_http_transport(HttpTransporter::new(statuses))
+        }
+    }
+
+    impl HttpTransport for Statuses {
+        async fn fetch(
+            &self,
+            _: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            let next = self.0.lock().unwrap().pop_front();
+            let Some(status) = next else {
+                return futures::future::pending().await;
+            };
+            let mut response = ok(Buffer::new());
+            *response.status_mut() = http::StatusCode::from_u16(status).unwrap();
+            Ok(response)
+        }
+    }
+
+    fn logged_stat(
+        options: &[(&str, &str)],
+        statuses: &[u16],
+        store: &OdMetricsStore,
+    ) -> (
+        opendal::Result<opendal::Metadata>,
+        std::sync::Arc<crate::logging::recording::Records>,
+    ) {
+        crate::tests::init();
+        let http = opendal::services::Http::default().endpoint("http://mock.invalid");
+        let op = Operator::new(http)
+            .unwrap()
+            .with_context(Statuses::context(statuses));
+        let metrics = store.metrics(&Labels::default());
+        let op = parse(options).unwrap().apply_layers(op, || metrics).op;
+        let (sink, records) = crate::logging::recording::sink(true, true);
+        let result = crate::logging::block_on(Some(&sink), op.stat("a.parquet"));
+        (result, records)
+    }
+
+    const FAST_RETRY: [(&str, &str); 2] = [("retry.min_delay", "10ms"), ("retry.jitter", "false")];
+
+    #[test]
+    fn each_attempt_writes_an_entry_and_each_retry_an_event() {
+        let (result, records) = logged_stat(&FAST_RETRY, &[503, 200], &OdMetricsStore::default());
+        result.unwrap();
+        let entries: Vec<_> = records
+            .http()
+            .into_iter()
+            .map(|entry| (entry.method, entry.url, entry.status, entry.reason))
+            .collect();
+        let entry = |status, reason: &str| {
+            let url = "http://mock.invalid/a.parquet".to_string();
+            ("HEAD".to_string(), url, status, reason.to_string())
+        };
+        assert_eq!(
+            entries,
+            [entry(503, "Service Unavailable"), entry(200, "OK")]
+        );
+        let retry = crate::logging::recording::EventRecord {
+            event: "retry".into(),
+            scheme: "http".into(),
+            operation: "stat".into(),
+            attempt: 1,
+            retry_after_ms: 10,
+            error_kind: "Unexpected".into(),
+        };
+        assert_eq!(records.events(), [retry]);
+    }
+
+    #[test]
+    fn a_retry_writes_an_event_with_metrics_off() {
+        let options = [&FAST_RETRY[..], &[("metrics.enabled", "false")]].concat();
+        let store = OdMetricsStore::default();
+        let (result, records) = logged_stat(&options, &[503, 200], &store);
+        result.unwrap();
+        assert_eq!(records.events().len(), 1);
+        assert_eq!(store.total("operation_retries_total", "stat").0, 0);
+    }
+
+    #[test]
+    fn a_request_stopped_by_a_timeout_writes_a_cancelled_entry() {
+        let options = [
+            ("timeout.operation_timeout", "100ms"),
+            ("retry.enabled", "false"),
+        ];
+        let (result, records) = logged_stat(&options, &[], &OdMetricsStore::default());
+        result.expect_err("stat must time out");
+        let entries: Vec<_> = records
+            .http()
+            .into_iter()
+            .map(|entry| (entry.status, entry.reason))
+            .collect();
+        assert_eq!(entries, [(0, "cancelled".to_string())]);
+    }
+
+    #[test]
+    fn each_hedge_writes_an_entry() {
+        let options = [
+            ("hedge.stat_delay", "50ms"),
+            ("timeout.operation_timeout", "300ms"),
+            ("retry.enabled", "false"),
+        ];
+        let (result, records) = logged_stat(&options, &[], &OdMetricsStore::default());
+        result.expect_err("stat must time out");
+        assert_eq!(records.http().len(), 2);
+    }
+
+    /// Serves a 5-byte object. A ranged GET answers after 300ms.
+    struct SlowObject;
+
+    impl HttpTransport for SlowObject {
+        async fn fetch(
+            &self,
+            request: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            const OBJECT: &[u8] = b"hello";
+            let range = request.headers().get(http::header::RANGE).cloned();
+            let Some(range) = range else {
+                return Ok(http::Response::builder()
+                    .header(http::header::CONTENT_LENGTH, OBJECT.len())
+                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .unwrap());
+            };
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let (start, end) = range
+                .to_str()
+                .unwrap()
+                .trim_start_matches("bytes=")
+                .split_once('-')
+                .unwrap();
+            let start: usize = start.parse().unwrap();
+            let end = end
+                .parse::<usize>()
+                .map_or(OBJECT.len() - 1, |end| end.min(OBJECT.len() - 1));
+            let mut response = ok(Buffer::from(&OBJECT[start..=end]));
+            *response.status_mut() = http::StatusCode::PARTIAL_CONTENT;
+            let content_range = format!("bytes {start}-{end}/{}", OBJECT.len());
+            response
+                .headers_mut()
+                .insert(http::header::CONTENT_RANGE, content_range.parse().unwrap());
+            Ok(response)
+        }
+    }
+
+    #[test]
+    fn a_cache_fill_writes_to_the_sink_of_the_read_that_started_it() {
+        let executor = opendal::Executor::with(crate::logging::SinkExecutor(
+            opendal_executor_tokio::TokioExecutor::default(),
+        ));
+        let context = OperationContext::from_parts(HttpTransporter::new(SlowObject), executor);
+        let http = opendal::services::Http::default().endpoint("http://fill.invalid");
+        let config = parse(&[("cache.enabled", "true"), ("retry.enabled", "false")]).unwrap();
+        let applied =
+            config.apply_layers(Operator::new(http).unwrap().with_context(context), metrics);
+        assert!(applied.cache.is_some(), "{:?}", applied.warning);
+        let (sink, records) = crate::logging::recording::sink(true, false);
+        let read = crate::logging::block_on(Some(&sink), async {
+            tokio::time::timeout(Duration::from_millis(100), applied.op.read("fill.bin")).await
+        });
+        assert!(read.is_err(), "the read must stop before its fill ends");
+        drop(sink);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::sync::Arc::strong_count(&records) > 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            std::sync::Arc::strong_count(&records),
+            1,
+            "the fill kept the sink"
+        );
+        let fills: Vec<_> = records
+            .http()
+            .into_iter()
+            .filter(|entry| entry.method == "GET")
+            .map(|entry| entry.status)
+            .collect();
+        assert_eq!(fills, [206]);
+    }
+
+    /// An S3 bucket with `glob/d0/x.parquet` to `glob/d7/x.parquet`. The first
+    /// page of a recursive listing is incomplete, so a glob walks the directories.
+    struct PagedBucket {
+        requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    const GLOB_DIRECTORIES: usize = 8;
+
+    impl HttpTransport for PagedBucket {
+        async fn fetch(
+            &self,
+            request: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            self.requests
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let query = request.uri().query().unwrap_or_default();
+            let param = |name: &str| {
+                query.split('&').find_map(|pair| {
+                    let (key, value) = pair.split_once('=')?;
+                    (key == name).then(|| {
+                        percent_encoding::percent_decode_str(value)
+                            .decode_utf8_lossy()
+                            .into_owned()
+                    })
+                })
+            };
+            let object = |key: String| {
+                format!(
+                    "<Contents><Key>{key}</Key><Size>1</Size>\
+                     <LastModified>2026-01-01T00:00:00.000Z</LastModified></Contents>"
+                )
+            };
+            let prefix = param("prefix").unwrap_or_default();
+            let body = match (param("delimiter").is_some(), prefix.as_str()) {
+                (false, _) => format!(
+                    "<IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>{}",
+                    object("glob/d0/x.parquet".into())
+                ),
+                (true, "glob/") => (0..GLOB_DIRECTORIES)
+                    .map(|i| format!("<CommonPrefixes><Prefix>glob/d{i}/</Prefix></CommonPrefixes>"))
+                    .collect(),
+                (true, directory) => {
+                    // The foreground waits on one directory while the walk lists its siblings.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    object(format!("{directory}x.parquet"))
+                }
+            };
+            let body = if body.contains("<IsTruncated>") {
+                body
+            } else {
+                format!("<IsTruncated>false</IsTruncated>{body}")
+            };
+            let body = format!("<ListBucketResult>{body}</ListBucketResult>");
+            Ok(ok(Buffer::from(body)))
+        }
+    }
+
+    #[test]
+    fn a_glob_listing_in_a_spawned_task_writes_to_the_sink_of_the_glob() {
+        crate::tests::init();
+        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let bucket = PagedBucket {
+            requests: requests.clone(),
+        };
+        let executor = opendal::Executor::with(crate::logging::SinkExecutor(
+            opendal_executor_tokio::TokioExecutor::default(),
+        ));
+        let context = OperationContext::from_parts(HttpTransporter::new(bucket), executor);
+        let config = parse(&[("retry.enabled", "false")]).unwrap();
+        let op = config.apply_layers(s3().with_context(context), metrics).op;
+        let (sink, records) = crate::logging::recording::sink(true, false);
+        let entries = crate::logging::block_on(Some(&sink), async {
+            let glob = opendal::options::ListOptions {
+                glob: Some("*/x.parquet".into()),
+                ..Default::default()
+            };
+            op.list_options("glob/", glob).await
+        })
+        .unwrap();
+        assert_eq!(entries.len(), GLOB_DIRECTORIES);
+        let sent = requests.load(std::sync::atomic::Ordering::SeqCst);
+        // The probe, the listing of `glob/`, and one listing for each directory.
+        assert_eq!(sent, 2 + GLOB_DIRECTORIES);
+        assert_eq!(records.http().len(), sent);
+    }
+
+    #[test]
+    fn an_entry_excludes_the_wait_for_a_slot() {
+        let context =
+            OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
+        let http = opendal::services::Http::default().endpoint("http://slow.invalid");
+        let config = parse(&[("io.concurrent_limit", "1"), ("retry.enabled", "false")]).unwrap();
+        let op = config
+            .apply_layers(Operator::new(http).unwrap().with_context(context), metrics)
+            .op;
+        let (sink, records) = crate::logging::recording::sink(true, false);
+        let (first, second) = crate::logging::block_on(Some(&sink), async {
+            futures::join!(op.stat("a"), op.stat("b"))
+        });
+        first.unwrap();
+        second.unwrap();
+        let durations: Vec<i64> = records
+            .http()
+            .iter()
+            .map(|entry| entry.duration_us)
+            .collect();
+        assert_eq!(durations.len(), 2);
+        // Each request takes 200ms. The second also waits 200ms for the slot.
+        assert!(durations.iter().all(|&us| us < 350_000), "{durations:?}");
     }
 
     #[test]

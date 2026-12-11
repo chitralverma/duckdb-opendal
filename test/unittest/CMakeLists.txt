@@ -1,8 +1,8 @@
 include_directories(${CMAKE_SOURCE_DIR}/test/include)
 include_directories(${CMAKE_SOURCE_DIR}/third_party/catch)
 
-add_executable(unittest_opendal EXCLUDE_FROM_ALL main.cpp
-                                                 two_databases_test.cpp)
+add_executable(unittest_opendal EXCLUDE_FROM_ALL
+               main.cpp two_databases_test.cpp log_sink_test.cpp)
 
 set_target_properties(unittest_opendal PROPERTIES RUNTIME_OUTPUT_DIRECTORY
                                                   ${CMAKE_BINARY_DIR}/test)

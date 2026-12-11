@@ -2,13 +2,15 @@
 
 The extension counts what it does on each storage service: the operations that
 DuckDB asks for, the HTTP requests that it sends, and its retries. Read these
-counts with `opendal_metrics()`.
+counts with `opendal_metrics()`. Each request and each retry can also go to
+DuckDB's [log](#logs), with the query that caused it.
 
 | Level                                                           | Question it answers                   | Where to look                                                                   |
 | --------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------- |
 | Service: `scheme`, `authority`, `secret_name`                   | What did this database send to it?    | `opendal_metrics()`                                                             |
 | Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation`, `service_operation` and `http_method` |
 | File                                                            | Which files did DuckDB read or write? | DuckDB's `FileSystem` log: `CALL enable_logging('FileSystem')`                  |
+| Request and retry of a query                                    | Why does this query wait?             | DuckDB's [`HTTP` and `OpenDAL` logs](#logs)                                     |
 
 [Examples](#examples) shows common queries.
 
@@ -188,6 +190,75 @@ and stops the other requests when a hedge wins. Each stopped request counts in
 
 A request without an operation, such as a request for credentials, has the
 operation `unknown`.
+
+## Logs
+
+The extension writes each HTTP request and each retry to DuckDB's log, with the
+`query_id` of the query that caused it. Load the extension before you enable
+the `OpenDAL` log type: before that, DuckDB rejects it as an unknown log type.
+
+```sql
+CALL enable_logging(['HTTP', 'OpenDAL']);
+SELECT count(*) FROM read_parquet('s3://bucket/data/*.parquet');
+
+SELECT query_id, request.type, request.url, request.duration_ms, response.status, response.reason
+FROM duckdb_logs_parsed('HTTP');
+
+SELECT query_id, path, operation, attempt, retry_after_ms, error_kind
+FROM duckdb_logs_parsed('OpenDAL') WHERE event = 'retry';
+```
+
+| Log type  | Level   | One entry for                    | Fields                                                                                                                                               |
+| --------- | ------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HTTP`    | `DEBUG` | Each HTTP request                | `request` and `response`, the structs of the `HTTP` entries of `httpfs`, with the [differences](coexistence.md#differences-from-duckdbs-filesystems) |
+| `OpenDAL` | `INFO`  | Each event. The event is `retry` | `event`, `path`, `scheme`, `operation`, `attempt`, `retry_after_ms`, `error_kind`                                                                    |
+
+Each retry, each [hedge](configuration.md#hedge_config) and each request that a
+[timeout](configuration.md#timeout_config) stops writes its own `HTTP` entry.
+The requests of a query include the work that it starts in the background: the
+parts of a multipart write, the directory listings of a glob, concurrent reads
+and deletes, and cache fills. A cache fill can end after its query. Its entries then still have
+the `query_id` of that query. When the database of that query is closed, the
+fill writes no entries.
+
+An `HTTP` entry has these values:
+
+| Field                                        | Value                                                                                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `request.type`                               | The HTTP method, such as `GET` or `PUT`                                                                                                                                                          |
+| `request.url`                                | The URL that the extension sent. User information becomes `redacted@`, and a query string becomes `?redacted`                                                                                    |
+| `request.headers`, `response.headers`        | The header names. Each value is `redacted`                                                                                                                                                       |
+| `request.duration_ms`, `request.duration_us` | From the start of the request until the last byte of its response, or until it fails or stops                                                                                                    |
+| `response.status`                            | The status code, or `NULL` when no response arrived                                                                                                                                              |
+| `response.reason`                            | The status phrase, such as `OK`, or `NULL` for a status without one; `cancelled` when the extension stops the request before its response ends; else the kind of the error, such as `Unexpected` |
+
+The duration of an entry does not include the wait for a
+[`concurrent_limit`](configuration.md#io_config) slot. It ends with the last
+byte of the response. `http_request_duration_seconds` includes the wait and
+ends when the response starts.
+
+A response ends when its body delivers all the bytes of its `Content-Length`,
+or the end of its stream when the response has a `Content-Encoding`. An error
+response whose body is not read also ends. A body that DuckDB stops reading
+before its end gives `cancelled`.
+
+The extension always redacts, whatever the value of `redact_http_logs`.
+`response.reason` never contains the text of an error, because that text can
+contain a URL or a header.
+
+An `OpenDAL` event has the `scheme` of the service that retried. Its `path` is
+the URL of the DuckDB call: the source of an `opendal_copy`, and `NULL` for a
+delete of several files in one request.
+
+Each read and write of an open file uses the query that opened the file, as
+DuckDB's `FileSystem` log does. Work outside a statement, such as the binding of
+a relation in a client API, writes entries without a `query_id`. DuckDB writes
+its own log file without logging, so the writes of a log file on an `opendal`
+URL write no entries.
+
+One thread writes the entries of all databases, and each call waits until its
+entries are written. A slow log storage, such as a log file on a remote URL,
+slows the logged calls of every database in the process.
 
 ## Examples
 

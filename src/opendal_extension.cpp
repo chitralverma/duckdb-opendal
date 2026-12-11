@@ -1,6 +1,7 @@
 #define DUCKDB_EXTENSION_MAIN
 
 #include "opendal_extension.hpp"
+#include "opendal_logging.hpp"
 #include "duckdb.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/function/scalar_function.hpp"
@@ -103,6 +104,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	auto fs_uptr = make_uniq<OpenDalFileSystem>();
 	auto *fs_ptr = fs_uptr.get();
 	db.GetFileSystem().RegisterSubSystem(std::move(fs_uptr));
+	OpenDalLogType::Register(db);
 
 	// Scalar functions carry a FunctionDescription so duckdb_functions() can
 	// show a description, parameter names, and an example for each one.
