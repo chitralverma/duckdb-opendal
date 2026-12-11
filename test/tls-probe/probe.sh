@@ -27,7 +27,9 @@ if [ "$capture" = --capture ]; then
   sleep 2
   sudo kill -INT "$tcpdump_pid"
   wait "$tcpdump_pid"
-  sudo chmod a+r "$pcap"
+  sudo chown "$(id -u):$(id -g)" "$pcap"
+  chmod 0644 "$pcap"
+  ls -l "$pcap"
   python3 "$here/kx_report.py" "$pcap" "$here/hosts.txt" || failed=1
 fi
 exit "$failed"
