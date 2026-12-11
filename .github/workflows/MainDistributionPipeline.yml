@@ -348,8 +348,10 @@ jobs:
           set CC=cl
           set CXX=cl
           echo start %TIME%
-          cargo build --release --locked --offline --target aarch64-pc-windows-msvc --manifest-path opendal/Cargo.toml -vv > cargo.log 2>&1
+          pushd opendal
+          cargo build --release --locked --offline --target aarch64-pc-windows-msvc -vv > ..\cargo.log 2>&1
           set rc=%ERRORLEVEL%
+          popd
           echo end %TIME% rc=%rc%
           findstr /R /C:"Finished" /C:"error" /C:"warning: ring@" /C:"warning: aws-lc-sys@" cargo.log
           findstr /R /C:"running:.*clang" /C:"running:.*cl.exe" /C:"CMAKE_C_COMPILER" /C:"clang-cl" cargo.log > compilers.txt
