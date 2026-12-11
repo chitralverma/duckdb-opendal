@@ -191,7 +191,7 @@ const OPENDAL_VERSION: &str = env!("OPENDAL_VERSION");
 ///
 /// Populates OpenDAL's service registry (we link opendal as a `staticlib`, so
 /// its `#[ctor]` init can be dropped by the linker) and installs the Tokio
-/// executor, the rustls `ring` crypto provider and the reqwest HTTP transport
+/// executor, the rustls `aws-lc-rs` crypto provider and the reqwest HTTP transport
 /// (the `rustls-no-provider` feature auto-installs neither). Idempotent
 /// (guarded by a `Once`).
 ///
@@ -210,9 +210,8 @@ pub unsafe extern "C" fn od_init(worker_threads: usize, err: *mut OdError) -> i3
             opendal::init_default_registry();
             opendal::Executor::install_default(opendal_executor_tokio::TokioExecutor::default());
             // Another extension may already have installed a process provider.
-            #[expect(deprecated, reason = "Cargo.toml says why this crate uses ring")]
             if rustls::crypto::CryptoProvider::get_default().is_none()
-                && rustls::crypto::ring::default_provider()
+                && rustls::crypto::aws_lc_rs::default_provider()
                     .install_default()
                     .is_err()
                 && rustls::crypto::CryptoProvider::get_default().is_none()

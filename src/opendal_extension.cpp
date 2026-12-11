@@ -85,7 +85,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	auto &db = loader.GetDatabaseInstance();
 
 	// One-time init of the Rust core: populate OpenDAL's service registry and
-	// install the rustls (ring) crypto provider + reqwest HTTP transport. Must
+	// install the rustls crypto provider + reqwest HTTP transport. Must
 	// run before any operator is built (idempotent). The Tokio runtime is sized
 	// from DuckDB's async_threads setting when it is set explicitly.
 	auto &options = db.config.options;

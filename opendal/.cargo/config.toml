@@ -3,3 +3,8 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# aws-lc-sys passes ARMv8 `.S` files to the C compiler. MSVC `cl` drops them (LNK1181).
+# Corrosion sets this variable to `cl`, so the override needs `force`.
+[env]
+CC_aarch64-pc-windows-msvc = { value = "clang-cl", force = true }

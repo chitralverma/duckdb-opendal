@@ -14,6 +14,14 @@ Write pull-request titles as the changelog entry you want to read later — they
 are what ends up in the notes. Everything below `0.1.0` is kept as the
 hand-written history from before this was automated.
 
+## [Unreleased]
+
+### Changed
+
+- TLS connections offer the post-quantum hybrid key exchange `X25519MLKEM768`
+  first. S3, GCS and Cloudflare select it. The TLS crypto library is
+  `aws-lc-rs` instead of `ring`.
+
 ## [0.1.0] - 2026-07-22
 
 Initial alpha release, built for DuckDB v1.5.5.
