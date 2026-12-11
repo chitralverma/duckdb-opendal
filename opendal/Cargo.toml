@@ -74,7 +74,8 @@ opendal-layer-observe-metrics-common = { git = "https://github.com/apache/openda
 # The cache backend, used directly so it does not register a `foyer` scheme.
 opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "1491b7ecec544758d71598676b99f1e602550c4d" }
 percent-encoding = "2"
-rustls = { version = "0.23", default-features = false, features = [
+# 0.23.48 is the first version that offers X25519MLKEM768 first with aws-lc-rs.
+rustls = { version = "0.23.48", default-features = false, features = [
   "aws_lc_rs",
   "std",
   "tls12",

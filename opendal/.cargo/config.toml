@@ -8,3 +8,5 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # Corrosion sets this variable to `cl`, so the override needs `force`.
 [env]
 CC_aarch64-pc-windows-msvc = { value = "clang-cl", force = true }
+# Build the bundled, symbol-prefixed AWS-LC. A host AWS-LC would leave unresolved symbols in the extension.
+AWS_LC_SYS_USE_SYSTEM = "0"

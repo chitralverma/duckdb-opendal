@@ -193,7 +193,7 @@ const OPENDAL_VERSION: &str = env!("OPENDAL_VERSION");
 /// its `#[ctor]` init can be dropped by the linker) and installs the Tokio
 /// executor, the rustls `aws-lc-rs` crypto provider and the reqwest HTTP transport
 /// (the `rustls-no-provider` feature auto-installs neither). Idempotent
-/// (guarded by a `Once`).
+/// (guarded by a `OnceLock`).
 ///
 /// `worker_threads` sizes the shared Tokio runtime (0 = Tokio default); it is
 /// honoured only on the call that first initializes the runtime.
