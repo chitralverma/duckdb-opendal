@@ -5,6 +5,9 @@ name: Temporary sftp check on Windows and macOS
 on:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   sftp:
     name: sftp on ${{ matrix.os }}
@@ -109,7 +112,8 @@ jobs:
           Stop-Service sshd -ErrorAction SilentlyContinue
           & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -A
           # The password policy needs 3 character classes and no part of the user name.
-          $password = 'Sftp-Test-Secret-1'
+          # `net user` asks for a confirmation when a password is longer than 14 characters.
+          $password = 'Sftp-Test-1'
           net user odfs $password /add
           $root = 'C:\odfs-data'
           New-Item -ItemType Directory -Force "$root\external" | Out-Null
@@ -141,17 +145,12 @@ jobs:
           "SFTP_ROOT=/C:/odfs-data" >> $env:GITHUB_ENV
           "SFTP_LOG=C:/ProgramData/ssh/logs/sshd.log" >> $env:GITHUB_ENV
 
-      - name: Run the sftp suites
+      - name: Run the sftp suites (macOS)
+        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          py=python3
-          key=$PWD/test/services/sftp/client_key
-          if [ "$RUNNER_OS" = Windows ]; then
-            py=python
-            key=$(cygpath -w "$key")
-          fi
-          cfg=$(OPENDAL_TIER_ADDRESS=127.0.0.1:2222 $py test/services/render_config.py sftp)
-          $py - "$cfg" "$SFTP_PASSWORD" "$SFTP_ROOT" "$key" <<'EOF'
+          cfg=$(OPENDAL_TIER_ADDRESS=127.0.0.1:2222 python3 test/services/render_config.py sftp)
+          python3 - "$cfg" "$SFTP_PASSWORD" "$SFTP_ROOT" "$PWD/test/services/sftp/client_key" <<'EOF'
           import json, sys
           path, password, root, key = sys.argv[1:]
           with open(path) as f:
@@ -163,19 +162,42 @@ jobs:
               json.dump(cfg, f, indent=2)
           EOF
           cat "$cfg"
-          if [ "$RUNNER_OS" = Windows ]; then
-            # The service has no SSH agent on Windows, so it logs in with `~/.ssh/id_ed25519`.
-            profile=$(mktemp -d)
-            mkdir -p "$profile/.ssh"
-            cp test/services/sftp/client_key "$profile/.ssh/id_ed25519"
-            USERPROFILE=$(cygpath -w "$profile")
-            export USERPROFILE
-            run() { DUCKDB_TEST_CONFIG=$cfg ./build/release/test/unittest.exe --keep-home "$1"; }
-          else
-            run() { DUCKDB_TEST_CONFIG=$cfg sh test/services/sftp/client.sh ./build/release/test/unittest "$1"; }
-          fi
+          run() { DUCKDB_TEST_CONFIG=$cfg sh test/services/sftp/client.sh ./build/release/test/unittest "$1"; }
           run 'test/sql/*'
           run test/services/sftp/sftp.test
+
+      # PowerShell, because Git Bash rewrites arguments that look like paths, such as `/C:/odfs-data`.
+      - name: Run the sftp suites (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:OPENDAL_TIER_ADDRESS = '127.0.0.1:2222'
+          $cfg = python test/services/render_config.py sftp
+          if ($LASTEXITCODE -ne 0) { throw 'render_config.py failed' }
+          $values = @{
+            OPENDAL_SFTP_PASSWORD = $env:SFTP_PASSWORD
+            OPENDAL_SFTP_ROOT = $env:SFTP_ROOT
+            OPENDAL_SFTP_KEY = (Resolve-Path test/services/sftp/client_key).Path
+          }
+          $json = Get-Content $cfg -Raw | ConvertFrom-Json
+          foreach ($item in $json.test_env) {
+            if ($values.ContainsKey($item.env_name)) { $item.env_value = $values[$item.env_name] }
+          }
+          $json | ConvertTo-Json -Depth 10 | Set-Content $cfg
+          Get-Content $cfg
+          # The service has no SSH agent on Windows, so it logs in with `~/.ssh/id_ed25519`.
+          $userProfile = Join-Path $env:RUNNER_TEMP 'odfs-profile'
+          New-Item -ItemType Directory -Force (Join-Path $userProfile '.ssh') | Out-Null
+          Copy-Item test/services/sftp/client_key (Join-Path $userProfile '.ssh/id_ed25519')
+          $env:USERPROFILE = $userProfile
+          $env:DUCKDB_TEST_CONFIG = $cfg
+          $failed = 0
+          foreach ($test in 'test/sql/*', 'test/services/sftp/sftp.test') {
+            & ./build/release/test/unittest.exe --keep-home $test
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          exit $failed
 
       - name: Show the logins that the server accepted
         if: always()
