@@ -173,10 +173,16 @@ jobs:
         # the job summary). Every tier runs; the step fails if any tier failed.
         run: python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS"
 
+      - name: TLS key exchange probe (issue 107)
+        if: always()
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tshark tcpdump >/dev/null
+          bash test/tls-probe/probe.sh ./build/release/duckdb --capture
+
   # Per-platform binaries. Tests already ran, so skip_tests — build + upload only.
   build:
     name: Build extension binaries
-    needs: [rust-tests, sql-tests]
+    needs: [rust-checks]
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     with:
       # Track the v2.0 release branch (auto-picks v2.0.x patches). Flip only on a
@@ -185,15 +191,52 @@ jobs:
       ci_tools_version: v2.0-cyanoptera
       extension_name: opendal
       extra_toolchains: "rust"
-      skip_tests: true
+      skip_tests: false
       # Exclude:
       # - WASM targets: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
       # - Windows MinGW target: Rtools MinGW toolchain is missing libgcc_eh.a which is required by rustc for the gnu target. Rely on standard MSVC instead.
       exclude_archs: 'wasm_mvp;wasm_eh;wasm_threads;windows_amd64_rtools;windows_amd64_mingw'
       # osx_amd64 is opt-in on the v2.0 matrix.
-      opt_in_archs: 'osx_amd64'
+      opt_in_archs: 'osx_amd64;windows_arm64'
       # 'auto' drops osx_arm64 and linux_arm64 on PRs.
       reduced_ci_mode: 'disabled'
+
+  windows-arm64-tiers:
+    name: windows_arm64 local tiers and TLS probe (issue 107)
+    needs: [build]
+    if: always()
+    runs-on: windows-11-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*windows_arm64*'
+          path: dist
+      - name: Unpack the test-support bundle
+        run: |
+          find dist -type f | xargs ls -l
+          mkdir -p build
+          tar -xzf "$(find dist -name test-support.tar.gz | head -1)" -C build
+          find build -type f | xargs ls -l
+          echo "clang: $(command -v clang || echo none)"; echo "clang-cl: $(command -v clang-cl || echo none)"
+      - name: fs and memory tiers
+        run: |
+          status=0
+          for svc in fs memory; do
+            cfg=$(python test/services/render_config.py "$svc")
+            echo "== $svc ($cfg)"
+            DUCKDB_TEST_CONFIG=$cfg ./build/release/test/unittest.exe --test-dir . "test/sql/*" || status=1
+            if [ -f "test/services/$svc/$svc.test" ]; then
+              DUCKDB_TEST_CONFIG=$cfg ./build/release/test/unittest.exe --test-dir . "test/services/$svc/$svc.test" || status=1
+            fi
+          done
+          exit $status
+      - name: Public object reads over TLS
+        if: always()
+        run: bash test/tls-probe/probe.sh ./build/release/duckdb.exe
 
   # Downloadable per-platform binaries (unsigned/manual installs); the community
   # registry builds from source and doesn't use these. See MAINTAINING.md.

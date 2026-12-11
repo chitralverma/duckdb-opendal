@@ -1,0 +1,4 @@
+s3 https://ookla-open-data.s3.amazonaws.com/parquet/performance/type=mobile/year=2019/quarter=1/2019-01-01_performance_mobile_tiles.parquet
+gcs https://storage.googleapis.com/cloud-samples-data/bigquery/us-states/us-states.parquet
+azblob https://azureopendatastorage.blob.core.windows.net/nyctlc/yellow/puYear=2019/puMonth=1/part-00000-tid-8898858832658823408-a1de80bd-eed3-4d11-b9d4-fa74bfbd47bc-426339-126.c000.snappy.parquet
+cloudflare https://blobs.duckdb.org/train_services.parquet
