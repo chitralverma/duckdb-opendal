@@ -199,7 +199,6 @@ jobs:
       extension_name: opendal
       extra_toolchains: "rust"
       skip_tests: false
-      reduced_ci_mode: disabled
       test_config: '{"test_env_variables": {"DUCKDB_TEST_CONFIG": "test/services/memory/config.json", "OPENDAL_TLS_PROBE": "1"}}'
       # Exclude:
       # - WASM targets: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
