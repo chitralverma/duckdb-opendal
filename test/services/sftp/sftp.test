@@ -1,8 +1,10 @@
 # name: test/services/sftp/sftp.test
-# description: sftp://-specific behavior (host key check, login and connection errors, server-side copy)
+# description: sftp://-specific behavior (host key checks, logins, connection errors, server-side copy)
 # group: [sftp]
 
-# Only the sftp config sets `OPENDAL_SFTP_AUTHORITY`. Needs a running OpenSSH server.
+# Only the sftp config sets `OPENDAL_SFTP_AUTHORITY`. Needs a running OpenSSH server and the
+# SSH agent of `client.sh`. `unittest` gives each run an empty home folder, so `known_hosts`
+# starts empty.
 
 require opendal
 
@@ -13,11 +15,11 @@ require-env OPENDAL_SFTP_AUTHORITY
 # Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
-# By default the host key must be in `known_hosts`. Each new server container has a new key.
+# By default the host key must be in `known_hosts`.
 statement ok
 CREATE SECRET sftp_strict (
     TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/strict',
-    config MAP{'user': '{OPENDAL_SFTP_USER}', 'password': '{OPENDAL_SFTP_PASSWORD}', 'root': '/data'}
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'password': '{OPENDAL_SFTP_PASSWORD}', 'root': '{OPENDAL_SFTP_ROOT}'}
 );
 
 statement error
@@ -25,11 +27,44 @@ SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/strict/');
 ----
 host key verification failed
 
+# `add` records the key of a new host in `~/.ssh/known_hosts`. Then the default check accepts it.
+statement ok
+CREATE SECRET sftp_add (
+    TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/add',
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'password': '{OPENDAL_SFTP_PASSWORD}', 'root': '{OPENDAL_SFTP_ROOT}', 'known_hosts_strategy': 'add'}
+);
+
+statement ok
+SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/add/');
+
+statement ok
+SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/strict/');
+
+# A private key file logs in.
+statement ok
+CREATE SECRET sftp_key (
+    TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/key',
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'key': '{OPENDAL_SFTP_KEY}', 'root': '{OPENDAL_SFTP_ROOT}'}
+);
+
+statement ok
+SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/key/');
+
+# Without `password` and `key`, the keys in the SSH agent log in.
+statement ok
+CREATE SECRET sftp_agent (
+    TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/agent',
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'root': '{OPENDAL_SFTP_ROOT}'}
+);
+
+statement ok
+SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/agent/');
+
 # A failed login is permanent, so the extension does not retry it.
 statement ok
 CREATE SECRET sftp_wrong_password (
     TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/wrong_password',
-    config MAP{'user': '{OPENDAL_SFTP_USER}', 'password': 'wrong', 'root': '/data', 'known_hosts_strategy': 'accept'}
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'password': 'wrong', 'root': '{OPENDAL_SFTP_ROOT}', 'known_hosts_strategy': 'accept'}
 );
 
 statement error

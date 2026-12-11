@@ -5,7 +5,7 @@ CREATE SECRET sftp_common (
     config MAP{
         'user': '{OPENDAL_SFTP_USER}',
         'password': '{OPENDAL_SFTP_PASSWORD}',
-        'root': '/data',
+        'root': '{OPENDAL_SFTP_ROOT}',
         'known_hosts_strategy': 'accept'
     }
 );

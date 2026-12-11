@@ -82,9 +82,10 @@ its own directory in `test/services/<svc>/`:
 | `docker-compose.yml`   | Makes the service an emulator tier. `<svc>-up` runs `up -d --wait`, so give each long-running container a healthcheck. Publish each port as `127.0.0.1::<container port>`. |
 | `init.sh`, `init.py`   | Optional seed script for a compose service named `init` behind `profiles: ["init"]`. `<svc>-up` runs it after the other services are healthy. |
 | `client.env`           | Optional `KEY=value` lines that `test-common-<svc>` exports to the test process. A value can use the tier addresses. |
+| `client.sh`            | Optional `sh` script that runs its arguments as the test process. Use it for client state that must exist while the tests run, such as an SSH agent. |
 
 `make test-common-<svc>` exports `client.env`, then runs `test/sql/*` and
-`<svc>.test` with `DUCKDB_TEST_CONFIG` set to the config that
+`<svc>.test`, through `client.sh` if it exists, with `DUCKDB_TEST_CONFIG` set to the config that
 `render_config.py` prints. It prints each `unittest` command, so you can run a failed one again.
 For an emulator tier, it first exports the tier addresses, `127.0.0.1:<host port>`:
 
