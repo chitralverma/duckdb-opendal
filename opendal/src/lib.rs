@@ -192,8 +192,7 @@ const OPENDAL_VERSION: &str = env!("OPENDAL_VERSION");
 /// Populates OpenDAL's service registry (we link opendal as a `staticlib`, so
 /// its `#[ctor]` init can be dropped by the linker) and installs the Tokio
 /// executor, the rustls `aws-lc-rs` crypto provider and the reqwest HTTP transport
-/// (the `rustls-no-provider` feature auto-installs neither). Idempotent
-/// (guarded by a `OnceLock`).
+/// (the `rustls-no-provider` feature auto-installs neither). Idempotent.
 ///
 /// `worker_threads` sizes the shared Tokio runtime (0 = Tokio default); it is
 /// honoured only on the call that first initializes the runtime.
@@ -290,6 +289,16 @@ mod tests {
         let mut err = OdError::ok();
         assert_eq!(unsafe { od_init(0, &mut err) }, 0);
         assert_eq!(err.code as i32, OdErrorCode::Ok as i32);
+    }
+
+    #[test]
+    fn init_offers_post_quantum_key_exchange_first() {
+        init();
+        let provider = rustls::crypto::CryptoProvider::get_default().unwrap();
+        assert_eq!(
+            provider.kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
     }
 
     #[test]
