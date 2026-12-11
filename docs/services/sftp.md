@@ -1,6 +1,8 @@
 # `sftp://` — SFTP servers
 
-Files on a server that runs an SSH server with SFTP, such as OpenSSH.
+Files on a server that runs an SSH server with SFTP, such as OpenSSH. The
+service uses SFTP version 3, the version that OpenSSH uses. Overwrites and
+copies on the server also need two SFTP extensions, which [Notes](#notes) names.
 
 ## URL
 
@@ -102,13 +104,15 @@ CREATE SECRET sftp_local (
 - On Windows, the SSH agent is not supported. Set `key` to a key file without a
   passphrase.
 - A [copy on the server](../table-functions.md#opendal_copy) needs the
-  `copy-data` SFTP extension, which OpenSSH has from 9.0. On other servers, the
-  copy fails. It also rejects `if_not_exists := true`.
+  `copy-data` SFTP extension, which OpenSSH has from 9.0. On a server without
+  it, the copy fails. It also rejects `if_not_exists := true`.
 - `COPY ... TO` an existing file writes a temporary file and renames it over
-  the old one. This needs the `posix-rename@openssh.com` extension, which
-  OpenSSH has. On other servers, the overwrite fails.
+  the old one. SFTP version 3 cannot rename over a file, so this needs the
+  `posix-rename@openssh.com` extension, which OpenSSH has. On a server without
+  it, the overwrite fails.
 - Each secret opens up to 64 SSH connections to the server. An operation waits
-  up to `acquire_timeout` (default `10s`) for a free one, then fails. The service sends no HTTP requests, so
+  up to `acquire_timeout` (default `10s`) for a free one, then fails. The
+  service sends no HTTP requests, so
   [`concurrent_limit`](../configuration.md#io_config) does not lower this
   number.
 - DuckDB's [external file cache](../caching.md#duckdbs-external-file-cache)
