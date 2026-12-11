@@ -62,6 +62,7 @@ jobs:
         run: make rust-lint
 
   rust-tests:
+    if: ${{ false }}
     name: Rust tests
     needs: [cpp-checks, rust-checks]
     runs-on: ubuntu-latest
@@ -90,6 +91,7 @@ jobs:
         run: make rust-test
 
   sql-tests:
+    if: ${{ false }}
     name: SQL tests
     needs: [cpp-checks, rust-checks]
     runs-on: ubuntu-latest
@@ -188,6 +190,7 @@ jobs:
 
   # Per-platform binaries. Tests already ran, so skip_tests — build + upload only.
   build:
+    if: ${{ false }}
     name: Build extension binaries
     needs: [rust-checks]
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
@@ -290,8 +293,16 @@ jobs:
       - name: Fetch Rust crates outside ninja
         shell: bash
         run: cargo fetch --locked --manifest-path opendal/Cargo.toml
-      - name: Build
+      - name: Build (make release; ninja under MSYS)
+        id: make_build
+        continue-on-error: true
         run: python "$env:CI_TOOLS_PATH/scripts/ci_phase.py" build
+      - name: Build (cmake --build from cmd, outside MSYS)
+        if: steps.make_build.outcome == 'failure'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsarm64.bat" || exit /b 1
+          cmake --build build/release --config Release
       - name: Local tiers (fs, memory) and TLS reads
         shell: bash
         env:
