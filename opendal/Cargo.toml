@@ -74,10 +74,8 @@ opendal-layer-observe-metrics-common = { git = "https://github.com/apache/openda
 # The cache backend, used directly so it does not register a `foyer` scheme.
 opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "1491b7ecec544758d71598676b99f1e602550c4d" }
 percent-encoding = "2"
-# ring provider, not the default aws-lc-rs: aws-lc-sys fails its ARMv8 asm build
-# under MSVC on windows_arm64.
-rustls = { version = "0.23", default-features = false, features = [
-  "ring",
+rustls = { version = "0.23.48", default-features = false, features = [
+  "aws_lc_rs",
   "std",
   "tls12",
   "logging",
