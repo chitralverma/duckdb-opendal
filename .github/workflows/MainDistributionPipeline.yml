@@ -199,7 +199,7 @@ jobs:
       extension_name: opendal
       extra_toolchains: "rust"
       skip_tests: false
-      test_config: '{"test_env_variables": {"DUCKDB_TEST_CONFIG": "test/services/memory/config.json", "OPENDAL_TLS_PROBE": "1"}}'
+      test_config: '{"test_env_variables": {"DUCKDB_TEST_CONFIG": "../test/services/memory/config.json", "OPENDAL_TLS_PROBE": "1"}}'
       # Exclude:
       # - WASM targets: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
       # - Windows MinGW target: Rtools MinGW toolchain is missing libgcc_eh.a which is required by rustc for the gnu target. Rely on standard MSVC instead.
