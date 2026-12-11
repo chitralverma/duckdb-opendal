@@ -199,7 +199,7 @@ jobs:
       extension_name: opendal
       extra_toolchains: "rust"
       skip_tests: false
-      test_config: '{"test_env_variables": {"DUCKDB_TEST_CONFIG": "../test/services/memory/config.json", "OPENDAL_TLS_PROBE": "1"}}'
+      test_config: '{"test_env_variables": {"OPENDAL_TLS_PROBE": "1"}}'
       # Exclude:
       # - WASM targets: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
       # - Windows MinGW target: Rtools MinGW toolchain is missing libgcc_eh.a which is required by rustc for the gnu target. Rely on standard MSVC instead.
@@ -208,6 +208,109 @@ jobs:
       opt_in_archs: 'osx_amd64;windows_arm64'
       # 'auto' drops osx_arm64 and linux_arm64 on PRs.
       reduced_ci_mode: 'disabled'
+
+  # Copy of the extension-ci-tools v2.0 Windows job without the ccache step:
+  # hendrikmuhs/ccache-action#487 (no `unzip` in Git for Windows) fails it on windows-11-arm.
+  windows-arm64-no-ccache:
+    name: windows_arm64 without ccache
+    needs: [rust-checks]
+    runs-on: windows-11-arm
+    env:
+      CI_BUILD_DIRECTORY: .
+      CI_TOOLS_PATH: ${{ github.workspace }}/./extension-ci-tools
+      VCPKG_BINARY_SOURCES: 'clear;http,https://vcpkg-cache.duckdb.org,read'
+      CI_EXTENSION_NAME: opendal
+      DUCKDB_VERSION: v2.0-cyanoptera
+      CI_EXTRA_TOOLCHAINS: rust
+      CI_HAS_RUST: true
+      CI_VCPKG_URL: https://github.com/microsoft/vcpkg.git
+      CI_VCPKG_COMMIT: cd61e1e26a038e82d6550a3ebbe0fbbfe7da78e3
+      CI_VCPKG_OVERLAY_PORTS: extension-ci-tools/vcpkg_ports
+      CI_VCPKG_OVERLAY_TRIPLETS: extension-ci-tools/toolchains
+      CI_BUILD_DUCKDB_SHELL: true
+      CI_BUILD_TYPE: release
+      CI_SKIP_TESTS: false
+      CI_EXTENSIONS_TEST_SELECTION: regular
+      CI_UPLOAD_ALL_EXTENSIONS: false
+      CI_RUST_LOGS: false
+      CI_RUN_DISK_CLEAN_STEP: true
+      CI_FETCH_PREBUILT_DUCKDB: true
+      VCPKG_TARGET_TRIPLET: arm64-windows-static-release
+      VCPKG_HOST_TRIPLET: arm64-windows-static-release
+      VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/./extension-ci-tools/vcpkg_ports
+      VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/./extension-ci-tools/toolchains
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      BUILD_SHELL: '1'
+      DUCKDB_PLATFORM: windows_arm64
+      CC: cl
+      CXX: cl
+      GEN: ninja
+      CI_PLATFORM: windows
+      CI_MATRIX_RUNNER: windows-11-arm
+    steps:
+      - name: Checkout / Configure line endings
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          path: ./extension-ci-tools
+          ref: v2.0-cyanoptera
+          repository: duckdb/extension-ci-tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Checkout / Prepare sources
+        run: python "$env:CI_TOOLS_PATH/scripts/ci_phase.py" checkout
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - name: Setup / Short vcpkg path
+        shell: pwsh
+        run: |
+          $basePath = Split-Path -Path (Split-Path -Path $env:GITHUB_WORKSPACE -Parent) -Parent
+          $vcpkgRoot = "$basePath/vcpkg"
+          echo "VCPKG_WINDOWS_ROOT=$vcpkgRoot" >> $env:GITHUB_ENV
+          echo "VCPKG_TOOLCHAIN_PATH=$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: cd61e1e26a038e82d6550a3ebbe0fbbfe7da78e3
+          vcpkgGitURL: https://github.com/microsoft/vcpkg.git
+          vcpkgDirectory: ${{ env.VCPKG_WINDOWS_ROOT }}
+      - name: Setup
+        run: python "$env:CI_TOOLS_PATH/scripts/ci_phase.py" setup
+      - name: Compilers on PATH
+        shell: bash
+        run: |
+          for c in clang clang-cl cl; do echo "$c -> $(command -v $c || echo none)"; done
+      - name: Build
+        run: python "$env:CI_TOOLS_PATH/scripts/ci_phase.py" build
+      - name: Local tiers (fs, memory) and TLS reads
+        shell: bash
+        env:
+          OPENDAL_TLS_PROBE: '1'
+        run: |
+          status=0
+          for svc in fs memory; do
+            cfg=$(python test/services/render_config.py "$svc")
+            echo "== $svc: DUCKDB_TEST_CONFIG=$cfg"
+            DUCKDB_TEST_CONFIG=$cfg ./build/release/test/unittest.exe "test/sql/*" || status=1
+          done
+          echo "== TLS reads"
+          ./build/release/test/unittest.exe "test/tls-probe/*" || status=1
+          exit $status
+      - name: Upload / Prepare artifacts
+        if: always()
+        id: artifacts
+        run: python "$env:CI_TOOLS_PATH/scripts/ci_phase.py" upload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows_arm64-no-ccache
+          path: ${{ steps.artifacts.outputs.artifact_path }}
 
   # Downloadable per-platform binaries (unsigned/manual installs); the community
   # registry builds from source and doesn't use these. See MAINTAINING.md.

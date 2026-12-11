@@ -30,6 +30,6 @@ if [ "$capture" = --capture ]; then
   sudo chown "$(id -u):$(id -g)" "$pcap"
   chmod 0644 "$pcap"
   ls -l "$pcap"
-  python3 "$here/kx_report.py" "$pcap" "$here/hosts.txt" || failed=1
+  sudo python3 "$here/kx_report.py" "$pcap" "$here/hosts.txt" || failed=1
 fi
 exit "$failed"
