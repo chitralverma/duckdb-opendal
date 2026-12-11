@@ -13,20 +13,25 @@
 namespace duckdb {
 
 static void CopyMap(CreateSecretInput &input, KeyValueSecret &secret, const std::string &name,
-                    const std::string &prefix) {
+                    const std::string &prefix, bool redact_values = false) {
 	auto it = input.options.find(name);
 	if (it == input.options.end()) {
 		return;
 	}
 	ForEachMapEntry(it->second, [&](const std::string &key, const std::string &value) {
-		secret.secret_map[Identifier(prefix + key)] = Value(value);
+		Identifier entry(prefix + key);
+		secret.secret_map[entry] = Value(value);
+		if (redact_values) {
+			secret.redact_keys.insert(entry);
+		}
 	});
 }
 
 static unique_ptr<BaseSecret> CreateOpenDalSecret(ClientContext &, CreateSecretInput &input) {
 	auto secret = make_uniq<KeyValueSecret>(input.scope, input.type, input.provider, input.name);
 	secret->secret_map[Identifier("__scheme")] = Value(input.type.GetIdentifierName());
-	CopyMap(input, *secret, "config", "config.");
+	// OpenDAL does not mark which service keys are credentials, so `duckdb_secrets()` hides all of them.
+	CopyMap(input, *secret, "config", "config.", true);
 	for (auto &section : OpenDalSections()) {
 		CopyMap(input, *secret, section.secret_parameter, section.OptionPrefix());
 	}
