@@ -247,10 +247,9 @@ jobs:
       DUCKDB_PLATFORM: windows_arm64
       CC: cl
       CXX: cl
-      GEN: ninja
+      GEN: ''
       CI_PLATFORM: windows
       CI_MATRIX_RUNNER: windows-11-arm
-      CARGO_TERM_PROGRESS_WHEN: never
     steps:
       - name: Checkout / Configure line endings
         shell: bash
@@ -290,32 +289,27 @@ jobs:
         shell: bash
         run: |
           for c in clang clang-cl cl; do echo "$c -> $(command -v $c || echo none)"; done
-      - name: Fetch Rust crates outside ninja
-        shell: bash
-        run: cargo fetch --locked --manifest-path opendal/Cargo.toml
-      - name: Build (make release; ninja under MSYS)
-        id: make_build
-        continue-on-error: true
+      - name: Build (Visual Studio generator)
         run: python "$env:CI_TOOLS_PATH/scripts/ci_phase.py" build
-      - name: Build (cmake --build from cmd, outside MSYS)
-        if: steps.make_build.outcome == 'failure'
-        shell: cmd
-        run: |
-          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsarm64.bat" || exit /b 1
-          cmake --build build/release --config Release
+      - name: Built files
+        if: always()
+        shell: bash
+        run: find build/release -name '*.exe' -o -name '*.duckdb_extension' -o -name 'duckdb_opendal.lib' | xargs ls -l
       - name: Local tiers (fs, memory) and TLS reads
         shell: bash
         env:
           OPENDAL_TLS_PROBE: '1'
         run: |
+          unittest=$(find build/release -name unittest.exe | head -1)
+          echo "unittest: $unittest"
           status=0
           for svc in fs memory; do
             cfg=$(python test/services/render_config.py "$svc")
             echo "== $svc: DUCKDB_TEST_CONFIG=$cfg"
-            DUCKDB_TEST_CONFIG=$cfg ./build/release/test/unittest.exe "test/sql/*" || status=1
+            DUCKDB_TEST_CONFIG=$cfg "$unittest" "test/sql/*" || status=1
           done
           echo "== TLS reads"
-          ./build/release/test/unittest.exe "test/tls-probe/*" || status=1
+          "$unittest" "test/tls-probe/*" || status=1
           exit $status
       - name: Upload / Prepare artifacts
         if: always()
@@ -326,6 +320,48 @@ jobs:
         with:
           name: windows_arm64-no-ccache
           path: ${{ steps.artifacts.outputs.artifact_path }}
+
+  windows-arm64-cargo:
+    name: windows_arm64 cargo build only
+    runs-on: windows-11-arm
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-pc-windows-msvc
+      - name: Compilers on PATH after vcvarsarm64
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsarm64.bat" >NUL || exit /b 1
+          where cl clang clang-cl cmake nasm
+          clang --version
+          rustc -vV
+      - name: cargo fetch
+        run: cargo fetch --locked --manifest-path opendal/Cargo.toml
+      - name: cargo build --release (CC=cl, as the extension build)
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvarsarm64.bat" >NUL || exit /b 1
+          set CC=cl
+          set CXX=cl
+          echo start %TIME%
+          cargo build --release --locked --offline --target aarch64-pc-windows-msvc --manifest-path opendal/Cargo.toml -vv > cargo.log 2>&1
+          set rc=%ERRORLEVEL%
+          echo end %TIME% rc=%rc%
+          findstr /R /C:"Finished" /C:"error" /C:"warning: ring@" /C:"warning: aws-lc-sys@" cargo.log
+          findstr /R /C:"running:.*clang" /C:"running:.*cl.exe" /C:"CMAKE_C_COMPILER" /C:"clang-cl" cargo.log > compilers.txt
+          for %%f in (compilers.txt) do echo compiler lines: %%~zf bytes
+          powershell -NoProfile -Command "Get-Content compilers.txt -TotalCount 12"
+          dir opendal\target\aarch64-pc-windows-msvc\release\*.lib
+          exit /b %rc%
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows_arm64-cargo-log
+          path: cargo.log
 
   # Downloadable per-platform binaries (unsigned/manual installs); the community
   # registry builds from source and doesn't use these. See MAINTAINING.md.
