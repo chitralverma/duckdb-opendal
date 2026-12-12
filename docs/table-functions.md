@@ -27,6 +27,10 @@ SELECT * FROM opendal_ls('s3://warehouse/data/', recursive := true);
 SELECT * FROM opendal_ls('s3://warehouse/data/**/part-[0-9].parquet');
 ```
 
+A path without a trailing `/` lists the file at that path and the entries of the
+directory at that path. It does not return other paths that start with it, such
+as `a.parquet.bak` for `a.parquet`.
+
 A path that contains a wildcard switches to glob mode: see
 [Glob patterns](#glob-patterns). In glob mode, the pattern sets the depth and
 `recursive` has no effect.

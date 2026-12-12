@@ -6,7 +6,7 @@ use futures::TryStreamExt;
 use human_units::iec::Prefix;
 use opendal::options::{CopyOptions, ListOptions, ReaderOptions, StatOptions, WriteOptions};
 use opendal::raw::{normalize_path, OpCopy, OpRead, OpWrite};
-use opendal::{Entry, EntryMode, Lister, Metadata};
+use opendal::{Entry, EntryMode, Lister, Metadata, Operator};
 
 use crate::capability::require;
 use crate::config::iec;
@@ -164,7 +164,15 @@ enum CursorSource {
 pub struct OdTableCursor {
     source: CursorSource,
     self_path: Option<String>,
+    exact_path: Option<ExactPath>,
     current: Option<OwnedRow>,
+}
+
+/// A listing of a path without a trailing `/` keeps only that path and the
+/// entries below it.
+struct ExactPath {
+    directory_listing: Option<(Operator, ListOptions)>,
+    is_directory: bool,
 }
 
 fn optional_cstr(value: *const c_char, name: &str) -> Result<Option<String>, String> {
@@ -354,6 +362,7 @@ pub unsafe extern "C" fn od_table_stat_open(
                 Box::into_raw(Box::new(OdTableCursor {
                     source: CursorSource::One(Box::new(Some((path.to_owned(), metadata)))),
                     self_path: None,
+                    exact_path: None,
                     current: None,
                 }))
             }
@@ -412,12 +421,31 @@ pub unsafe extern "C" fn od_table_list_open(
                 return std::ptr::null_mut();
             }
         };
+        let self_path = normalize_path(path).trim_matches('/').to_owned();
+        let directory = format!("{self_path}/");
+        let is_exact_path = options.glob.is_none() && !self_path.is_empty() && !path.ends_with('/');
+        // A `start_after` below `path/` can hide the `path/` entry from the listing. The
+        // file `path` sorts before `start_after`, so only `path/` can have entries.
+        let start_after_below = options
+            .start_after
+            .as_deref()
+            .is_some_and(|start_after| start_after.starts_with(&directory));
+        let (path, exact_path) = if is_exact_path && start_after_below {
+            (directory.as_str(), None)
+        } else {
+            let exact_path = is_exact_path.then(|| ExactPath {
+                directory_listing: (!options.recursive).then(|| (odop.op.clone(), options.clone())),
+                is_directory: false,
+            });
+            (path, exact_path)
+        };
         match block_on(odop.op.lister_options(path, options)) {
             Ok(lister) => {
                 set_ok(err);
                 Box::into_raw(Box::new(OdTableCursor {
                     source: CursorSource::List(lister),
-                    self_path: Some(normalize_path(path).trim_matches('/').to_owned()),
+                    self_path: Some(self_path),
+                    exact_path,
                     current: None,
                 }))
             }
@@ -509,25 +537,44 @@ pub unsafe extern "C" fn od_table_cursor_next(
                 },
             };
             let Some(row) = row else {
+                let directory_listing = cursor
+                    .exact_path
+                    .as_mut()
+                    .filter(|exact_path| exact_path.is_directory)
+                    .and_then(|exact_path| exact_path.directory_listing.take());
+                if let (Some((op, options)), Some(self_path)) =
+                    (directory_listing, &cursor.self_path)
+                {
+                    match block_on(op.lister_options(&format!("{self_path}/"), options)) {
+                        Ok(lister) => {
+                            cursor.source = CursorSource::List(lister);
+                            continue;
+                        }
+                        Err(error) => {
+                            set_opendal_error(err, &error);
+                            return -1;
+                        }
+                    }
+                }
                 set_ok(err);
                 return 0;
             };
             match row {
                 Ok(row) => {
-                    if row.mode == OD_ENTRY_MODE_DIR
-                        && cursor.self_path.as_ref().is_some_and(|self_path| {
-                            row.path
-                                .to_bytes()
-                                .iter()
-                                .copied()
-                                .eq(self_path.as_bytes().iter().copied())
-                                || row
-                                    .path
-                                    .to_bytes()
-                                    .strip_suffix(b"/")
-                                    .is_some_and(|path| path == self_path.as_bytes())
-                        })
-                    {
+                    let below_self_path = cursor.self_path.as_ref().and_then(|self_path| {
+                        row.path.to_bytes().strip_prefix(self_path.as_bytes())
+                    });
+                    let is_self_directory = row.mode == OD_ENTRY_MODE_DIR
+                        && below_self_path.is_some_and(|rest| rest.is_empty() || rest == b"/");
+                    if let Some(exact_path) = &mut cursor.exact_path {
+                        if !below_self_path
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"))
+                        {
+                            continue;
+                        }
+                        exact_path.is_directory |= is_self_directory;
+                    }
+                    if is_self_directory {
                         continue;
                     }
                     cursor.current = Some(row);
