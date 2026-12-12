@@ -172,8 +172,36 @@ pub struct OdTableCursor {
 /// A listing of a path without a trailing `/` keeps only that path and the
 /// entries below it.
 struct ExactPath {
-    directory_listing: Option<(Operator, ListOptions)>,
+    follow_up: Option<(Operator, ListOptions)>,
     is_directory: bool,
+    is_found: bool,
+}
+
+impl ExactPath {
+    /// The rows after the listing of `path`: the entries of the directory `path/`, or
+    /// the file at `path` that stat finds and the listing does not return.
+    fn next_source(&mut self, path: &str) -> Result<Option<CursorSource>, (OdErrorCode, String)> {
+        let Some((op, options)) = self.follow_up.take() else {
+            return Ok(None);
+        };
+        if self.is_directory {
+            if options.recursive {
+                return Ok(None);
+            }
+            return block_on(op.lister_options(&format!("{path}/"), options))
+                .map(|lister| Some(CursorSource::List(lister)))
+                .map_err(from_opendal);
+        }
+        if self.is_found {
+            return Ok(None);
+        }
+        // A failed stat keeps the listing result: the caller can have list access only.
+        match block_on(op.stat(path)) {
+            Ok(metadata) if metadata.is_file() => Ok(includes_unlisted_file(&op, path, &options)?
+                .then(|| CursorSource::One(Box::new(Some((path.to_owned(), metadata)))))),
+            _ => Ok(None),
+        }
+    }
 }
 
 fn optional_cstr(value: *const c_char, name: &str) -> Result<Option<String>, String> {
@@ -222,6 +250,43 @@ fn list_options(raw: OdListOptions) -> Result<ListOptions, String> {
         deleted: raw.deleted != 0,
         ..Default::default()
     })
+}
+
+fn from_opendal(error: opendal::Error) -> (OdErrorCode, String) {
+    (opendal_error_code(&error), error.to_string())
+}
+
+/// Whether the rows include the file `path`, which stat finds and a listing with
+/// `options` does not return. A case-insensitive file system can stat a name in
+/// another case. Only the stored name can take `start_after`, `versions` or `deleted`.
+fn includes_unlisted_file(
+    op: &Operator,
+    path: &str,
+    options: &ListOptions,
+) -> Result<bool, (OdErrorCode, String)> {
+    if options.start_after.is_none() && !options.versions && !options.deleted {
+        return Ok(true);
+    }
+    if options.start_after.is_some() {
+        let options = ListOptions {
+            start_after: None,
+            recursive: false,
+            ..options.clone()
+        };
+        let mut lister = block_on(op.lister_options(path, options)).map_err(from_opendal)?;
+        while let Some(entry) = block_on(lister.try_next()).map_err(from_opendal)? {
+            if entry.path() == path {
+                return Ok(false);
+            }
+        }
+    }
+    Err((
+        OdErrorCode::InvalidInput,
+        format!(
+            "stat finds '{path}', but a listing does not return this name. start_after, \
+             versions and deleted apply only to a listed name. Give the name as it is stored"
+        ),
+    ))
 }
 
 fn cstring(value: &str, field: &str) -> Result<CString, String> {
@@ -435,8 +500,9 @@ pub unsafe extern "C" fn od_table_list_open(
             (directory.as_str(), None)
         } else {
             let exact_path = is_exact_path.then(|| ExactPath {
-                directory_listing: (!options.recursive).then(|| (odop.op.clone(), options.clone())),
+                follow_up: Some((odop.op.clone(), options.clone())),
                 is_directory: false,
+                is_found: false,
             });
             (path, exact_path)
         };
@@ -538,27 +604,24 @@ pub unsafe extern "C" fn od_table_cursor_next(
                 },
             };
             let Some(row) = row else {
-                let directory_listing = cursor
-                    .exact_path
-                    .as_mut()
-                    .filter(|exact_path| exact_path.is_directory)
-                    .and_then(|exact_path| exact_path.directory_listing.take());
-                if let (Some((op, options)), Some(self_path)) =
-                    (directory_listing, &cursor.self_path)
-                {
-                    match block_on(op.lister_options(&format!("{self_path}/"), options)) {
-                        Ok(lister) => {
-                            cursor.source = CursorSource::List(lister);
-                            continue;
-                        }
-                        Err(error) => {
-                            set_opendal_error(err, &error);
-                            return -1;
-                        }
+                let next_source = match (cursor.exact_path.as_mut(), &cursor.self_path) {
+                    (Some(exact_path), Some(self_path)) => exact_path.next_source(self_path),
+                    _ => Ok(None),
+                };
+                match next_source {
+                    Ok(Some(source)) => {
+                        cursor.source = source;
+                        continue;
+                    }
+                    Ok(None) => {
+                        set_ok(err);
+                        return 0;
+                    }
+                    Err((code, message)) => {
+                        set_error(err, code, message);
+                        return -1;
                     }
                 }
-                set_ok(err);
-                return 0;
             };
             match row {
                 Ok(row) => {
@@ -574,6 +637,7 @@ pub unsafe extern "C" fn od_table_cursor_next(
                             continue;
                         }
                         exact_path.is_directory |= is_self_directory;
+                        exact_path.is_found = true;
                     }
                     if is_self_directory {
                         continue;
@@ -666,7 +730,6 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         }
-        let from_opendal = |error: opendal::Error| (opendal_error_code(&error), error.to_string());
         let list = |path: &str, options: ListOptions| {
             require(&odop.scheme, odop.cap.list(), "list")?;
             block_on(odop.op.list_options(path, options))
@@ -709,7 +772,15 @@ pub unsafe extern "C" fn od_table_du_open(
                 Ok(metadata) if metadata.is_file() && options == ListOptions::default() => {
                     Ok(vec![(key.clone(), metadata)])
                 }
-                Ok(metadata) if metadata.is_file() => list_key(options),
+                Ok(metadata) if metadata.is_file() => {
+                    list_key(options.clone()).and_then(|entries| {
+                        if entries.is_empty() && includes_unlisted_file(&odop.op, &key, &options)? {
+                            Ok(vec![(key.clone(), metadata)])
+                        } else {
+                            Ok(entries)
+                        }
+                    })
+                }
                 Ok(_) => list_directory(options),
                 // Stat finds no deleted file, and on an object store no directory at a
                 // path without a trailing `/`.

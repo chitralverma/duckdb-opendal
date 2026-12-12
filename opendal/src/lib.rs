@@ -1603,6 +1603,33 @@ mod tests {
         }
     }
 
+    fn ls(
+        op: *mut OdOperator,
+        path: &str,
+        start_after: Option<&str>,
+    ) -> Result<Vec<String>, (i32, String)> {
+        let start_after = start_after.map(|key| CString::new(key).unwrap());
+        let path = CString::new(path).unwrap();
+        let mut err = OdError::ok();
+        let options = list_options(start_after.as_ref(), 0, 0);
+        let cursor =
+            unsafe { od_table_list_open(op, path.as_ptr(), std::ptr::null(), options, &mut err) };
+        if cursor.is_null() {
+            return Err(last_error(&err));
+        }
+        let mut row: OdEntryRow = unsafe { std::mem::zeroed() };
+        let mut paths = Vec::new();
+        while unsafe { od_table_cursor_next(cursor, &mut row, &mut err) } == 1 {
+            let path = unsafe { CStr::from_ptr(row.path) };
+            paths.push(path.to_str().unwrap().to_owned());
+        }
+        unsafe { od_table_cursor_free(cursor) };
+        match err.code {
+            OdErrorCode::Ok => Ok(paths),
+            _ => Err(last_error(&err)),
+        }
+    }
+
     fn du(
         op: *mut OdOperator,
         target: &str,
@@ -1735,7 +1762,7 @@ mod tests {
     }
 
     #[test]
-    fn du_of_a_file_applies_the_list_options() {
+    fn ls_and_du_of_a_file_apply_the_list_options() {
         let op = build_operator("memory://", &[], &[])
             .map_err(|(_, message)| message)
             .unwrap();
@@ -1749,6 +1776,7 @@ mod tests {
         assert_eq!(du(op, "after//b.parquet", None, 0, 0), one_file);
         assert_eq!(du(op, file, Some("after/a.parquet"), 0, 0), one_file);
         assert_eq!(du(op, file, Some("after/b.parquet"), 0, 0), Ok(vec![]));
+        assert_eq!(ls(op, file, Some("after/b.parquet")), Ok(vec![]));
         for (versions, deleted) in [(1, 0), (0, 1)] {
             let error = du(op, file, None, versions, deleted);
             assert!(error.is_err());
@@ -1830,5 +1858,26 @@ mod tests {
             od_operator_free(op);
             od_operator_free(destination_op);
         }
+    }
+
+    #[test]
+    fn a_file_that_stat_finds_and_the_listing_misses_takes_no_list_options() {
+        let op = s3_stub_operator(S3Stub {
+            file: "after/B.parquet",
+            list_status: http::StatusCode::OK,
+        });
+        let file = "after/B.parquet";
+        assert_eq!(ls(op, file, None), Ok(vec![file.to_owned()]));
+        let invalid = OdErrorCode::InvalidInput as i32;
+        assert_eq!(
+            ls(op, file, Some("after/a.parquet")).unwrap_err().0,
+            invalid
+        );
+        assert_eq!(
+            du(op, file, Some("after/a.parquet"), 0, 0).unwrap_err().0,
+            invalid
+        );
+        assert_eq!(du(op, file, None, 1, 0).unwrap_err().0, invalid);
+        unsafe { od_operator_free(op) };
     }
 }
