@@ -3,9 +3,10 @@
 Read files straight off a web server, object-store URL, or any static host. One
 service serves both schemes.
 
-**Read-only.** It can `read` and `stat`; there is no write, list, glob, copy or
-delete. Everything else in this extension still applies — secrets, retries,
-timeouts, caching.
+**Read-only.** It can `read` and `stat`; there is no write, list, glob or delete.
+[`opendal_copy`](../table-functions.md#opendal_copy) can copy one file from here
+to a service that can write. Everything else in this extension still applies —
+secrets, retries, timeouts, caching.
 
 ## URL
 
