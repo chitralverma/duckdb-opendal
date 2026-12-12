@@ -111,6 +111,16 @@ SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/listing/tree/');
 ----
 3
 
+query I
+SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/listing/tree');
+----
+3
+
+statement error
+SELECT * FROM opendal_du('{OPENDAL_BASE}/listing/tre');
+----
+NotFound
+
 # A file path and a glob also group files by directory.
 query II
 SELECT file_count, total_size > 0

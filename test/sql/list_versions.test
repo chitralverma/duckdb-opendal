@@ -62,6 +62,11 @@ SELECT * FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree/part=1/missing.parquet',
 ----
 NotFound
 
+query I
+SELECT sum(file_count) > 1 FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree', versions := true);
+----
+true
+
 # Write `part=1` again. Its key then has a current version too.
 statement ok
 COPY (SELECT 3 AS id, 1 AS part) TO '{OPENDAL_VERSIONED_BASE}/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);

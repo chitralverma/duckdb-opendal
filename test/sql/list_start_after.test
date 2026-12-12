@@ -50,3 +50,11 @@ SELECT sum(file_count)
 FROM opendal_du('{OPENDAL_BASE}/after/*.parquet', start_after := getvariable('after'));
 ----
 2
+
+statement ok
+SET VARIABLE last = (SELECT path FROM opendal_ls('{OPENDAL_BASE}/after/c.parquet'));
+
+query I
+SELECT count(*) FROM opendal_du('{OPENDAL_BASE}/after', start_after := getvariable('last'));
+----
+0

@@ -17,6 +17,7 @@ use crate::ffi::{cstr, ffi_guard, free_handle};
 use crate::glob::split_glob;
 use crate::operator::OdOperator;
 use crate::runtime::block_on;
+use crate::stat::directory_path;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -684,36 +685,48 @@ pub unsafe extern "C" fn od_table_du_open(
                         .collect::<Vec<_>>()
                 })
             };
+            let list_directory = |options: ListOptions| {
+                let directory = if target.ends_with('/') {
+                    target.to_owned()
+                } else {
+                    format!("{target}/")
+                };
+                list(
+                    &directory,
+                    ListOptions {
+                        recursive: true,
+                        ..options
+                    },
+                )
+            };
+            let is_directory =
+                |path: &str| block_on(odop.op.stat(path)).is_ok_and(|metadata| metadata.is_dir());
             match block_on(odop.op.stat(target)) {
                 Ok(metadata) if metadata.is_file() && options == ListOptions::default() => {
                     Ok(vec![(key.clone(), metadata)])
                 }
                 Ok(metadata) if metadata.is_file() => list_key(options),
-                // A deleted key has no current version for stat, but a listing
-                // with versions or deleted still returns its entries.
-                Err(error)
-                    if error.kind() == opendal::ErrorKind::NotFound
-                        && (options.versions || options.deleted)
-                        && !target.ends_with('/') =>
-                {
-                    match list_key(options) {
-                        Ok(entries) if entries.is_empty() => Err(from_opendal(error)),
-                        listed => listed,
+                Ok(_) => list_directory(options),
+                // Stat finds no deleted file, and on an object store no directory at a
+                // path without a trailing `/`.
+                Err(error) if error.kind() == opendal::ErrorKind::NotFound => {
+                    match directory_path(&odop.op, target) {
+                        Some(directory) => {
+                            let key_entries = if options.versions || options.deleted {
+                                list_key(options.clone())
+                            } else {
+                                Ok(Vec::new())
+                            };
+                            match key_entries {
+                                Ok(entries) if entries.is_empty() && is_directory(&directory) => {
+                                    list_directory(options)
+                                }
+                                Ok(entries) if entries.is_empty() => Err(from_opendal(error)),
+                                listed => listed,
+                            }
+                        }
+                        None => Err(from_opendal(error)),
                     }
-                }
-                Ok(_) => {
-                    let directory = if target.ends_with('/') {
-                        target.to_owned()
-                    } else {
-                        format!("{target}/")
-                    };
-                    list(
-                        &directory,
-                        ListOptions {
-                            recursive: true,
-                            ..options
-                        },
-                    )
                 }
                 Err(error) => Err(from_opendal(error)),
             }
@@ -1127,13 +1140,24 @@ pub unsafe extern "C" fn od_table_copy_open(
                     ..Default::default()
                 },
             )) {
-                Ok(metadata) => metadata,
+                Ok(metadata) => Some(metadata),
+                // On an object store, stat finds no directory at a path without a
+                // trailing `/`.
+                Err(error)
+                    if error.kind() == opendal::ErrorKind::NotFound
+                        && directory_path(&source_op.op, source).is_some_and(|directory| {
+                            block_on(source_op.op.stat(&directory))
+                                .is_ok_and(|metadata| metadata.is_dir())
+                        }) =>
+                {
+                    None
+                }
                 Err(error) => {
                     set_opendal_error(err, &error);
                     return std::ptr::null_mut();
                 }
             };
-            if source_metadata.is_file() {
+            if let Some(source_metadata) = source_metadata.filter(Metadata::is_file) {
                 let source_size = source_metadata.content_length();
                 if let Some(hint) = options.source_content_length_hint {
                     if hint != source_size {
