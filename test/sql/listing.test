@@ -19,6 +19,17 @@ statement ok
 COPY (SELECT range AS id FROM range(1000))
 TO '{OPENDAL_BASE}/listing/single.parquet' (FORMAT parquet);
 
+# Paths that start with `single.parquet` and `tree`.
+statement ok
+COPY (SELECT 1 AS id) TO '{OPENDAL_BASE}/listing/single.parquet.bak' (FORMAT parquet);
+
+statement ok
+COPY (SELECT 1 AS id) TO '{OPENDAL_BASE}/listing/tree.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT 1 AS id, 1 AS part)
+TO '{OPENDAL_BASE}/listing/treehouse' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
+
 query I
 SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/') WHERE metadata.mode = 'directory';
 ----
@@ -46,10 +57,23 @@ FROM opendal_stat('{OPENDAL_BASE}/listing/single.parquet');
 ----
 single.parquet	true
 
+# A path without a trailing `/` lists that file or that directory, and no other
+# path that starts with it.
 query T
 SELECT name FROM opendal_ls('{OPENDAL_BASE}/listing/single.parquet');
 ----
 single.parquet
+
+query TI
+SELECT string_agg(DISTINCT metadata.mode, ',' ORDER BY metadata.mode), count(*)
+FROM opendal_ls('{OPENDAL_BASE}/listing/tree');
+----
+directory	3
+
+query I
+SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree', recursive := true) WHERE metadata.mode = 'file';
+----
+3
 
 query I
 SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/listing/tree/**/*.parquet')
@@ -86,6 +110,16 @@ query I
 SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/listing/tree/');
 ----
 3
+
+query I
+SELECT sum(file_count) FROM opendal_du('{OPENDAL_BASE}/listing/tree');
+----
+3
+
+statement error
+SELECT * FROM opendal_du('{OPENDAL_BASE}/listing/tre');
+----
+NotFound
 
 # A file path and a glob also group files by directory.
 query II

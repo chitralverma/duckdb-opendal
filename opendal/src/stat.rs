@@ -132,19 +132,10 @@ pub unsafe extern "C" fn od_dir_exists(
             }
         };
 
-        let target = if odop.op.info().hints().dir_stat() && !path.ends_with('/') {
-            format!("{path}/")
-        } else {
-            path.to_owned()
-        };
-        match block_on(odop.op.stat(&target)) {
-            Ok(meta) => {
+        match dir_exists(&odop.op, path) {
+            Ok(exists) => {
                 set_ok(err);
-                i8::from(meta.is_dir())
-            }
-            Err(e) if e.kind() == opendal::ErrorKind::NotFound => {
-                set_ok(err);
-                0
+                i8::from(exists)
             }
             Err(e) => {
                 set_opendal_error(err, &e);
@@ -152,6 +143,22 @@ pub unsafe extern "C" fn od_dir_exists(
             }
         }
     })
+}
+
+/// Whether `path` names a directory. A path that does not exist is not one.
+pub(crate) fn dir_exists(op: &opendal::Operator, path: &str) -> opendal::Result<bool> {
+    let target = directory_path(op, path).unwrap_or_else(|| path.to_owned());
+    match block_on(op.stat(&target)) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(e) if e.kind() == opendal::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// The path that names the directory at `path`: `path/`, when the service can
+/// stat a directory and `path` has no trailing `/`.
+pub(crate) fn directory_path(op: &opendal::Operator, path: &str) -> Option<String> {
+    (op.info().hints().dir_stat() && !path.ends_with('/')).then(|| format!("{path}/"))
 }
 
 /// Check whether `path` exists. Returns 1 if it exists, 0 if not, -1 on error

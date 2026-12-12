@@ -27,6 +27,15 @@ SELECT * FROM opendal_ls('s3://warehouse/data/', recursive := true);
 SELECT * FROM opendal_ls('s3://warehouse/data/**/part-[0-9].parquet');
 ```
 
+A path without a trailing `/` lists the file at that path and the entries of the
+directory at that path. It does not return other paths that start with it, such
+as `a.parquet.bak` for `a.parquet`.
+
+A case-insensitive file system, such as on macOS or Windows, finds `B.parquet`
+for a stored `b.parquet`, but its listing does not return that name. Then the
+file is listed with the path as given. With `start_after`, the call fails: give
+the name as it is stored. A directory name in another case needs a trailing `/`.
+
 A path that contains a wildcard switches to glob mode: see
 [Glob patterns](#glob-patterns). In glob mode, the pattern sets the depth and
 `recursive` has no effect.
@@ -58,9 +67,16 @@ SELECT * FROM opendal_stat(
 SELECT directory, file_count, total_size FROM opendal_du('s3://warehouse/data/');
 ```
 
-Rolls sizes up per parent directory. Accepts a file, a directory or a
-[glob](#glob-patterns); files and glob matches are grouped by their parent.
-Also takes `start_after`, `versions` and `deleted`.
+Rolls sizes up per parent directory. Accepts a file, a directory with or
+without a trailing `/`, or a [glob](#glob-patterns); files and glob matches are
+grouped by their parent. If a file and a directory have the same path, a path
+without a trailing `/` names the file.
+Also takes `start_after`, `versions` and `deleted`. They apply to a file too,
+so a file with one of these options needs a service that can list. A file name
+in another case follows the [`opendal_ls`](#opendal_ls) rule. With
+`versions`, each version counts as a file. With `deleted`, each deleted entry
+counts as a file too. Both also count a file that has no current version. If
+the service does not support an option, the query fails.
 
 ## `opendal_copy`
 
@@ -80,7 +96,10 @@ SELECT * FROM opendal_copy('s3://warehouse/data/**/*.parquet', 'azblob://backup/
 
 Returns one row per copied object — `source`, `destination`, `bytes_copied`,
 `metadata` — as each copy commits. For a directory or [glob](#glob-patterns)
-source, each file keeps its path relative to the fixed part of the source.
+source, each file keeps its path relative to the fixed part of the source. A
+directory source works with or without a trailing `/`, as for
+[`opendal_du`](#opendal_du). A directory or glob source needs a service that can
+list.
 
 Options: `if_not_exists`, `if_match`, `if_none_match`, `if_version_match`,
 `if_version_not_match` (conditions on the destination), `concurrent`,

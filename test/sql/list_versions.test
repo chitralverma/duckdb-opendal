@@ -1,5 +1,5 @@
 # name: test/sql/list_versions.test
-# description: `versions` and `deleted` in list mode and in glob mode
+# description: `versions` and `deleted` in list mode, in glob mode and for one file
 # group: [sql]
 
 require opendal
@@ -47,3 +47,34 @@ glob	versions	true	false	true
 list	deleted	false	true	true
 list	none	false	false	true
 list	versions	true	false	true
+
+# The key of `part=1` has a noncurrent version and a delete marker, but no
+# current version.
+query II
+SELECT
+    (SELECT sum(file_count) > 0 FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree/part=1/data_0.parquet', versions := true)),
+    (SELECT sum(file_count) > 0 FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree/part=1/data_0.parquet', deleted := true));
+----
+true	true
+
+statement error
+SELECT * FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree/part=1/missing.parquet', versions := true);
+----
+NotFound
+
+query I
+SELECT sum(file_count) > 1 FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree', versions := true);
+----
+true
+
+# Write `part=1` again. Its key then has a current version too.
+statement ok
+COPY (SELECT 3 AS id, 1 AS part) TO '{OPENDAL_VERSIONED_BASE}/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE_OR_IGNORE);
+
+query III
+SELECT
+    (SELECT sum(file_count) FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree/part=1/data_0.parquet')),
+    (SELECT sum(file_count) > 1 FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree/part=1/data_0.parquet', versions := true)),
+    (SELECT sum(file_count) > 1 FROM opendal_du('{OPENDAL_VERSIONED_BASE}/tree/part=1/data_0.parquet', deleted := true));
+----
+1	true	true

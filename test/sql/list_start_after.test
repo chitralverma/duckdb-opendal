@@ -39,8 +39,22 @@ FROM opendal_ls('{OPENDAL_BASE}/after/*.parquet', start_after := getvariable('af
 ----
 b.parquet,c.parquet
 
+query T
+SELECT string_agg(name, ',' ORDER BY name)
+FROM opendal_ls('{OPENDAL_BASE}/after', start_after := getvariable('after'));
+----
+b.parquet,c.parquet
+
 query I
 SELECT sum(file_count)
 FROM opendal_du('{OPENDAL_BASE}/after/*.parquet', start_after := getvariable('after'));
 ----
 2
+
+statement ok
+SET VARIABLE last = (SELECT path FROM opendal_ls('{OPENDAL_BASE}/after/c.parquet'));
+
+query I
+SELECT count(*) FROM opendal_du('{OPENDAL_BASE}/after', start_after := getvariable('last'));
+----
+0
