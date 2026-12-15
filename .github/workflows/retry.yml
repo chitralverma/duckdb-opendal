@@ -30,7 +30,7 @@ jobs:
           NOT_ACQUIRED: The job was not acquired by Runner
         run: |
           jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate \
-            --jq '.jobs[] | select(.name != "result" and (.conclusion == "cancelled" or .conclusion == "failure")) | .id')
+            --jq '.jobs[] | select(.conclusion == "cancelled" or (.conclusion == "failure" and .name != "result")) | .id')
           if [ -z "$jobs" ]; then
             echo "No job of attempt $RUN_ATTEMPT failed."
             exit 0
