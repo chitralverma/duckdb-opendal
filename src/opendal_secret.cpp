@@ -13,20 +13,30 @@
 namespace duckdb {
 
 static void CopyMap(CreateSecretInput &input, KeyValueSecret &secret, const std::string &name,
-                    const std::string &prefix) {
+                    const std::string &prefix, bool (*is_hidden)(const std::string &key) = nullptr) {
 	auto it = input.options.find(name);
 	if (it == input.options.end()) {
 		return;
 	}
 	ForEachMapEntry(it->second, [&](const std::string &key, const std::string &value) {
-		secret.secret_map[Identifier(prefix + key)] = Value(value);
+		Identifier entry(prefix + key);
+		secret.secret_map[entry] = Value(value);
+		if (is_hidden && is_hidden(key)) {
+			secret.redact_keys.insert(entry);
+		}
 	});
+}
+
+// OpenDAL does not mark which service keys are credentials, so `duckdb_secrets()` hides each `config` value.
+// `root` stays visible because it is a folder path in every service.
+static bool IsHiddenConfigKey(const std::string &key) {
+	return key != "root";
 }
 
 static unique_ptr<BaseSecret> CreateOpenDalSecret(ClientContext &, CreateSecretInput &input) {
 	auto secret = make_uniq<KeyValueSecret>(input.scope, input.type, input.provider, input.name);
 	secret->secret_map[Identifier("__scheme")] = Value(input.type.GetIdentifierName());
-	CopyMap(input, *secret, "config", "config.");
+	CopyMap(input, *secret, "config", "config.", IsHiddenConfigKey);
 	for (auto &section : OpenDalSections()) {
 		CopyMap(input, *secret, section.secret_parameter, section.OptionPrefix());
 	}
