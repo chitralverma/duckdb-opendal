@@ -34,9 +34,11 @@ pinned patch tag. So:
 | **Minor** (`v2.0.x` → `v2.1.x`) | Flip to the new line branch (see below). |
 
 **Daily health check:** the `schedule` cron in `MainDistributionPipeline.yml`
-rebuilds + tests against the current `v2.0-cyanoptera` head. It runs on `main`
-(not a tag) → `create-release-draft` skipped, nothing published. A red run = a new
-DuckDB patch broke us → fix, then cut a release.
+runs the tests and builds every target against the current `v2.0-cyanoptera` head.
+It runs on `main`, not on a tag, so `create-release-draft` is skipped and nothing is
+published. No other run cancels it, and jobs without a runner are rerun (see
+[CI](CONTRIBUTING.md#ci)). A red run means a new DuckDB patch broke the build:
+fix it, then cut a release.
 
 ### Minor bump (only) — see the [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill
 
@@ -119,6 +121,7 @@ for the full checklist. Summary:
    generated from the merged pull requests — nothing to write by hand; curate the
    draft the tag produces.
 4. **Commit and push `main`.** Record the commit SHA — this is the release commit.
+   Wait until the `main` run of that commit passes.
 5. **Tag `vX.Y.Z`** at that commit and push the tag. This triggers the
    `create-release-draft` job, which builds the per-platform binaries and drafts a
    GitHub release with generated notes. Review and **publish the draft**.
@@ -137,8 +140,9 @@ for the full checklist. Summary:
 ## The `create-release-draft` job
 
 Defined in `.github/workflows/MainDistributionPipeline.yml`, triggered on tags.
-It downloads the per-platform build artifacts, flattens/renames them, and creates
-a **draft** GitHub release with auto-generated notes.
+A tag run builds every target. The job downloads the per-platform build
+artifacts, flattens/renames them, and creates a **draft** GitHub release with
+auto-generated notes.
 
 Notes are generated from the merged pull requests, so PR titles are the
 changelog — see `CHANGELOG.md`.

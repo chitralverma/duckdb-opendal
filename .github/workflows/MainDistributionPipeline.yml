@@ -1,4 +1,4 @@
-# Staged pipeline: checks (cpp | rust) -> tests (rust + sql) -> build -> release (tags).
+# Staged pipeline: plan -> checks (cpp | rust) -> tests (rust + sql) -> build -> release (tags).
 name: Main Extension Distribution Pipeline
 run-name: Pipeline — ${{ github.head_ref || github.ref_name }} (${{ github.event_name }})
 on:
@@ -6,23 +6,50 @@ on:
     branches: [main]
     tags: ['**']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   # Daily rebuild against the latest v2.0.x patch (duckdb_version tracks a branch).
   schedule:
     - cron: '0 6 * * *'
 
-# One run per branch/PR/tag; a new push cancels the in-flight run.
+# A new PR run cancels the older run of that PR. Other runs never cancel each other.
+# A rerun keys on its run ID, so a rerun of an older commit does not cancel the newest PR run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least-privilege default; create-release-draft overrides with contents: write.
 permissions:
   contents: read
 
 jobs:
+  # Draft PRs run no checks. A PR that changes no build input builds one target per OS.
+  plan:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    outputs:
+      all_targets: ${{ steps.scope.outputs.all_targets }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BUILD_INPUTS: '\.cargo/.*|\.github/workflows/.*|opendal/(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)|CMakeLists\.txt|extension_config\.cmake|vcpkg\.json|Makefile|\.gitmodules|duckdb|extension-ci-tools'
+        run: |
+          all_targets=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the merge commit, so HEAD^1 is the base branch.
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            grep -qxE "$BUILD_INPUTS" <<<"$changed" || all_targets=false
+          fi
+          echo "all_targets=$all_targets" >> "$GITHUB_OUTPUT"
+
   cpp-checks:
     name: C++ checks (format, tidy)
+    needs: plan
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_code_quality.yml@v2.0-cyanoptera
     with:
       duckdb_version: v2.0-cyanoptera
@@ -32,6 +59,7 @@ jobs:
 
   rust-checks:
     name: Rust checks (fmt, clippy)
+    needs: plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -176,7 +204,7 @@ jobs:
   # Per-platform binaries. Tests already ran, so skip_tests — build + upload only.
   build:
     name: Build extension binaries
-    needs: [rust-tests, sql-tests]
+    needs: [plan, rust-tests, sql-tests]
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     with:
       # Track the v2.0 release branch (auto-picks v2.0.x patches). Flip only on a
@@ -189,9 +217,10 @@ jobs:
       # Exclude:
       # - WASM targets: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
       # - Windows MinGW target: Rtools MinGW toolchain is missing libgcc_eh.a which is required by rustc for the gnu target. Rely on standard MSVC instead.
-      exclude_archs: 'wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw'
+      # - linux_arm64 when the plan builds one target per OS.
+      exclude_archs: ${{ format('wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw{0}', needs.plan.outputs.all_targets != 'true' && ';linux_arm64' || '') }}
       # osx_amd64 and windows_arm64 are opt-in on the v2.0 matrix.
-      opt_in_archs: 'osx_amd64;windows_arm64'
+      opt_in_archs: ${{ needs.plan.outputs.all_targets == 'true' && 'osx_amd64;windows_arm64' || '' }}
       # 'auto' drops osx_arm64 and linux_arm64 on PRs.
       reduced_ci_mode: 'disabled'
 
@@ -243,3 +272,21 @@ jobs:
             dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The required pipeline check. A skipped job passes a required check. `result` needs every
+  # job, so a job skipped because a needed job failed shows up as that failure here.
+  result:
+    if: always()
+    needs: [plan, cpp-checks, rust-checks, rust-tests, sql-tests, build, create-release-draft]
+    runs-on: ubuntu-latest
+    steps:
+      # A passing result on a draft would satisfy the required check on its commit until the
+      # run that "Ready for review" starts creates a new result.
+      - if: github.event.pull_request.draft
+        run: |
+          echo "::error::The PR is a draft. Mark it ready for review to run the checks."
+          exit 1
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "::error::A job failed or was cancelled."
+          exit 1
