@@ -27,7 +27,7 @@ jobs:
     outputs:
       all_targets: ${{ steps.scope.outputs.all_targets }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
@@ -59,7 +59,7 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: 'recursive'
@@ -67,7 +67,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -76,7 +76,7 @@ jobs:
           key: cargo-registry-${{ hashFiles('opendal/Cargo.lock') }}
           restore-keys: cargo-registry-
       - name: Cache rust target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: opendal/target/
           key: rust-target-${{ runner.os }}-${{ hashFiles('opendal/Cargo.lock') }}
@@ -91,13 +91,13 @@ jobs:
     needs: [cpp-checks, rust-checks]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: 'recursive'
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -106,7 +106,7 @@ jobs:
           key: cargo-registry-${{ hashFiles('opendal/Cargo.lock') }}
           restore-keys: cargo-registry-
       - name: Cache rust target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: opendal/target/
           key: rust-target-${{ runner.os }}-${{ hashFiles('opendal/Cargo.lock') }}
@@ -128,7 +128,7 @@ jobs:
       # every such service's credentials (see CONTRIBUTING.md).
       OPENDAL_REQUIRE_CLOUD_TIERS: ${{ (vars.OPENDAL_REQUIRE_CLOUD_TIERS == '1' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))) && '1' || '0' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: 'recursive'
@@ -150,7 +150,7 @@ jobs:
         run: mkdir -p ccache_dir
 
       - name: Load Ccache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ./ccache_dir
           key: ccache-sqltests-${{ runner.os }}-v2.0-cyanoptera-${{ steps.ccache_timestamp.outputs.timestamp }}
@@ -159,7 +159,7 @@ jobs:
             ccache-sqltests-${{ runner.os }}-
 
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -185,7 +185,7 @@ jobs:
           done
 
       - name: Save Ccache
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ./ccache_dir
           key: ccache-sqltests-${{ runner.os }}-v2.0-cyanoptera-${{ steps.ccache_timestamp.outputs.timestamp }}

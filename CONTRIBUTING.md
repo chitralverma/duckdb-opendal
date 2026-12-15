@@ -250,8 +250,8 @@ make rust-lint           # clippy -D warnings
 uv run ruff format test/services && uv run ruff check test/services   # settings in pyproject.toml
 ```
 
-[CI](#ci) runs these checks on each PR that is ready for review. Keep changes
-formatter-clean.
+[CI](#ci) runs the C++ format/tidy checks and the Rust format/clippy checks.
+Keep changes formatter-clean.
 
 ## Pull requests
 
@@ -273,13 +273,14 @@ builds the extension binaries for these targets:
 
 `BUILD_INPUTS` in the workflow lists the build inputs.
 
-- A new push to a PR cancels the run of the older commit. Other runs never
-  cancel each other.
+- A new push to a PR cancels the run of the older commit, unless that run is a
+  rerun. Other runs never cancel each other.
 - `result` is the required check. It fails when a job fails or is cancelled, and
   on a draft PR.
 - When GitHub cancels a job because no runner is free,
   [`retry.yml`](.github/workflows/retry.yml) reruns the failed jobs, at most
-  twice. It does not rerun the runs of PRs from forks.
+  twice. It does not rerun a run when another job failed, when the PR has a newer
+  commit or is closed, or when the PR comes from a fork.
 
 ## License
 

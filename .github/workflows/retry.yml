@@ -17,28 +17,43 @@ jobs:
     permissions:
       actions: write
       checks: read
+      pull-requests: read
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           NOT_ACQUIRED: The job was not acquired by Runner
         run: |
           jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate \
-            --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | .id')
-          messages=""
-          for job in $jobs; do
-            messages+=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')$'\n'
-          done
-          if ! grep -qF "$NOT_ACQUIRED" <<<"$messages"; then
-            echo "No job of attempt $RUN_ATTEMPT lacked a runner."
+            --jq '.jobs[] | select(.name != "result" and (.conclusion == "cancelled" or .conclusion == "failure")) | .id')
+          if [ -z "$jobs" ]; then
+            echo "No job of attempt $RUN_ATTEMPT failed."
             exit 0
           fi
+          for job in $jobs; do
+            messages=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
+            if ! grep -qF "$NOT_ACQUIRED" <<<"$messages"; then
+              echo "Job $job did not fail for lack of a runner."
+              exit 0
+            fi
+          done
 
           sleep $((60 << (RUN_ATTEMPT - 1)))
           if [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt')" != "$RUN_ATTEMPT" ]; then
             echo "Run $RUN_ID was rerun already."
             exit 0
+          fi
+          if [ "$EVENT" = pull_request ]; then
+            pr_head=$(gh api -X GET "repos/$GH_REPO/pulls" -f state=open -f "head=${GH_REPO%%/*}:$HEAD_BRANCH" \
+              --jq '.[0].head.sha // ""')
+            if [ "$pr_head" != "$HEAD_SHA" ]; then
+              echo "The PR of $HEAD_BRANCH is closed or has a newer commit."
+              exit 0
+            fi
           fi
           gh run rerun "$RUN_ID" --failed
