@@ -274,6 +274,8 @@ jobs:
     if: always()
     needs: [plan, cpp-checks, rust-checks, rust-tests, sql-tests, build, create-release-draft]
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
     steps:
       # A passing result on a draft would satisfy the required check on its commit until the
       # run that "Ready for review" starts creates a new result.
@@ -281,7 +283,15 @@ jobs:
         run: |
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      # `needs.build.result` can be `success` when a job of the called workflow was cancelled.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          echo "::error::A job failed or was cancelled."
-          exit 1
+          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
+            --jq '.jobs[] | select(.name != "result" and (.conclusion == "failure" or .conclusion == "cancelled")) | .name')
+          if [ -n "$failed" ]; then
+            echo "::error::These jobs failed or were cancelled: $(paste -sd, - <<<"$failed")"
+            exit 1
+          fi
