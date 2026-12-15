@@ -29,7 +29,7 @@ CREATE SECRET warehouse (
 A secret has these sections. `config` holds the settings of the service (see
 the [service guides](services/README.md)). The other sections are the same for
 every service, and the [option reference](#option-reference) gives their keys.
-`duckdb_secrets()` shows each `config` value as `redacted`.
+`duckdb_secrets()` shows each `config` value as `redacted`, except `root`.
 
 | Section                             | Controls                               |
 | ----------------------------------- | -------------------------------------- |
