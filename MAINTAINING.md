@@ -36,8 +36,8 @@ pinned patch tag. So:
 **Daily health check:** the `schedule` cron in `MainDistributionPipeline.yml`
 runs the tests and builds every target against the current `v2.0-cyanoptera` head.
 It runs on `main`, not on a tag, so `create-release-draft` is skipped and nothing is
-published. No other run cancels it, and jobs without a runner are rerun (see
-[CI](CONTRIBUTING.md#ci)). A red run means a new DuckDB patch broke the build:
+published. No other run cancels it, and `retry.yml` reruns jobs without a runner
+(see [CI](CONTRIBUTING.md#ci)). A red run means a new DuckDB patch broke the build:
 fix it, then cut a release.
 
 ### Minor bump (only) — see the [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill

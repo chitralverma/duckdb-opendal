@@ -37,7 +37,7 @@ DuckDB / OpenDAL upgrades for this release are already merged.
    gh run list --workflow MainDistributionPipeline.yml --event push --commit <release-sha>
    gh run watch <run-id> --exit-status
    ```
-   When a job fails only because it got no runner, `retry.yml` starts a new
+   When GitHub cancels a job because no runner is free, `retry.yml` starts a new
    attempt of the same run. Watch that attempt.
 5. **Tag and push**:
    ```sh

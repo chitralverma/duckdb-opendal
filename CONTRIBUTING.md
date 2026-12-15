@@ -119,11 +119,11 @@ tests gated on a service variable skip. Use `make test-local` or `make test-comm
 `test/services/run_tiers.py` finds the services from their directories and
 gives each one a kind:
 
-| Kind       | Has                    | Backend                                  |
-| ---------- | ---------------------- | ---------------------------------------- |
-| `local`    | only `config.json`     | nothing to start (`fs`, `memory`)        |
-| `emulator` | `docker-compose.yml`   | an emulator in Docker, in every CI run   |
-| `cloud`    | `config.template.json` | a real account, only where secrets exist |
+| Kind       | Has                    | Backend                                     |
+| ---------- | ---------------------- | ------------------------------------------- |
+| `local`    | only `config.json`     | nothing to start (`fs`, `memory`)           |
+| `emulator` | `docker-compose.yml`   | an emulator in Docker, in every CI test run |
+| `cloud`    | `config.template.json` | a real account, only where secrets exist    |
 
 The end of a config's `description`, in parentheses, names the backend. The
 tier table shows it. `make test-tiers` (CI's `Run test tiers` step) runs every
@@ -266,7 +266,7 @@ builds the extension binaries for these targets:
 
 | Event | Targets |
 | --- | --- |
-| Draft PR | None. No check, test or build job runs. |
+| Draft PR | None. Only `result` runs, and it fails. |
 | PR that is ready for review | `linux_amd64`, `osx_arm64`, `windows_amd64` |
 | PR that is ready for review and changes a build input | Every target |
 | Push to `main`, tag, daily schedule, manual run | Every target |
