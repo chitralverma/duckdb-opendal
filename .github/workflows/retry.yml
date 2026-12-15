@@ -1,4 +1,3 @@
-# Rerun the failed jobs of a pipeline run when GitHub cancelled a job because no runner was free.
 name: Retry jobs without a runner
 on:
   workflow_run:
