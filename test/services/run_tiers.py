@@ -67,6 +67,7 @@ KINDS = {
 DESCRIPTION_BACKEND = re.compile(r"\(([^()]*)\)\s*$")
 TIER_ADDRESS_VAR = re.compile(r"^OPENDAL_TIER_ADDRESS\w*$")
 TIER_ADDRESS = re.compile(r"^export (OPENDAL_TIER_ADDRESS\w*)=\S+:(\d+)$")
+PING_PONG = re.compile(r"\bvia (DERP\([^)]+\)|\S+) in (\S+)")
 TIER_BACKEND_PORT = 4000
 TIER_BACKEND_WAIT = 30 * 60
 TIER_ADDRESSES_DIR = "build/tier-addresses"
@@ -168,6 +169,38 @@ def make(target, *variables, capture=False, log=None):
     return run.stdout if run.returncode == 0 else None
 
 
+def utc_now():
+    return time.strftime("%H:%M:%SZ", time.gmtime())
+
+
+def format_duration(seconds):
+    total = round(seconds)
+    if total < 60:
+        return f"{total}s"
+    minutes, rem = divmod(total, 60)
+    return f"{minutes}m{rem:02d}s"
+
+
+def ping_summary(host):
+    """Short path and RTT summary (no IPs) from one `tailscale ping`, or empty string."""
+    try:
+        run = subprocess.run(
+            ["tailscale", "ping", "-c", "1", "--timeout=5s", host],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return ""
+    for line in run.stdout.splitlines():
+        match = PING_PONG.search(line)
+        if match:
+            hop = match.group(1) if match.group(1).startswith("DERP(") else "direct"
+            return f"{hop}, {match.group(2)}"
+    return ""
+
+
 def forward(listen_host, target_host, ports):
     """Forward TCP from `listen_host` to `target_host` in a background thread.
 
@@ -175,7 +208,12 @@ def forward(listen_host, target_host, ports):
     Returns the same map with the listen ports in use.
     """
     loop = asyncio.new_event_loop()
-    threading.Thread(target=loop.run_forever, daemon=True).start()
+
+    def run_loop():
+        asyncio.set_event_loop(loop)
+        loop.run_forever()
+
+    threading.Thread(target=run_loop, daemon=True).start()
 
     async def pipe(reader, writer):
         while True:
@@ -241,6 +279,8 @@ def serve(address):
         for service in discover():
             if service["kind"] == "emulator":
                 name = service["name"]
+                started = utc_now()
+                t0 = time.monotonic()
                 group(f"{name} up")
                 try:
                     stdout = make(f"{name}-up", capture=True)
@@ -253,6 +293,11 @@ def serve(address):
                         tiers[name] = addresses
                 finally:
                     endgroup()
+                status = "up" if tiers.get(name) is not None else "failed (up)"
+                print(
+                    f"{name}: {status} in {format_duration(time.monotonic() - t0)} ({started} -> {utc_now()})",
+                    flush=True,
+                )
         ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
         served = forward(address, "127.0.0.1", dict.fromkeys(ports, 0))
         advertised = {
@@ -355,7 +400,9 @@ def attach(host):
             time.sleep(15)
     ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
     local = forward("127.0.0.1", address, dict.fromkeys(ports, 0))
-    print(f"The tier backend {host} serves {len(tiers)} tiers.", flush=True)
+    path = ping_summary(host)
+    suffix = f" ({path})" if path else ""
+    print(f"The tier backend {host} serves {len(tiers)} tiers{suffix}.", flush=True)
     return {
         name: None if addresses is None else {variable: local[port] for variable, port in addresses.items()}
         for name, addresses in tiers.items()
@@ -485,16 +532,21 @@ def main():
     if args.tier_backend and any(s["kind"] == "emulator" for s in services):
         tiers = attach(args.tier_backend)
 
+    wall_start = time.monotonic()
+
     def run(service, log=None):
+        started = utc_now()
         start = time.monotonic()
-        return service, run_tier(service, tiers, log), time.monotonic() - start
+        result = run_tier(service, tiers, log)
+        return service, result, time.monotonic() - start, started, utc_now()
 
     def finish(entry, output=None):
-        service, result, _ = entry
+        service, result, seconds, started, ended = entry
         if output is not None:
             group(f"{service['name']} ({service['kind']}: {service['backend']})")
             print(output, end="" if not output or output.endswith("\n") else "\n", flush=True)
         endgroup()
+        print(f"{service['name']}: {result} in {format_duration(seconds)} ({started} -> {ended})", flush=True)
         if result.startswith("failed") and IN_ACTIONS:
             print(f"::error title=SQL tier {service['name']}::{service['name']} {result}", flush=True)
 
@@ -502,6 +554,8 @@ def main():
     if remote:
         # Pre-create the root so parallel `unittest` processes do not race creating or reclaiming it.
         os.makedirs(os.path.join(render_config.REPO_ROOT, "duckdb_unittest_tempdir"), exist_ok=True)
+        names = ", ".join(s["name"] for s in remote)
+        print(f"[{utc_now()}] Running {len(remote)} emulator tiers in parallel: {names}", flush=True)
     logs = {s["name"]: [] for s in remote}
     by_name = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(len(remote), 1)) as pool:
@@ -526,16 +580,17 @@ def main():
     results = [by_name[s["name"]] for s in services]
 
     width = max((len(s["name"]) for s in services), default=0)
-    print("\nResults")
-    for service, result, seconds in results:
-        print(f"  {service['name']:<{width}}  {service['kind']:<8}  {result:<15}  {seconds:4.0f}s")
-    failures = [service["name"] for service, result, _ in results if result.startswith("failed")]
-    counts = {r: sum(1 for _, result, _ in results if result == r) for r in ("passed", "skipped")}
+    print(f"\nResults (total wall time: {format_duration(time.monotonic() - wall_start)})")
+    for service, result, seconds, started, ended in results:
+        dur = format_duration(seconds)
+        print(f"  {service['name']:<{width}}  {service['kind']:<8}  {result:<15}  {dur:>6}  ({started} -> {ended})")
+    failures = [service["name"] for service, result, *_ in results if result.startswith("failed")]
+    counts = {r: sum(1 for _, result, *_ in results if result == r) for r in ("passed", "skipped")}
     line = f"{counts['passed']} passed, {counts['skipped']} skipped, {len(failures)} failed"
     print(line + (f": {' '.join(failures)}" if failures else ""))
 
     if args.results:
-        rows = [{"name": s["name"], "kind": s["kind"], "result": result} for s, result, _ in results]
+        rows = [{"name": s["name"], "kind": s["kind"], "result": result} for s, result, *_ in results]
         rows += [{"name": s["name"], "kind": s["kind"], "result": f"not run ({s['not_run']})"} for s in dropped]
         os.makedirs(os.path.dirname(os.path.abspath(args.results)), exist_ok=True)
         with open(args.results, "w", encoding="utf-8") as handle:
