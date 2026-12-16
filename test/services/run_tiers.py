@@ -321,7 +321,9 @@ def main():
     parser.add_argument("--results", metavar="FILE", help="write the result of each tier to FILE as JSON")
     parser.add_argument("--serve", metavar="ADDRESS", help="be a tier backend on ADDRESS")
     parser.add_argument("--summary", metavar="DIR", help="print the table of the result files in DIR")
-    parser.add_argument("names", nargs="*", help="run only these services (default: the whole plan); the targets with --summary")
+    parser.add_argument(
+        "names", nargs="*", help="run only these services (default: the whole plan); the targets with --summary"
+    )
     args = parser.parse_args()
 
     if args.serve:
