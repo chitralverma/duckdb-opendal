@@ -290,8 +290,8 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
-            --jq '.jobs[] | select(.name != "result" and (.conclusion == "failure" or .conclusion == "cancelled")) | .name')
+            --jq '.jobs[] | select(.name != "result" and (.conclusion | IN("success", "skipped", "neutral") | not)) | "\(.name): \(.conclusion)"')
           if [ -n "$failed" ]; then
-            echo "::error::These jobs failed or were cancelled: $(paste -sd, - <<<"$failed")"
+            echo "::error::These jobs did not succeed: $(paste -sd, - <<<"$failed")"
             exit 1
           fi
