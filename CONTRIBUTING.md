@@ -32,8 +32,8 @@ duckdb/                    submodule at the DuckDB release tag that CI builds wi
 extension-ci-tools/        submodule on the v2.0-cyanoptera branch
 ```
 
-> `make update` and `git submodule update --remote` move `duckdb` off the release
-> tag to its branch head. Move it with the
+> `make pull`, `make update` and `git submodule update --remote` move `duckdb` off
+> the release tag to its branch head. Move it with the
 > [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill instead.
 
 > Generated files (`src/include/rust.h`) are produced by cbindgen — never hand-edit.

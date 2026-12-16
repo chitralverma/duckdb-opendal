@@ -45,7 +45,7 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
      expression of the `build` job.
 2. **Point the `duckdb` submodule at the release tag**:
    ```sh
-   git -C duckdb fetch --depth 1 origin tag vX.Y.Z
+   git -C duckdb fetch origin tag vX.Y.Z
    git -C duckdb checkout --detach vX.Y.Z
    git add duckdb
    git submodule status duckdb extension-ci-tools

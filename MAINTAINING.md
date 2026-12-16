@@ -13,7 +13,7 @@ matrix](README.md#compatibility) records them per release.
 
 | Axis | Pinned by | Moves when |
 | --- | --- | --- |
-| **A. DuckDB** (+ `extension-ci-tools`) | The `duckdb` submodule at a DuckDB **release tag**. The `plan` job of `.github/workflows/MainDistributionPipeline.yml` reads the tag from it. The **release-line branch** (`v2.0-cyanoptera`) for `extension-ci-tools` | DuckDB ships a new **patch** or **minor** |
+| **A. DuckDB** (+ `extension-ci-tools`) | The `duckdb` submodule at a DuckDB **release tag**, and the `extension-ci-tools` **release-line branch** (`v2.0-cyanoptera`) | DuckDB ships a new **patch** or **minor** |
 | **B. OpenDAL** | release version **or** git `rev` on the OpenDAL deps in `opendal/Cargo.toml` + `opendal/Cargo.lock` | you want newer OpenDAL, a fix, or new-service support |
 | **C. The extension** | `version` in `opendal/Cargo.toml` (source of truth), mirrored to the `community-extensions` registry `description.yml`, plus the compiled-in service set (`opendal/Cargo.toml [features]`) | you ship features or fixes |
 
@@ -27,8 +27,13 @@ matrix](README.md#compatibility) records them per release.
 
 The pipeline builds and tests with the DuckDB **release tag** that the community
 registry uses. A binary loads only in the DuckDB version that it was built for.
-`extension-ci-tools` stays on the release-line branch (`v2.0-cyanoptera`), so its
-fixes arrive without a change here.
+The `plan` job of `.github/workflows/MainDistributionPipeline.yml` reads the tag
+from the `duckdb` submodule.
+
+The pipeline calls the `extension-ci-tools` workflows at the release-line branch
+(`v2.0-cyanoptera`), so their fixes arrive without a change here. `SQL tests` and
+local builds use the makefiles of the `extension-ci-tools` submodule, which moves
+only on a minor.
 
 | Event | Action |
 | --- | --- |
