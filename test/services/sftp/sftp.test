@@ -2,9 +2,8 @@
 # description: sftp://-specific behavior (host key checks, logins, connection errors, server-side copy)
 # group: [sftp]
 
-# Only the sftp config sets `OPENDAL_SFTP_AUTHORITY`. Needs a running OpenSSH server and the
-# SSH agent of `client.sh`. `unittest` gives each run an empty home folder, so `known_hosts`
-# starts empty.
+# Only the sftp config sets `OPENDAL_SFTP_AUTHORITY`. Needs a running OpenSSH server.
+# `unittest` gives each run an empty home folder, so `known_hosts` starts empty.
 
 require opendal
 
@@ -49,16 +48,6 @@ CREATE SECRET sftp_key (
 
 statement ok
 SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/key/');
-
-# Without `password` and `key`, the keys in the SSH agent log in.
-statement ok
-CREATE SECRET sftp_agent (
-    TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/agent',
-    config MAP{'user': '{OPENDAL_SFTP_USER}', 'root': '{OPENDAL_SFTP_ROOT}'}
-);
-
-statement ok
-SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/agent/');
 
 # A failed login is permanent, so the extension does not retry it.
 statement ok

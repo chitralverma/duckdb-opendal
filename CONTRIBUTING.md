@@ -83,14 +83,14 @@ its own directory in `test/services/<svc>/`:
 | `config.json`          | The `--test-config`: `test_env` binds `{OPENDAL_BASE}` and the service parameters. An emulator tier writes its address as `${OPENDAL_TIER_ADDRESS}`. |
 | `config.template.json` | A cloud service's config instead of `config.json`, with `${VAR}` credential placeholders. End the `OPENDAL_BASE` path with `${OPENDAL_BASE_SUFFIX}`: CI sets it for each target, so that the target jobs of one run use different paths. |
 | `secret.sql`           | The config's `init_script`: the `CREATE SECRET` statements for the service.                          |
-| `<svc>.test`           | Optional tests for rules specific to the service. Gate them on a variable that only its config sets, unless they need no service. |
+| `*.test`               | Optional tests for rules specific to the service. Put a test that some platforms cannot run in its own file, with `require notwindows` or similar. Gate them on a variable that only its config sets, unless they need no service. |
 | `docker-compose.yml`   | Makes the service an emulator tier. `<svc>-up` runs `up -d --wait`, so give each long-running container a healthcheck. Publish each port as `127.0.0.1::<container port>`. |
 | `init.sh`, `init.py`   | Optional seed script for a compose service named `init` behind `profiles: ["init"]`. `<svc>-up` runs it after the other services are healthy. |
 | `client.env`           | Optional `KEY=value` lines that `test-common-<svc>` exports to the test process. A value can use the tier addresses. |
 | `client.sh`            | Optional `sh` script that runs its arguments as the test process. Use it for client state that must exist while the tests run, such as an SSH agent. |
 
 `make test-common-<svc>` exports `client.env`, then runs `test/sql/*` and
-`<svc>.test`, through `client.sh` if it exists, with `DUCKDB_TEST_CONFIG` set to the config that
+each `*.test` of the service, through `client.sh` if it exists, with `DUCKDB_TEST_CONFIG` set to the config that
 `render_config.py` prints. It prints each `unittest` command, so you can run a failed one again.
 For an emulator tier, it first exports the tier addresses, `127.0.0.1:<host port>`:
 
@@ -127,7 +127,7 @@ gives each one a kind:
 | Kind       | Has                    | Backend                                     |
 | ---------- | ---------------------- | ------------------------------------------- |
 | `local`    | only `config.json`     | nothing to start (`fs`, `memory`)           |
-| `emulator` | `docker-compose.yml`   | an emulator in Docker, in each Linux CI job |
+| `emulator` | `docker-compose.yml`   | an emulator in Docker                       |
 | `cloud`    | `config.template.json` | a real account, only where secrets exist    |
 
 The end of a config's `description`, in parentheses, names the backend. The
@@ -137,9 +137,39 @@ tier: passed, failed at a step, or skipped. Under GitHub Actions the table also
 goes to the job summary. No CI step names a service; only `test-local` names
 `fs` and `memory`.
 
-Hosted macOS and Windows runners cannot run Linux containers. There,
-`run_tiers.py --have-containers false` drops the emulator tiers, and the table
-lists them as not run.
+In CI, each target job runs its emulator tiers on its own tier backend: a
+Linux job that runs the same compose projects and joins a private
+[Tailscale](https://tailscale.com) network (the tailnet) with the target job.
+Hosted macOS and Windows runners cannot run Linux containers, and all targets
+use the same kind of server and network path:
+
+```mermaid
+sequenceDiagram
+    participant T as Target job
+    participant B as Tier backend job
+    B->>B: make <svc>-up for every emulator tier
+    B->>B: run_tiers.py --serve: forward the tier ports to the tailnet address
+    T->>T: build the extension
+    T->>B: run_tiers.py --tier-backend: wait for the tier ports
+    T->>T: forward each port to 127.0.0.1, then make test-common-<svc>
+    B->>B: end when the target job ends
+```
+
+- The test process connects to `127.0.0.1:<port>`, as on a developer machine.
+  So an emulator that checks the `Host` header or returns its own address
+  works unchanged.
+- The tier backend ends when its target job ends. It fails when the target job
+  does not succeed, so that "Re-run failed jobs" starts both again. It times
+  out after 60 minutes.
+- The target job waits up to 30 minutes for its tier backend. A tier that the
+  tier backend could not start fails at `up`.
+- `run_tiers.py --summary` makes the run summary: one table with one row per
+  service and one column per target.
+- Fork PRs have no secrets, so they cannot join the tailnet. Then the Linux
+  target jobs run the emulator tiers on their own runner, and the other target
+  jobs list them as not run.
+- The tailnet needs a one-time setup. See
+  [MAINTAINING.md](MAINTAINING.md#the-ci-tailnet).
 
 Each worktree runs its emulator tiers in its own compose project,
 `opendal-<svc>-<id>`, where `<id>` is a hash of the worktree path. Docker
@@ -187,7 +217,7 @@ A read-only service (`http`) cannot run the common suite, because the suite
 seeds its data by writing. Its config sets neither `OPENDAL_BASE` nor
 `OPENDAL_EXTERNAL_BASE`. Only the tests that need no service and the tests that
 read `OPENDAL_CACHED_FILE` run. Its read, stat and capability tests go in
-`<svc>.test`.
+its own `*.test` files.
 
 ### External-object fixtures
 
@@ -278,8 +308,9 @@ then builds, tests and uploads the extension:
    community registry does. The build links the prebuilt DuckDB library of the
    DuckDB commit, so DuckDB does not compile. It also links DuckDB's `unittest` and
    `unittest_opendal` with the extension inside.
-2. `make test-cpp` and `run_tiers.py` run on that build. The `osx_amd64` job
-   builds on an arm64 runner and runs its tests under Rosetta 2.
+2. `make test-cpp` and `run_tiers.py` run on that build, with the emulator
+   tiers on the [tier backend](#service-tiers) of the target. The `osx_amd64`
+   job builds on an arm64 runner and runs its tests under Rosetta 2.
 3. The DuckDB release CLI of the same version loads the `.duckdb_extension`
    file that the job uploads.
 

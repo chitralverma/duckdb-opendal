@@ -32,10 +32,12 @@ jobs:
     outputs:
       # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
       duckdb_version: ${{ github.event_name == 'schedule' && 'v2.0-cyanoptera' || steps.duckdb.outputs.version }}
+      duckdb_release: ${{ steps.duckdb.outputs.version }}
       build_matrix: ${{ steps.matrix.outputs.build_matrix }}
       vcpkg_url: ${{ steps.matrix.outputs.vcpkg_url }}
       vcpkg_commit: ${{ steps.matrix.outputs.vcpkg_commit }}
       rust_inputs: ${{ steps.scope.outputs.rust_inputs }}
+      tier_backends: ${{ steps.tailnet.outputs.tier_backends }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -72,6 +74,17 @@ jobs:
           fi
           echo "all_targets=$all_targets" >> "$GITHUB_OUTPUT"
           echo "rust_inputs=${{ hashFiles('opendal/Cargo.lock', 'opendal/Cargo.toml', '.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
+      # Fork PRs get no secrets. Then only the Linux target jobs run the emulator tiers, on their own runner.
+      - id: tailnet
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+        run: |
+          if [ -n "$TS_OAUTH_CLIENT_ID" ] && [ -n "$TS_AUDIENCE" ]; then
+            echo "tier_backends=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::TS_OAUTH_CLIENT_ID or TS_AUDIENCE is not set, so no tier backend runs."
+          fi
       - uses: actions/setup-go@v7
         with:
           go-version-file: extension-ci-tools/scripts/extbuild/go.mod
@@ -94,7 +107,8 @@ jobs:
           extension-ci-tools/scripts/extbuild/build/extbuild matrix --input extension-ci-tools/config/distribution_matrix.json \
             --exclude "$exclude" --opt-in "$opt_in" --reduced-ci-mode disabled --out "$matrices"
           build_matrix=$(jq -cRn '{include: [inputs | capture("^(?<os>linux|osx|windows)_matrix=(?<m>.+)$") | .os as $os
-            | (.m | fromjson | .include // [])[] | . + {ci_platform: {linux: "linux", osx: "macos", windows: "windows"}[$os]}]}' "$matrices")
+            | (.m | fromjson | .include // [])[] | . + {ci_platform: {linux: "linux", osx: "macos", windows: "windows"}[$os],
+            tier_backend: ("opendal-" + (.duckdb_arch | gsub("_"; "-")))}]}' "$matrices")
           echo "build_matrix=$build_matrix" | tee -a "$GITHUB_OUTPUT"
           distribution=extension-ci-tools/.github/workflows/_extension_distribution.yml
           echo "vcpkg_url=$(yq '.on.workflow_call.inputs.vcpkg_url.default' "$distribution")" >> "$GITHUB_OUTPUT"
@@ -173,6 +187,9 @@ jobs:
     name: ${{ matrix.duckdb_arch }}
     needs: [plan, cpp-checks, rust-checks]
     runs-on: ${{ startsWith(matrix.runner, '[') && fromJSON(matrix.runner) || matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
@@ -211,6 +228,7 @@ jobs:
       # Fork PRs get no secrets, so `run_tiers.py` drops the cloud tiers.
       HAVE_SECRETS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
       OPENDAL_BASE_SUFFIX: -${{ matrix.duckdb_arch }}
+      TIER_BACKEND: ${{ needs.plan.outputs.tier_backends == 'true' && format('{0}-{1}-{2}', matrix.tier_backend, github.run_id, github.run_attempt) || '' }}
       # Where a skipped credential-gated tier must fail instead. Opt-in: set the
       # repo variable OPENDAL_REQUIRE_CLOUD_TIERS=1 once OPENDAL_TEST_ENV holds
       # every such service's credentials (see CONTRIBUTING.md).
@@ -356,9 +374,17 @@ jobs:
         shell: bash
         run: make test-cpp
 
+      - name: Test / Join the tailnet of the tier backend
+        if: env.TIER_BACKEND
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+
       # `OPENDAL_TEST_ENV` has one `KEY=value` line for each cloud tier variable (see CONTRIBUTING.md).
-      # Hosted macOS and Windows runners cannot run Linux containers.
       - name: Test / Test tiers
+        id: tiers
         shell: bash
         env:
           OPENDAL_TEST_ENV: ${{ secrets.OPENDAL_TEST_ENV }}
@@ -370,7 +396,17 @@ jobs:
             export "${line?}"
           done <<<"$OPENDAL_TEST_ENV"
           unset OPENDAL_TEST_ENV
-          python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS" --have-containers ${{ runner.os == 'Linux' }}
+          python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS" --have-containers ${{ runner.os == 'Linux' }} \
+            ${TIER_BACKEND:+--tier-backend "$TIER_BACKEND"} --results "build/tier-results/$DUCKDB_PLATFORM.json"
+
+      - name: Upload / Tier results
+        if: always() && steps.tiers.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tier-results-${{ matrix.duckdb_arch }}
+          path: build/tier-results/${{ matrix.duckdb_arch }}.json
+          if-no-files-found: ignore
+          overwrite: true
 
       - name: Upload / Prepare artifacts
         id: artifacts
@@ -391,6 +427,63 @@ jobs:
           if-no-files-found: error
           name: ${{ steps.artifacts.outputs.artifact_name }}
           path: ${{ steps.artifacts.outputs.artifact_path }}
+
+  # The emulator tiers of one target job, which reaches them over the tailnet. It ends when that job ends,
+  # and fails when that job does not succeed, so that `gh run rerun --failed` starts both again.
+  tier-backend:
+    name: ${{ matrix.duckdb_arch }} tier backend
+    needs: [plan, cpp-checks, rust-checks]
+    if: needs.plan.outputs.tier_backends == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: duckdb/extension-ci-tools
+          ref: ${{ env.CI_TOOLS_VERSION }}
+          path: extension-ci-tools
+      # `make fixtures` writes the fixtures with the DuckDB shell, which the release CLI of the same version is.
+      - name: DuckDB release CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUCKDB_RELEASE: ${{ needs.plan.outputs.duckdb_release }}
+        run: |
+          mkdir -p build/release
+          gh release download "$DUCKDB_RELEASE" -R duckdb/duckdb -p duckdb-cli-linux-amd64.tar.gz -O - | tar -xz -C build/release duckdb
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          hostname: ${{ matrix.tier_backend }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Serve the emulator tiers until the target job ends
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
+          TARGET_JOB: ${{ matrix.duckdb_arch }}
+        run: |
+          python3 test/services/run_tiers.py --serve "$(tailscale ip -4)" &
+          server=$!
+          while kill -0 "$server" 2> /dev/null; do
+            sleep 20
+            state=$(gh api "$JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"') || continue
+            case "$state" in
+              "completed success") exit 0 ;;
+              completed*)
+                echo "::error::The target job $TARGET_JOB ended with ${state#completed }."
+                exit 1 ;;
+            esac
+          done
+          echo "::error::The tier backend stopped before the target job $TARGET_JOB ended."
+          exit 1
 
   # Downloadable per-platform binaries (unsigned/manual installs); the community
   # registry builds from source and doesn't use these. See MAINTAINING.md.
@@ -444,9 +537,10 @@ jobs:
   # A skipped job passes a required check.
   result:
     if: always()
-    needs: [plan, cpp-checks, rust-checks, rust-tests, build, create-release-draft]
+    needs: [plan, cpp-checks, rust-checks, rust-tests, build, tier-backend, create-release-draft]
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       actions: read
     steps:
       # A passing result on a draft would satisfy the required check on its commit until the
@@ -455,6 +549,23 @@ jobs:
         run: |
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
+      - if: needs.plan.result == 'success'
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: test/services
+      - if: needs.plan.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tier-results-*
+          path: build/tier-results
+          merge-multiple: true
+      - name: Table of the tier results
+        if: needs.plan.result == 'success'
+        env:
+          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "$GITHUB_STEP_SUMMARY"
       # `needs.cpp-checks.result` can be `success` when a job of the called workflow was cancelled.
       - env:
           GH_TOKEN: ${{ github.token }}

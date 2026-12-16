@@ -29,8 +29,10 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           NOT_ACQUIRED: The job was not acquired by Runner
         run: |
+          # A tier backend fails when its target job does, so the target job tells why.
           jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate \
-            --jq '.jobs[] | select(.conclusion == "cancelled" or (.conclusion == "failure" and .name != "result")) | .id')
+            --jq '.jobs[] | select(.name | endswith(" tier backend") | not)
+              | select(.conclusion == "cancelled" or (.conclusion == "failure" and .name != "result")) | .id')
           if [ -z "$jobs" ]; then
             echo "No job of attempt $RUN_ATTEMPT failed."
             exit 0

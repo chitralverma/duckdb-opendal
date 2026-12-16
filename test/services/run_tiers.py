@@ -10,23 +10,46 @@ Each directory `test/services/<svc>/` with a config is a tier of one kind:
             credentials (see render_config.py)
 
 The plan prints first. Every tier runs, also after a failure, and then one
-result line prints per tier. Under GitHub Actions the results also go to the
-job summary. The exit code is 1 if a tier failed.
+result line prints per tier. The exit code is 1 if a tier failed.
 
 `--have-secrets false` drops the cloud tiers, and `--have-containers false`
-drops the emulator tiers. The plan and the job summary list them as not run.
+drops the emulator tiers. The plan lists them as not run.
+
+A tier backend runs the emulator tiers for a machine without Docker:
+
+  --serve ADDRESS       runs `make <svc>-up` for every emulator tier, then
+                        forwards each published port from the same port on
+                        ADDRESS, and serves the ports of each tier as JSON on
+                        port TIER_BACKEND_PORT of ADDRESS, until it is stopped.
+  --tier-backend HOST   runs the emulator tiers against the tier backend that
+                        the tailnet knows as HOST. It forwards each port of
+                        the backend from a free port on 127.0.0.1, because some
+                        emulators answer only a loopback Host header.
+
+`--results FILE` writes the result of each tier to FILE as JSON. `--summary DIR`
+prints one Markdown table of the files `DIR/<target>.json` of the targets.
 
 Usage:
-  run_tiers.py [--have-secrets true|false] [--have-containers true|false] [service ...]
+  run_tiers.py [--have-secrets true|false] [--have-containers true|false]
+               [--tier-backend HOST] [--results FILE] [service ...]
+  run_tiers.py --serve ADDRESS
+  run_tiers.py --summary DIR target ...
 """
 
 import argparse
+import asyncio
+import functools
+import http.server
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
 
 import render_config
 
@@ -37,6 +60,10 @@ KINDS = {
     "cloud": "real account",
 }
 DESCRIPTION_BACKEND = re.compile(r"\(([^()]*)\)\s*$")
+TIER_ADDRESS = re.compile(r"^export (OPENDAL_TIER_ADDRESS\w*)=[^:\s]+:(\d+)$")
+TIER_BACKEND_PORT = 4000
+TIER_BACKEND_WAIT = 30 * 60
+TIER_ADDRESSES_DIR = "build/tier-addresses"
 
 
 def backend(config):
@@ -66,10 +93,13 @@ def discover():
 
 
 def plan(have_secrets, have_containers):
-    """(services to run, services this run cannot start with a "not_run" reason), in plan order."""
+    """(services to run, services this run cannot start with a "not_run" reason), in plan order.
+
+    Without Linux containers, only a tier backend runs the emulator tiers, and it needs secrets.
+    """
     not_run = {
         "cloud": None if have_secrets else "no secrets",
-        "emulator": None if have_containers else "no Linux containers",
+        "emulator": None if have_containers else "no Linux containers" if have_secrets else "no secrets",
     }
     services, dropped = [], []
     for service in discover():
@@ -81,10 +111,10 @@ def plan(have_secrets, have_containers):
     return services, dropped
 
 
-def table(services, dropped):
+def table(services, dropped, kinds):
     width = max((len(s["name"]) for s in services + dropped), default=0)
     lines = []
-    for name, needs in KINDS.items():
+    for name, needs in kinds.items():
         group = [s for s in services if s["kind"] == name]
         if group:
             lines.append(f"{name} ({needs}): {len(group)}")
@@ -96,18 +126,141 @@ def table(services, dropped):
     return "\n".join(lines)
 
 
-def make(target):
-    print(f"$ make {target}", flush=True)
-    return subprocess.run(["make", target], check=False, cwd=render_config.REPO_ROOT).returncode == 0
+def make(target, *variables, capture=False):
+    """Whether `make target` passed, or with `capture`, its stdout (None if it failed)."""
+    command = ["make", target, *variables]
+    print(f"$ {shlex.join(command)}", flush=True)
+    stdout = subprocess.PIPE if capture else None
+    run = subprocess.run(command, check=False, cwd=render_config.REPO_ROOT, stdout=stdout, text=True)
+    if not capture:
+        return run.returncode == 0
+    print(run.stdout, end="", flush=True)
+    return run.stdout if run.returncode == 0 else None
 
 
-def run_tier(service):
-    """One of: passed, skipped (a cloud tier without credentials), failed (<step>)."""
+def forward(listen_host, target_host, ports):
+    """Forward TCP from `listen_host` to `target_host` in a background thread.
+
+    `ports` maps each target port to its listen port; 0 takes a free port.
+    Returns the same map with the listen ports in use.
+    """
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+
+    async def pipe(reader, writer):
+        try:
+            while data := await reader.read(1 << 16):
+                writer.write(data)
+                await writer.drain()
+            if writer.can_write_eof():
+                writer.write_eof()
+        except OSError:
+            writer.close()
+
+    async def connect(target_port, reader, writer):
+        try:
+            target_reader, target_writer = await asyncio.open_connection(target_host, target_port)
+        except OSError:
+            writer.close()
+            return
+        await asyncio.gather(pipe(reader, target_writer), pipe(target_reader, writer))
+        writer.close()
+        target_writer.close()
+
+    async def listen():
+        listening = {}
+        for target_port, listen_port in ports.items():
+            server = await asyncio.start_server(functools.partial(connect, target_port), listen_host, listen_port)
+            listening[target_port] = server.sockets[0].getsockname()[1]
+        return listening
+
+    return asyncio.run_coroutine_threadsafe(listen(), loop).result()
+
+
+def serve(address):
+    """Start every emulator tier and serve it on `address` until stopped."""
+    tiers = {}
+    for service in discover():
+        if service["kind"] == "emulator":
+            name = service["name"]
+            group(f"{name} up")
+            stdout = make(f"{name}-up", capture=True)
+            endgroup()
+            matches = [TIER_ADDRESS.match(line) for line in (stdout or "").splitlines()]
+            tiers[name] = None if stdout is None else {m.group(1): int(m.group(2)) for m in matches if m}
+    ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
+    forward(address, "127.0.0.1", {port: port for port in ports})
+    body = json.dumps(tiers).encode()
+
+    class Tiers(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    for name, addresses in tiers.items():
+        print(f"  {name}: {'up' if addresses is not None else 'failed (up)'}")
+    print(f"Serving {len(tiers)} tiers until stopped.", flush=True)
+    http.server.ThreadingHTTPServer((address, TIER_BACKEND_PORT), Tiers).serve_forever()
+
+
+def attach(host):
+    """The emulator tiers of the tier backend `host`, as {tier: {variable: local port} or None if `up` failed}.
+
+    Empty if the tier backend served nothing in time.
+    """
+    if not shutil.which("tailscale"):
+        sys.exit("--tier-backend needs the tailscale CLI")
+    print(f"Waiting for the tier backend {host}", flush=True)
+    deadline = time.monotonic() + TIER_BACKEND_WAIT
+    while True:
+        try:
+            lookup = ["tailscale", "ip", "-4", host]
+            address = subprocess.run(lookup, check=True, capture_output=True, text=True).stdout.split()[0]
+            with urllib.request.urlopen(f"http://{address}:{TIER_BACKEND_PORT}/", timeout=30) as response:
+                tiers = json.load(response)
+            break
+        except (subprocess.CalledProcessError, IndexError, OSError, ValueError):
+            if time.monotonic() > deadline:
+                print(f"The tier backend {host} served no tiers within {TIER_BACKEND_WAIT // 60} minutes.")
+                return {}
+            time.sleep(15)
+    ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
+    local = forward("127.0.0.1", address, dict.fromkeys(ports, 0))
+    print(f"The tier backend {host} serves {len(tiers)} tiers.", flush=True)
+    return {
+        name: None if addresses is None else {variable: local[port] for variable, port in addresses.items()}
+        for name, addresses in tiers.items()
+    }
+
+
+def run_tier(service, tiers):
+    """One of: passed, skipped (a cloud tier without credentials), failed (<step>).
+
+    `tiers` holds the tiers of a tier backend, or None to start each emulator tier here.
+    """
     name = service["name"]
     if service["kind"] != "emulator":
         if not make(f"test-common-{name}"):
             return "failed (tests)"
         return "skipped" if render_config.missing_credentials(name) else "passed"
+    if tiers is not None:
+        if name not in tiers:
+            return "failed (no tier backend)"
+        addresses = tiers[name]
+        if addresses is None:
+            print(f"The tier backend did not start {name}. Its job log has the `make {name}-up` output.")
+            return "failed (up)"
+        path = f"{TIER_ADDRESSES_DIR}/{name}"
+        os.makedirs(os.path.join(render_config.REPO_ROOT, TIER_ADDRESSES_DIR), exist_ok=True)
+        with open(os.path.join(render_config.REPO_ROOT, path), "w", encoding="utf-8") as handle:
+            handle.writelines(f"export {variable}=127.0.0.1:{port}\n" for variable, port in addresses.items())
+        return "passed" if make(f"test-common-{name}", f"TIER_ADDRESSES=cat {path}") else "failed (tests)"
     result = "passed"
     for step, target in (
         ("up", f"{name}-up"),
@@ -132,24 +285,30 @@ def endgroup():
         print("::endgroup::", flush=True)
 
 
-ICONS = {"passed": "✅", "skipped": "⏭️"}
+def cell(result):
+    icon = "✅" if result == "passed" else "❌" if result.startswith("failed") else "⏭️"
+    return f"{icon} {result}"
 
 
-def summary(results, dropped):
-    lines = [
-        "### SQL test tiers",
-        "",
-        "| Service | Kind | Backend | Result | Time |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    for service, result, seconds in results:
-        cells = [f"`{service['name']}`", service["kind"], service["backend"]]
-        cells += [f"{ICONS.get(result, '❌')} {result}", f"{seconds:.0f}s"]
-        lines.append("| " + " | ".join(cells) + " |")
-    for service in dropped:
-        cells = [f"`{service['name']}`", service["kind"], service["backend"]]
-        cells += [f"⏭️ not run ({service['not_run']})", ""]
-        lines.append("| " + " | ".join(cells) + " |")
+def summary(folder, targets):
+    """A Markdown table of the result files `<folder>/<target>.json`: one row per service, one column per target."""
+    results, kinds = {}, {}
+    for target in targets:
+        path = os.path.join(folder, f"{target}.json")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as handle:
+                rows = json.load(handle)
+            results[target] = {row["name"]: row["result"] for row in rows}
+            kinds.update({row["name"]: row["kind"] for row in rows})
+    lines = ["### SQL test tiers", ""]
+    if not kinds:
+        return "\n".join(lines + ["No target job ran the tiers."]) + "\n"
+    lines.append("| Service | Kind | " + " | ".join(f"`{target}`" for target in targets) + " |")
+    lines.append("| --- " * (len(targets) + 2) + "|")
+    order = list(KINDS)
+    for name, service_kind in sorted(kinds.items(), key=lambda row: (order.index(row[1]), row[0])):
+        cells = [cell(results[t].get(name, "not run")) if t in results else "⏭️ not run (no results)" for t in targets]
+        lines.append(f"| `{name}` | {service_kind} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -158,25 +317,44 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=raw)
     parser.add_argument("--have-secrets", choices=["true", "false"], default="true")
     parser.add_argument("--have-containers", choices=["true", "false"], default="true")
-    parser.add_argument("services", nargs="*", help="run only these (default: the whole plan)")
+    parser.add_argument("--tier-backend", metavar="HOST", help="run the emulator tiers on this tier backend")
+    parser.add_argument("--results", metavar="FILE", help="write the result of each tier to FILE as JSON")
+    parser.add_argument("--serve", metavar="ADDRESS", help="be a tier backend on ADDRESS")
+    parser.add_argument("--summary", metavar="DIR", help="print the table of the result files in DIR")
+    parser.add_argument("names", nargs="*", help="run only these services (default: the whole plan); the targets with --summary")
     args = parser.parse_args()
 
-    services, dropped = plan(args.have_secrets == "true", args.have_containers == "true")
-    if args.services:
-        unknown = sorted(set(args.services) - {s["name"] for s in services + dropped})
+    if args.serve:
+        serve(args.serve)
+        return 0
+    if args.summary:
+        print(summary(args.summary, args.names), end="")
+        return 0
+
+    have_containers = args.have_containers == "true" or bool(args.tier_backend)
+    services, dropped = plan(args.have_secrets == "true", have_containers)
+    if args.names:
+        unknown = sorted(set(args.names) - {s["name"] for s in services + dropped})
         if unknown:
             sys.exit(f"unknown service(s): {' '.join(unknown)}")
-        services = [s for s in services if s["name"] in args.services]
-        dropped = [s for s in dropped if s["name"] in args.services]
+        services = [s for s in services if s["name"] in args.names]
+        dropped = [s for s in dropped if s["name"] in args.names]
 
+    kinds = KINDS
+    if args.tier_backend:
+        kinds = {**KINDS, "emulator": f"docker compose on the tier backend {args.tier_backend}"}
     print("Test tiers")
-    print(table(services, dropped), flush=True)
+    print(table(services, dropped, kinds), flush=True)
+
+    tiers = None
+    if args.tier_backend and any(s["kind"] == "emulator" for s in services):
+        tiers = attach(args.tier_backend)
 
     results = []
     for service in services:
         group(f"{service['name']} ({service['kind']}: {service['backend']})")
         start = time.monotonic()
-        result = run_tier(service)
+        result = run_tier(service, tiers)
         results.append((service, result, time.monotonic() - start))
         endgroup()
         if result.startswith("failed") and IN_ACTIONS:
@@ -191,9 +369,12 @@ def main():
     line = f"{counts['passed']} passed, {counts['skipped']} skipped, {len(failures)} failed"
     print(line + (f": {' '.join(failures)}" if failures else ""))
 
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
-            handle.write(summary(results, dropped))
+    if args.results:
+        rows = [{"name": s["name"], "kind": s["kind"], "result": result} for s, result, _ in results]
+        rows += [{"name": s["name"], "kind": s["kind"], "result": f"not run ({s['not_run']})"} for s in dropped]
+        os.makedirs(os.path.dirname(os.path.abspath(args.results)), exist_ok=True)
+        with open(args.results, "w", encoding="utf-8") as handle:
+            json.dump(rows, handle, indent=1)
 
     return 1 if failures else 0
 
