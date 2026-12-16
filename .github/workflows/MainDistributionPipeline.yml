@@ -62,7 +62,7 @@ jobs:
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BUILD_INPUTS: '\.cargo/.*|\.github/workflows/.*|opendal/(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)|CMakeLists\.txt|extension_config\.cmake|vcpkg\.json|Makefile|\.gitmodules|duckdb|extension-ci-tools'
+          BUILD_INPUTS: '\.cargo/.*|\.github/workflows/.*|opendal/(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)|CMakeLists\.txt|test/unittest/.*|extension_config\.cmake|vcpkg\.json|Makefile|\.gitmodules|duckdb|extension-ci-tools'
         run: |
           all_targets=true
           if [ "$EVENT" = pull_request ]; then
@@ -75,7 +75,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: extension-ci-tools/scripts/extbuild/go.mod
-          cache-dependency-path: extension-ci-tools/scripts/extbuild/go.sum
+          cache: false
       # The targets, runners and vcpkg checkout of extension-ci-tools' distribution workflow, which the registry uses.
       - id: matrix
         env:
@@ -210,6 +210,7 @@ jobs:
       VCPKG_OVERLAY_TRIPLETS: ${{ matrix.ci_platform != 'linux' && format('{0}/extension-ci-tools/toolchains', github.workspace) || '' }}
       # Fork PRs get no secrets, so run_tiers.py drops the cloud tiers.
       HAVE_SECRETS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
+      OPENDAL_BASE_SUFFIX: -${{ matrix.duckdb_arch }}
       # Where a skipped credential-gated tier must fail instead. Opt-in: set the
       # repo variable OPENDAL_REQUIRE_CLOUD_TIERS=1 once OPENDAL_TEST_ENV holds
       # every such service's credentials (see CONTRIBUTING.md).

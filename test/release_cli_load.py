@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""Load a built extension file in the DuckDB release CLI of the same version.
-
-CI runs this on the file that it uploads. The SQL and C++ tests run binaries
-that link the extension statically, so this is the check that a released
-DuckDB loads the file itself.
+"""Load the uploaded extension file in the DuckDB release CLI of the same version.
 
 Usage: release_cli_load.py <folder with the .duckdb_extension file>
-
-Environment: DUCKDB_VERSION, CI_DUCKDB_CLI_ARTIFACT and CI_DUCKDB_CLI_PATH
-(`ci_phase.py cli-artifact` of extension-ci-tools sets the last two), and
-GH_TOKEN for `gh release download`.
+Environment: DUCKDB_VERSION, GH_TOKEN, and the CI_DUCKDB_CLI_* of `ci_phase.py cli-artifact`.
 """
 
 import os
@@ -21,7 +14,8 @@ import tarfile
 
 CHECK = (
     "COPY (SELECT 42 AS answer) TO 'memory:///check.csv'; "
-    "SELECT CASE WHEN answer = 42 THEN 'ok' ELSE error('read back ' || answer) END FROM 'memory:///check.csv';"
+    "SELECT CASE WHEN count(*) = 1 AND min(answer) = 42 THEN 'ok' ELSE error('wrong read-back') END "
+    "FROM 'memory:///check.csv';"
 )
 
 

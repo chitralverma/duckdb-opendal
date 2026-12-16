@@ -32,8 +32,11 @@ loads only in the DuckDB version that it was built for. The `plan` job of
 and fails when the commit has no release tag.
 
 The pipeline uses `extension-ci-tools` at the release-line branch
-(`v2.0-cyanoptera`), so its fixes arrive without a change here. Local builds use
-the makefiles of the `extension-ci-tools` submodule, which moves only on a minor.
+(`v2.0-cyanoptera`), so fixes to its scripts arrive without a change here. The
+target job copies the environment and the steps of the `_extension_distribution.yml`
+workflow of that branch. When that workflow changes, make the same change in the
+target job. Local builds use the makefiles of the `extension-ci-tools` submodule,
+which moves only on a minor.
 
 | Event | Action |
 | --- | --- |

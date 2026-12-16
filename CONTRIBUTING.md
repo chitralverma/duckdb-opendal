@@ -81,7 +81,7 @@ its own directory in `test/services/<svc>/`:
 | File                   | Role                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------ |
 | `config.json`          | The `--test-config`: `test_env` binds `{OPENDAL_BASE}` and the service parameters. An emulator tier writes its address as `${OPENDAL_TIER_ADDRESS}`. |
-| `config.template.json` | A cloud service's config instead of `config.json`, with `${VAR}` credential placeholders.   |
+| `config.template.json` | A cloud service's config instead of `config.json`, with `${VAR}` credential placeholders. End the `OPENDAL_BASE` path with `${OPENDAL_BASE_SUFFIX}`: CI sets it for each target, so that the target jobs of one run use different paths. |
 | `secret.sql`           | The config's `init_script`: the `CREATE SECRET` statements for the service.                          |
 | `<svc>.test`           | Optional tests for rules specific to the service. Gate them on a variable that only its config sets, unless they need no service. |
 | `docker-compose.yml`   | Makes the service an emulator tier. `<svc>-up` runs `up -d --wait`, so give each long-running container a healthcheck. Publish each port as `127.0.0.1::<container port>`. |

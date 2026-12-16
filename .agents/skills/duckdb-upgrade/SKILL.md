@@ -44,6 +44,8 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
    - Check `extension-ci-tools/config/distribution_matrix.json` for platforms
      marked `"opt_in": true`; list the ones to build in `opt_in` of the
      `plan` job.
+   - Compare the `build` job with `_extension_distribution.yml` of the new
+     branch (see [MAINTAINING.md](../../../MAINTAINING.md)).
 2. **Point the `duckdb` submodule at the release tag**:
    ```sh
    git -C duckdb fetch origin tag vX.Y.Z

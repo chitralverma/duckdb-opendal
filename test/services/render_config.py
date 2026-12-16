@@ -11,6 +11,9 @@ credentials. If a placeholder of an emulator config is not set, it fails. If a
 placeholder of a cloud config is not set, it prints nothing, so the tier skips,
 or it fails if `OPENDAL_REQUIRE_CLOUD_TIERS=1`.
 
+`${OPENDAL_BASE_SUFFIX}` is empty when it is not set. A cloud config ends its
+base path with it, so that the CI jobs of one run write to different paths.
+
 Usage:
   render_config.py <service>
 """
@@ -23,6 +26,7 @@ import sys
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SERVICES_DIR = os.path.join(REPO_ROOT, "test", "services")
 PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+DEFAULTS = {"OPENDAL_BASE_SUFFIX": ""}
 
 
 def config_path(service):
@@ -41,7 +45,8 @@ def json_string_content(value):
 
 
 def unset_placeholders(body):
-    return sorted({name for name in PLACEHOLDER.findall(body) if not os.environ.get(name)})
+    names = PLACEHOLDER.findall(body)
+    return sorted({name for name in names if name not in DEFAULTS and not os.environ.get(name)})
 
 
 def missing_credentials(service):
@@ -74,7 +79,8 @@ def render(service):
         print(f"{message}, skipping", file=sys.stderr)
         return None
 
-    rendered = PLACEHOLDER.sub(lambda m: json_string_content(os.environ[m.group(1)]), body)
+    environment = {**DEFAULTS, **os.environ}
+    rendered = PLACEHOLDER.sub(lambda m: json_string_content(environment[m.group(1)]), body)
     out_dir = os.path.join(REPO_ROOT, "build", "test-configs")
     os.makedirs(out_dir, exist_ok=True)
     out_path = os.path.join(out_dir, service + ".json")
