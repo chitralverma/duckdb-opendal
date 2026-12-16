@@ -24,6 +24,7 @@ env:
   CI_TOOLS_VERSION: v2.0-cyanoptera
   # Only `main` saves caches. PR caches would evict them from the repository cache budget.
   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
+  ATTEMPT_JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
 
 jobs:
   plan:
@@ -74,7 +75,7 @@ jobs:
           fi
           echo "all_targets=$all_targets" >> "$GITHUB_OUTPUT"
           echo "rust_inputs=${{ hashFiles('opendal/Cargo.lock', 'opendal/Cargo.toml', '.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
-      # Fork PRs get no secrets. Then only the Linux target jobs run the emulator tiers, on their own runner.
+      # Fork PRs get no secrets.
       - id: tailnet
         env:
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -189,6 +190,7 @@ jobs:
     runs-on: ${{ startsWith(matrix.runner, '[') && fromJSON(matrix.runner) || matrix.runner }}
     permissions:
       contents: read
+      actions: read
       id-token: write
     strategy:
       fail-fast: false
@@ -228,7 +230,7 @@ jobs:
       # Fork PRs get no secrets, so `run_tiers.py` drops the cloud tiers.
       HAVE_SECRETS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
       OPENDAL_BASE_SUFFIX: -${{ matrix.duckdb_arch }}
-      TIER_BACKEND: ${{ needs.plan.outputs.tier_backends == 'true' && format('{0}-{1}-{2}', matrix.tier_backend, github.run_id, github.run_attempt) || '' }}
+      TIER_BACKEND: &tier-backend ${{ needs.plan.outputs.tier_backends == 'true' && format('{0}-{1}-{2}', matrix.tier_backend, github.run_id, github.run_attempt) || '' }}
       # Where a skipped credential-gated tier must fail instead. Opt-in: set the
       # repo variable OPENDAL_REQUIRE_CLOUD_TIERS=1 once OPENDAL_TEST_ENV holds
       # every such service's credentials (see CONTRIBUTING.md).
@@ -374,6 +376,20 @@ jobs:
         shell: bash
         run: make test-cpp
 
+      # "Re-run job" on a target job does not run its tier backend again. "Re-run failed jobs" does.
+      - name: Test / Check that the tier backend runs
+        if: env.TIER_BACKEND
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKEND_JOB: ${{ matrix.duckdb_arch }} tier backend
+        run: |
+          state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.BACKEND_JOB) | .status')
+          if [ "$state" = completed ]; then
+            echo "::error::The tier backend of this run attempt has ended. Use \"Re-run failed jobs\", which also runs it again."
+            exit 1
+          fi
+
       - name: Test / Join the tailnet of the tier backend
         if: env.TIER_BACKEND
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
@@ -435,7 +451,7 @@ jobs:
     needs: [plan, cpp-checks, rust-checks]
     if: needs.plan.outputs.tier_backends == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: read
       actions: read
@@ -443,6 +459,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
+    env:
+      TIER_BACKEND: *tier-backend
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -463,18 +481,17 @@ jobs:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           audience: ${{ secrets.TS_AUDIENCE }}
           tags: tag:ci
-          hostname: ${{ matrix.tier_backend }}-${{ github.run_id }}-${{ github.run_attempt }}
+          hostname: ${{ env.TIER_BACKEND }}
       - name: Serve the emulator tiers until the target job ends
         env:
           GH_TOKEN: ${{ github.token }}
-          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
           TARGET_JOB: ${{ matrix.duckdb_arch }}
         run: |
           python3 test/services/run_tiers.py --serve "$(tailscale ip -4)" &
           server=$!
           while kill -0 "$server" 2> /dev/null; do
-            sleep 20
-            state=$(gh api "$JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"') || continue
+            sleep 60
+            state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"') || continue
             case "$state" in
               "completed success") exit 0 ;;
               completed*)

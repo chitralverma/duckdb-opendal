@@ -133,8 +133,7 @@ gives each one a kind:
 The end of a config's `description`, in parentheses, names the backend. The
 tier table shows it. `make test-tiers` (the `Test / Test tiers` step of each
 CI target job) runs every tier, also after a failure, and prints one result per
-tier: passed, failed at a step, or skipped. Under GitHub Actions the table also
-goes to the job summary. No CI step names a service; only `test-local` names
+tier: passed, failed at a step, or skipped. No CI step names a service; only `test-local` names
 `fs` and `memory`.
 
 In CI, each target job runs its emulator tiers on its own tier backend: a
@@ -151,16 +150,21 @@ sequenceDiagram
     B->>B: run_tiers.py --serve: forward the tier ports to the tailnet address
     T->>T: build the extension
     T->>B: run_tiers.py --tier-backend: wait for the tier ports
-    T->>T: forward each port to 127.0.0.1, then make test-common-<svc>
+    T->>T: forward each port to 127.0.0.1, then make test-common-<svc> for all tiers at the same time
     B->>B: end when the target job ends
 ```
 
 - The test process connects to `127.0.0.1:<port>`, as on a developer machine.
   So an emulator that checks the `Host` header or returns its own address
   works unchanged.
+- Each request crosses the network between two runners, which adds a round
+  trip of about 15 to 60 ms. A test that sends many requests one at a time is
+  much slower than with a local emulator, so the emulator tiers run at the
+  same time.
 - The tier backend ends when its target job ends. It fails when the target job
-  does not succeed, so that "Re-run failed jobs" starts both again. It times
-  out after 60 minutes.
+  does not succeed, so that "Re-run failed jobs" starts both again. "Re-run
+  job" on a target job alone fails at once, because its tier backend does not
+  run again. The tier backend times out after 120 minutes.
 - The target job waits up to 30 minutes for its tier backend. A tier that the
   tier backend could not start fails at `up`.
 - `run_tiers.py --summary` makes the run summary: one table with one row per

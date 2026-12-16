@@ -21,8 +21,8 @@ A tier backend runs the emulator tiers for a machine without Docker:
                         forwards each published port from the same port on
                         ADDRESS, and serves the ports of each tier as JSON on
                         port TIER_BACKEND_PORT of ADDRESS, until it is stopped.
-  --tier-backend HOST   runs the emulator tiers against the tier backend that
-                        the tailnet knows as HOST. It forwards each port of
+  --tier-backend HOST   runs the emulator tiers at the same time against the
+                        tier backend that the tailnet knows as HOST. It forwards each port of
                         the backend from a free port on 127.0.0.1, because some
                         emulators answer only a loopback Host header.
 
@@ -38,7 +38,9 @@ Usage:
 
 import argparse
 import asyncio
+import concurrent.futures
 import functools
+import http.client
 import http.server
 import json
 import os
@@ -126,9 +128,18 @@ def table(services, dropped, kinds):
     return "\n".join(lines)
 
 
-def make(target, *variables, capture=False):
-    """Whether `make target` passed, or with `capture`, its stdout (None if it failed)."""
+def make(target, *variables, capture=False, log=None):
+    """Whether `make target` passed, or with `capture`, its stdout (None if it failed).
+
+    With `log`, a list, the command and its output go to `log` instead of the console.
+    """
     command = ["make", target, *variables]
+    if log is not None:
+        run = subprocess.run(
+            command, check=False, cwd=render_config.REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        log.append(f"$ {shlex.join(command)}\n{run.stdout}")
+        return run.returncode == 0
     print(f"$ {shlex.join(command)}", flush=True)
     stdout = subprocess.PIPE if capture else None
     run = subprocess.run(command, check=False, cwd=render_config.REPO_ROOT, stdout=stdout, text=True)
@@ -225,7 +236,7 @@ def attach(host):
             with urllib.request.urlopen(f"http://{address}:{TIER_BACKEND_PORT}/", timeout=30) as response:
                 tiers = json.load(response)
             break
-        except (subprocess.CalledProcessError, IndexError, OSError, ValueError):
+        except (subprocess.CalledProcessError, IndexError, OSError, ValueError, http.client.HTTPException):
             if time.monotonic() > deadline:
                 print(f"The tier backend {host} served no tiers within {TIER_BACKEND_WAIT // 60} minutes.")
                 return {}
@@ -239,10 +250,11 @@ def attach(host):
     }
 
 
-def run_tier(service, tiers):
+def run_tier(service, tiers, log=None):
     """One of: passed, skipped (a cloud tier without credentials), failed (<step>).
 
     `tiers` holds the tiers of a tier backend, or None to start each emulator tier here.
+    `log` is as for `make`.
     """
     name = service["name"]
     if service["kind"] != "emulator":
@@ -260,7 +272,7 @@ def run_tier(service, tiers):
         os.makedirs(os.path.join(render_config.REPO_ROOT, TIER_ADDRESSES_DIR), exist_ok=True)
         with open(os.path.join(render_config.REPO_ROOT, path), "w", encoding="utf-8") as handle:
             handle.writelines(f"export {variable}=127.0.0.1:{port}\n" for variable, port in addresses.items())
-        return "passed" if make(f"test-common-{name}", f"TIER_ADDRESSES=cat {path}") else "failed (tests)"
+        return "passed" if make(f"test-common-{name}", f"TIER_ADDRESSES=cat {path}", log=log) else "failed (tests)"
     result = "passed"
     for step, target in (
         ("up", f"{name}-up"),
@@ -352,15 +364,27 @@ def main():
     if args.tier_backend and any(s["kind"] == "emulator" for s in services):
         tiers = attach(args.tier_backend)
 
-    results = []
-    for service in services:
-        group(f"{service['name']} ({service['kind']}: {service['backend']})")
+    def run(service, log=None):
         start = time.monotonic()
-        result = run_tier(service, tiers)
-        results.append((service, result, time.monotonic() - start))
-        endgroup()
-        if result.startswith("failed") and IN_ACTIONS:
-            print(f"::error title=SQL tier {service['name']}::{service['name']} {result}", flush=True)
+        return service, run_tier(service, tiers, log), time.monotonic() - start
+
+    remote = [s for s in services if tiers is not None and s["kind"] == "emulator"]
+    logs = {s["name"]: [] for s in remote}
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(len(remote), 1)) as pool:
+        running = {s["name"]: pool.submit(run, s, logs[s["name"]]) for s in remote}
+        for service in services:
+            name = service["name"]
+            group(f"{name} ({service['kind']}: {service['backend']})")
+            if name in running:
+                results.append(running[name].result())
+                print("".join(logs[name]), end="", flush=True)
+            else:
+                results.append(run(service))
+            endgroup()
+            result = results[-1][1]
+            if result.startswith("failed") and IN_ACTIONS:
+                print(f"::error title=SQL tier {name}::{name} {result}", flush=True)
 
     width = max((len(s["name"]) for s in services), default=0)
     print("\nResults")

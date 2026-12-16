@@ -158,9 +158,7 @@ tailnet once:
 3. Add the repository secrets `TS_OAUTH_CLIENT_ID` (the client ID of the
    credential) and `TS_AUDIENCE` (its audience).
 
-Without these secrets, no tier backend runs. The Linux target jobs then run
-the emulator tiers on their own runner, and the other target jobs list them as
-not run.
+Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#service-tiers).
 
 ## The `create-release-draft` job
 
