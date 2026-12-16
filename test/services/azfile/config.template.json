@@ -3,7 +3,7 @@
   "init_script": "test/services/azfile/secret.sql",
   "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
   "test_env": [
-    { "env_name": "OPENDAL_BASE", "env_value": "azfile://${OPENDAL_AZFILE_HOST}/odfs" },
+    { "env_name": "OPENDAL_BASE", "env_value": "azfile://${OPENDAL_AZFILE_HOST}/odfs${OPENDAL_BASE_SUFFIX}" },
     { "env_name": "OPENDAL_AZFILE_HOST", "env_value": "${OPENDAL_AZFILE_HOST}" },
     { "env_name": "OPENDAL_AZFILE_SHARE_NAME", "env_value": "${OPENDAL_AZFILE_SHARE_NAME}" },
     { "env_name": "OPENDAL_AZFILE_ACCOUNT_KEY", "env_value": "${OPENDAL_AZFILE_ACCOUNT_KEY}" },

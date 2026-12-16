@@ -81,7 +81,7 @@ its own directory in `test/services/<svc>/`:
 | File                   | Role                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------ |
 | `config.json`          | The `--test-config`: `test_env` binds `{OPENDAL_BASE}` and the service parameters. An emulator tier writes its address as `${OPENDAL_TIER_ADDRESS}`. |
-| `config.template.json` | A cloud service's config instead of `config.json`, with `${VAR}` credential placeholders.   |
+| `config.template.json` | A cloud service's config instead of `config.json`, with `${VAR}` credential placeholders. End the `OPENDAL_BASE` path with `${OPENDAL_BASE_SUFFIX}`: CI sets it for each target, so that the target jobs of one run use different paths. |
 | `secret.sql`           | The config's `init_script`: the `CREATE SECRET` statements for the service.                          |
 | `<svc>.test`           | Optional tests for rules specific to the service. Gate them on a variable that only its config sets, unless they need no service. |
 | `docker-compose.yml`   | Makes the service an emulator tier. `<svc>-up` runs `up -d --wait`, so give each long-running container a healthcheck. Publish each port as `127.0.0.1::<container port>`. |
@@ -112,8 +112,8 @@ make s3-down
 make test-tiers            # every tier, like CI (needs Docker)
 ```
 
-`make test-cpp` builds and runs the Catch tests in `test/unittest/`, as
-`duckdb-httpfs` does with `unittest_httpfs`. Write a test there only when SQL
+`make test-cpp` runs the Catch tests in `test/unittest/`, as `duckdb-httpfs`
+does with `unittest_httpfs`. `make` builds them. Write a test there only when SQL
 cannot express it, for example two databases in one process.
 
 Plain `make test` (from extension-ci-tools) runs with no config, so the
@@ -127,14 +127,19 @@ gives each one a kind:
 | Kind       | Has                    | Backend                                     |
 | ---------- | ---------------------- | ------------------------------------------- |
 | `local`    | only `config.json`     | nothing to start (`fs`, `memory`)           |
-| `emulator` | `docker-compose.yml`   | an emulator in Docker, in every CI test run |
+| `emulator` | `docker-compose.yml`   | an emulator in Docker, in each Linux CI job |
 | `cloud`    | `config.template.json` | a real account, only where secrets exist    |
 
 The end of a config's `description`, in parentheses, names the backend. The
-tier table shows it. `make test-tiers` (CI's `Run test tiers` step) runs every
-tier, also after a failure, and prints one result per tier: passed, failed at
-a step, or skipped. Under GitHub Actions the table also goes to the job
-summary. No CI step names a service; only `test-local` names `fs` and `memory`.
+tier table shows it. `make test-tiers` (the `Test / Test tiers` step of each
+CI target job) runs every tier, also after a failure, and prints one result per
+tier: passed, failed at a step, or skipped. Under GitHub Actions the table also
+goes to the job summary. No CI step names a service; only `test-local` names
+`fs` and `memory`.
+
+Hosted macOS and Windows runners cannot run Linux containers. There,
+`run_tiers.py --have-containers false` drops the emulator tiers, and the table
+lists them as not run.
 
 Each worktree runs its emulator tiers in its own compose project,
 `opendal-<svc>-<id>`, where `<id>` is a hash of the worktree path. Docker
@@ -266,8 +271,20 @@ its comments, then delete them.
 ## CI
 
 [`MainDistributionPipeline.yml`](.github/workflows/MainDistributionPipeline.yml)
-runs the format and lint checks, the Rust tests and the SQL test tiers. Then it
-builds the extension binaries for these targets:
+runs the format and lint checks and the Rust tests. One job for each target
+then builds, tests and uploads the extension:
+
+1. The `ci_phase.py` phases of extension-ci-tools build the extension, as the
+   community registry does. The build links the prebuilt DuckDB library of the
+   DuckDB commit, so DuckDB does not compile. It also links DuckDB's `unittest` and
+   `unittest_opendal` with the extension inside.
+2. `make test-cpp` and `run_tiers.py` run on that build. The `osx_amd64` job
+   builds on an arm64 runner and runs its tests under Rosetta 2.
+3. The DuckDB release CLI of the same version loads the `.duckdb_extension`
+   file that the job uploads.
+
+The target list, the runners and the vcpkg version come from extension-ci-tools.
+The event selects the targets:
 
 | Event | Targets |
 | --- | --- |
@@ -282,6 +299,7 @@ builds the extension binaries for these targets:
   rerun. Other runs never cancel each other.
 - `result` is the required check. It fails when a job fails or is cancelled, and
   on a draft PR.
+- Only `main` runs save caches. Other runs restore the `main` caches.
 - When GitHub cancels a job because no runner is free,
   [`retry.yml`](.github/workflows/retry.yml) reruns the failed jobs, at most
   twice. It does not rerun a run when another job failed, when the PR has a newer

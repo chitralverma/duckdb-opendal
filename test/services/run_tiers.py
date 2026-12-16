@@ -13,8 +13,11 @@ The plan prints first. Every tier runs, also after a failure, and then one
 result line prints per tier. Under GitHub Actions the results also go to the
 job summary. The exit code is 1 if a tier failed.
 
+`--have-secrets false` drops the cloud tiers, and `--have-containers false`
+drops the emulator tiers. The plan and the job summary list them as not run.
+
 Usage:
-  run_tiers.py [--have-secrets true|false] [service ...]
+  run_tiers.py [--have-secrets true|false] [--have-containers true|false] [service ...]
 """
 
 import argparse
@@ -62,12 +65,20 @@ def discover():
     return sorted(services, key=lambda s: (order.index(s["kind"]), s["name"]))
 
 
-def plan(have_secrets):
-    """(services to run, cloud services dropped for lack of secrets), in plan order."""
-    services = discover()
-    if have_secrets:
-        return services, []
-    return [s for s in services if s["kind"] != "cloud"], [s for s in services if s["kind"] == "cloud"]
+def plan(have_secrets, have_containers):
+    """(services to run, services this run cannot start with a "not_run" reason), in plan order."""
+    not_run = {
+        "cloud": None if have_secrets else "no secrets",
+        "emulator": None if have_containers else "no Linux containers",
+    }
+    services, dropped = [], []
+    for service in discover():
+        reason = not_run.get(service["kind"])
+        if reason:
+            dropped.append({**service, "not_run": reason})
+        else:
+            services.append(service)
+    return services, dropped
 
 
 def table(services, dropped):
@@ -78,9 +89,10 @@ def table(services, dropped):
         if group:
             lines.append(f"{name} ({needs}): {len(group)}")
             lines.extend(f"  {s['name']:<{width}}  {s['backend']}".rstrip() for s in group)
-    if dropped:
-        lines.append(f"not run (no secrets in this run): {len(dropped)}")
-        lines.extend(f"  {s['name']:<{width}}  {s['backend']}".rstrip() for s in dropped)
+    for reason in dict.fromkeys(s["not_run"] for s in dropped):
+        group = [s for s in dropped if s["not_run"] == reason]
+        lines.append(f"not run ({reason} in this run): {len(group)}")
+        lines.extend(f"  {s['name']:<{width}}  {s['backend']}".rstrip() for s in group)
     return "\n".join(lines)
 
 
@@ -136,7 +148,7 @@ def summary(results, dropped):
         lines.append("| " + " | ".join(cells) + " |")
     for service in dropped:
         cells = [f"`{service['name']}`", service["kind"], service["backend"]]
-        cells += ["⏭️ not run (no secrets)", ""]
+        cells += [f"⏭️ not run ({service['not_run']})", ""]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
@@ -145,10 +157,11 @@ def main():
     raw = argparse.RawDescriptionHelpFormatter
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=raw)
     parser.add_argument("--have-secrets", choices=["true", "false"], default="true")
+    parser.add_argument("--have-containers", choices=["true", "false"], default="true")
     parser.add_argument("services", nargs="*", help="run only these (default: the whole plan)")
     args = parser.parse_args()
 
-    services, dropped = plan(args.have_secrets == "true")
+    services, dropped = plan(args.have_secrets == "true", args.have_containers == "true")
     if args.services:
         unknown = sorted(set(args.services) - {s["name"] for s in services + dropped})
         if unknown:

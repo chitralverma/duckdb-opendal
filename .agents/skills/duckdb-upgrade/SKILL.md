@@ -32,7 +32,8 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
 1. **Minor only: move the release-line branch.**
    - Replace each occurrence of the old branch that `git grep -n <old-branch>`
      prints. This includes the scheduled build in the `plan` job,
-     `ci_tools_version`, the `@` refs of the reusable `_extension_*` workflows,
+     `CI_TOOLS_VERSION`, `ci_tools_version` and the `@` ref of the reusable
+     `_extension_code_quality` workflow,
      the `branch` hints and the docs.
    - Point the `extension-ci-tools` submodule at the new branch head:
      ```sh
@@ -41,8 +42,10 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
      git add extension-ci-tools
      ```
    - Check `extension-ci-tools/config/distribution_matrix.json` for platforms
-     marked `"opt_in": true`; list the ones to build in the `opt_in_archs`
-     expression of the `build` job.
+     marked `"opt_in": true`; list the ones to build in `opt_in` of the
+     `plan` job.
+   - Compare the `build` job with `_extension_distribution.yml` of the new
+     branch (see [MAINTAINING.md](../../../MAINTAINING.md)).
 2. **Point the `duckdb` submodule at the release tag**:
    ```sh
    git -C duckdb fetch origin tag vX.Y.Z
@@ -77,8 +80,8 @@ Complete only when:
   and the `extension-ci-tools` submodule is at the new branch head.
 - The static and loadable `opendal` targets link.
 - `make rust-test`, `make test-cpp` and `make test-tiers` pass.
-- The `osx_arm64` artifact of the PR run loads in the official DuckDB CLI of the
-  release tag: `duckdb -unsigned -c "LOAD '<file>'; FROM opendal_schemes();"`.
+- Every target job of the PR run passes. Each job loads its uploaded file in the
+  DuckDB release CLI of the tag.
 
 ## Then
 

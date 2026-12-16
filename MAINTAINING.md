@@ -31,10 +31,12 @@ loads only in the DuckDB version that it was built for. The `plan` job of
 `.github/workflows/MainDistributionPipeline.yml` reads the tag from the submodule
 and fails when the commit has no release tag.
 
-The pipeline calls the `extension-ci-tools` workflows at the release-line branch
-(`v2.0-cyanoptera`), so their fixes arrive without a change here. `SQL tests` and
-local builds use the makefiles of the `extension-ci-tools` submodule, which moves
-only on a minor.
+The pipeline uses `extension-ci-tools` at the release-line branch
+(`v2.0-cyanoptera`), so fixes to its scripts arrive without a change here. The
+target job copies the environment and the steps of the `_extension_distribution.yml`
+workflow of that branch. When that workflow changes, make the same change in the
+target job. Local builds use the makefiles of the `extension-ci-tools` submodule,
+which moves only on a minor.
 
 | Event | Action |
 | --- | --- |
@@ -45,12 +47,12 @@ The [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill has the
 steps for both.
 
 **Daily health check:** the `schedule` cron in `MainDistributionPipeline.yml`
-runs the tests and builds every target. Its `build` job uses the
-`v2.0-cyanoptera` head instead of the release tag, to find a build break in the
-next DuckDB patch early. The tests use the release tag. The run is on `main`, not
-on a tag, so `create-release-draft` is skipped and nothing is published. No other
-run cancels it, and `retry.yml` reruns jobs without a runner (see
-[CI](CONTRIBUTING.md#ci)). A `build` failure that `push` runs do not show comes
+builds and tests every target. Its target jobs use the `v2.0-cyanoptera` head
+instead of the release tag, to find a break in the next DuckDB patch early.
+Without a prebuilt DuckDB library for that commit, they compile DuckDB. The run
+is on `main`, not on a tag, so `create-release-draft` is skipped and nothing is
+published. No other run cancels it, and `retry.yml` reruns jobs without a
+runner (see [CI](CONTRIBUTING.md#ci)). A target failure that `push` runs do not show comes
 from the branch head: fix it before the next patch tag ships.
 
 > **Reproducibility:** the `duckdb` submodule names one DuckDB commit, so a
@@ -117,9 +119,9 @@ for the full checklist. Summary:
    draft the tag produces.
 4. **Commit and push `main`.** Record the commit SHA — this is the release commit.
    Wait until the `main` run of that commit passes.
-5. **Tag `vX.Y.Z`** at that commit and push the tag. This triggers the
-   `create-release-draft` job, which builds the per-platform binaries and drafts a
-   GitHub release with generated notes. Review and **publish the draft**.
+5. **Tag `vX.Y.Z`** at that commit and push the tag. This starts the
+   [`create-release-draft` job](#the-create-release-draft-job). Review and
+   **publish the draft**.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml`): set `version` to `X.Y.Z` and `ref` to
    the release commit, so the registry builds exactly the tagged commit.
@@ -135,7 +137,7 @@ for the full checklist. Summary:
 ## The `create-release-draft` job
 
 Defined in `.github/workflows/MainDistributionPipeline.yml`, triggered on tags.
-A tag run builds every target. The job downloads the per-platform build
+A tag run builds and tests every target. The job downloads the per-platform build
 artifacts, flattens/renames them, and creates a **draft** GitHub release with
 auto-generated notes.
 

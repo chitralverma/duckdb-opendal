@@ -3,7 +3,7 @@
   "init_script": "test/services/azdls/secret.sql",
   "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
   "test_env": [
-    { "env_name": "OPENDAL_BASE", "env_value": "azdls://${OPENDAL_AZDLS_HOST}/odfs" },
+    { "env_name": "OPENDAL_BASE", "env_value": "azdls://${OPENDAL_AZDLS_HOST}/odfs${OPENDAL_BASE_SUFFIX}" },
     { "env_name": "OPENDAL_AZDLS_HOST", "env_value": "${OPENDAL_AZDLS_HOST}" },
     { "env_name": "OPENDAL_AZDLS_FILESYSTEM", "env_value": "${OPENDAL_AZDLS_FILESYSTEM}" },
     { "env_name": "OPENDAL_AZDLS_ACCOUNT_KEY", "env_value": "${OPENDAL_AZDLS_ACCOUNT_KEY}" },
