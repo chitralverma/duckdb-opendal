@@ -136,7 +136,12 @@ def make(target, *variables, capture=False, log=None):
     command = ["make", target, *variables]
     if log is not None:
         run = subprocess.run(
-            command, check=False, cwd=render_config.REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            command,
+            check=False,
+            cwd=render_config.REPO_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
         )
         log.append(f"$ {shlex.join(command)}\n{run.stdout}")
         return run.returncode == 0
