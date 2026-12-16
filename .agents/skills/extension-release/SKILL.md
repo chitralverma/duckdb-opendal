@@ -31,7 +31,14 @@ DuckDB / OpenDAL upgrades for this release are already merged.
 3. **Update the compatibility matrix** in `README.md` with the new row
    (extension, DuckDB, OpenDAL `rev`, services).
 4. **Commit** (e.g. `release: vX.Y.Z`) and **push `main`**. Record the commit SHA
-   — this is the release commit that everything must point to.
+   — this is the release commit that everything must point to. Do not tag
+   before the `main` run of that commit passes:
+   ```sh
+   gh run list --workflow MainDistributionPipeline.yml --event push --commit <release-sha>
+   gh run watch <run-id> --exit-status
+   ```
+   When GitHub cancels a job because no runner is free, `retry.yml` starts a new
+   attempt of the same run. Watch that attempt.
 5. **Tag and push**:
    ```sh
    git tag -a vX.Y.Z <release-sha> -m "vX.Y.Z"

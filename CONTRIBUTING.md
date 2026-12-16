@@ -119,11 +119,11 @@ tests gated on a service variable skip. Use `make test-local` or `make test-comm
 `test/services/run_tiers.py` finds the services from their directories and
 gives each one a kind:
 
-| Kind       | Has                    | Backend                                  |
-| ---------- | ---------------------- | ---------------------------------------- |
-| `local`    | only `config.json`     | nothing to start (`fs`, `memory`)        |
-| `emulator` | `docker-compose.yml`   | an emulator in Docker, on every PR       |
-| `cloud`    | `config.template.json` | a real account, only where secrets exist |
+| Kind       | Has                    | Backend                                     |
+| ---------- | ---------------------- | ------------------------------------------- |
+| `local`    | only `config.json`     | nothing to start (`fs`, `memory`)           |
+| `emulator` | `docker-compose.yml`   | an emulator in Docker, in every CI test run |
+| `cloud`    | `config.template.json` | a real account, only where secrets exist    |
 
 The end of a config's `description`, in parentheses, names the backend. The
 tier table shows it. `make test-tiers` (CI's `Run test tiers` step) runs every
@@ -250,13 +250,37 @@ make rust-lint           # clippy -D warnings
 uv run ruff format test/services && uv run ruff check test/services   # settings in pyproject.toml
 ```
 
-CI runs the C++ format/tidy checks, the Rust format/clippy checks, and the SQL
-test tiers on every PR. Keep changes formatter-clean.
+[CI](#ci) runs the C++ format/tidy checks and the Rust format/clippy checks.
+Keep changes formatter-clean.
 
 ## Pull requests
 
 Opening a PR fills in [the template](.github/pull_request_template.md). Follow
 its comments, then delete them.
+
+## CI
+
+[`MainDistributionPipeline.yml`](.github/workflows/MainDistributionPipeline.yml)
+runs the format and lint checks, the Rust tests and the SQL test tiers. Then it
+builds the extension binaries for these targets:
+
+| Event | Targets |
+| --- | --- |
+| Draft PR | None. Only `result` runs, and it fails. |
+| PR that is ready for review | `linux_amd64`, `osx_arm64`, `windows_amd64` |
+| PR that is ready for review and changes a build input | Every target |
+| Push to `main`, tag, daily schedule, manual run | Every target |
+
+`BUILD_INPUTS` in the workflow lists the build inputs.
+
+- A new push to a PR cancels the run of the older commit, unless that run is a
+  rerun. Other runs never cancel each other.
+- `result` is the required check. It fails when a job fails or is cancelled, and
+  on a draft PR.
+- When GitHub cancels a job because no runner is free,
+  [`retry.yml`](.github/workflows/retry.yml) reruns the failed jobs, at most
+  twice. It does not rerun a run when another job failed, when the PR has a newer
+  commit or is closed, or when the PR comes from a fork.
 
 ## License
 

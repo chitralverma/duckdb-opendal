@@ -43,12 +43,13 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
    git submodule status duckdb extension-ci-tools
    ```
 3. **Update `.github/workflows/MainDistributionPipeline.yml`**:
-   - `duckdb_version` and `ci_tools_version` in `duckdb-stable-build` and
-     `code-quality-check` → the new line branch.
+   - `duckdb_version` and `ci_tools_version` in `cpp-checks` and `build` → the
+     new line branch.
    - The `@vX.Y-*` ref on the reusable `_extension_distribution.yml` /
      `_extension_code_quality.yml` workflows → the new line.
    - Check `extension-ci-tools/config/distribution_matrix.json` for platforms
-     marked `"opt_in": true`; list the ones to build in `opt_in_archs`.
+     marked `"opt_in": true`; list the ones to build in the `opt_in_archs`
+     expression of the `build` job.
 4. **Update docs**:
    - The submodule-pin note in `CONTRIBUTING.md`.
    - The DuckDB column of the compatibility matrix in `README.md`.
