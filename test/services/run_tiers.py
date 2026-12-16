@@ -39,6 +39,7 @@ Usage:
 import argparse
 import asyncio
 import concurrent.futures
+import contextlib
 import functools
 import http.client
 import http.server
@@ -47,6 +48,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -142,12 +144,22 @@ def make(target, *variables, capture=False, log=None):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         log.append(f"$ {shlex.join(command)}\n{run.stdout}")
         return run.returncode == 0
     print(f"$ {shlex.join(command)}", flush=True)
     stdout = subprocess.PIPE if capture else None
-    run = subprocess.run(command, check=False, cwd=render_config.REPO_ROOT, stdout=stdout, text=True)
+    run = subprocess.run(
+        command,
+        check=False,
+        cwd=render_config.REPO_ROOT,
+        stdout=stdout,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if not capture:
         return run.returncode == 0
     print(run.stdout, end="", flush=True)
@@ -179,6 +191,11 @@ def forward(listen_host, target_host, ports):
         except OSError:
             writer.close()
             return
+        for stream in (writer, target_writer):
+            sock = stream.get_extra_info("socket")
+            if sock is not None:
+                with contextlib.suppress(OSError):
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         await asyncio.gather(pipe(reader, target_writer), pipe(target_reader, writer))
         writer.close()
         target_writer.close()
@@ -271,11 +288,15 @@ def run_tier(service, tiers, log=None):
             return "failed (no tier backend)"
         addresses = tiers[name]
         if addresses is None:
-            print(f"The tier backend did not start {name}. Its job log has the `make {name}-up` output.")
+            message = f"The tier backend did not start {name}. Its job log has the `make {name}-up` output.\n"
+            if log is not None:
+                log.append(message)
+            else:
+                print(message, end="", flush=True)
             return "failed (up)"
         path = f"{TIER_ADDRESSES_DIR}/{name}"
         os.makedirs(os.path.join(render_config.REPO_ROOT, TIER_ADDRESSES_DIR), exist_ok=True)
-        with open(os.path.join(render_config.REPO_ROOT, path), "w", encoding="utf-8") as handle:
+        with open(os.path.join(render_config.REPO_ROOT, path), "w", encoding="utf-8", newline="\n") as handle:
             handle.writelines(f"export {variable}=127.0.0.1:{port}\n" for variable, port in addresses.items())
         return "passed" if make(f"test-common-{name}", f"TIER_ADDRESSES=cat {path}", log=log) else "failed (tests)"
     result = "passed"
@@ -374,17 +395,21 @@ def main():
         return service, run_tier(service, tiers, log), time.monotonic() - start
 
     remote = [s for s in services if tiers is not None and s["kind"] == "emulator"]
+    if remote:
+        # Pre-create the root so parallel `unittest` processes do not race creating or reclaiming it.
+        os.makedirs(os.path.join(render_config.REPO_ROOT, "duckdb_unittest_tempdir"), exist_ok=True)
     logs = {s["name"]: [] for s in remote}
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(len(remote), 1)) as pool:
         running = {s["name"]: pool.submit(run, s, logs[s["name"]]) for s in remote}
         for service in services:
             name = service["name"]
-            group(f"{name} ({service['kind']}: {service['backend']})")
             if name in running:
                 results.append(running[name].result())
+                group(f"{name} ({service['kind']}: {service['backend']})")
                 print("".join(logs[name]), end="", flush=True)
             else:
+                group(f"{name} ({service['kind']}: {service['backend']})")
                 results.append(run(service))
             endgroup()
             result = results[-1][1]

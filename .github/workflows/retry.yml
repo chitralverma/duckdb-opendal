@@ -33,7 +33,7 @@ jobs:
           units=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[]' \
             | jq -sr '[.[] | select(.conclusion == "cancelled" or (.conclusion == "failure" and .name != "result"))]
               | group_by(.name | sub(" tier backend$"; ""))
-              | .[] | [.[0].name | sub(" tier backend$"; ""), (.[].id | tostring)] | @tsv')
+              | .[] | [(.[0].name | sub(" tier backend$"; "")), (.[].id | tostring)] | @tsv')
           if [ -z "$units" ]; then
             echo "No job of attempt $RUN_ATTEMPT failed."
             exit 0

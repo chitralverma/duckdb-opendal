@@ -384,7 +384,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BACKEND_JOB: ${{ matrix.duckdb_arch }} tier backend
         run: |
-          state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.BACKEND_JOB) | .status')
+          state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.BACKEND_JOB) | .status' | tr -d '\r')
           if [ "$state" = completed ]; then
             echo "::error::The tier backend of this run attempt has ended. Use \"Re-run failed jobs\", which also runs it again."
             exit 1
@@ -397,6 +397,15 @@ jobs:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           audience: ${{ secrets.TS_AUDIENCE }}
           tags: tag:ci
+          args: --accept-dns=false
+
+      # On macOS the action points system DNS at the tailnet, which breaks GitHub endpoints.
+      # The tiers find the tier backend with `tailscale ip`, not DNS.
+      - name: Test / Keep the DNS of the runner
+        if: env.TIER_BACKEND && runner.os == 'macOS'
+        run: |
+          networksetup -setdnsservers Ethernet Empty
+          networksetup -setsearchdomains Ethernet Empty
 
       # `OPENDAL_TEST_ENV` has one `KEY=value` line for each cloud tier variable (see CONTRIBUTING.md).
       - name: Test / Test tiers
@@ -481,6 +490,7 @@ jobs:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           audience: ${{ secrets.TS_AUDIENCE }}
           tags: tag:ci
+          args: --accept-dns=false
           hostname: ${{ env.TIER_BACKEND }}
       - name: Serve the emulator tiers until the target job ends
         env:
@@ -489,9 +499,13 @@ jobs:
         run: |
           python3 test/services/run_tiers.py --serve "$(tailscale ip -4)" &
           server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
           while kill -0 "$server" 2> /dev/null; do
-            sleep 60
-            state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"') || continue
+            sleep 120
+            if ! state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"'); then
+              echo "::warning::Could not read the status of $TARGET_JOB; retrying."
+              continue
+            fi
             case "$state" in
               "completed success") exit 0 ;;
               completed*)
