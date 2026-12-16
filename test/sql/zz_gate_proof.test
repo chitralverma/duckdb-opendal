@@ -1,5 +1,5 @@
 # name: test/sql/zz_gate_proof.test
-# group: [sql]
+# group: [opendal]
 
 require windows
 
