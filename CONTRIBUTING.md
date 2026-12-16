@@ -150,7 +150,7 @@ sequenceDiagram
     B->>B: run_tiers.py --serve: forward the tier ports to the tailnet address
     T->>T: build the extension
     T->>B: run_tiers.py --tier-backend: wait for the tier ports
-    T->>T: forward each port to 127.0.0.1, then make test-common-<svc> for all tiers at the same time
+    T->>T: forward each port to 127.0.0.1, then make test-common-<svc> for the emulator tiers at the same time
     B->>B: end when the target job ends
 ```
 

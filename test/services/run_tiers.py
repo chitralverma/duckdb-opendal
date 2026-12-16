@@ -65,6 +65,7 @@ KINDS = {
     "cloud": "real account",
 }
 DESCRIPTION_BACKEND = re.compile(r"\(([^()]*)\)\s*$")
+TIER_ADDRESS_VAR = re.compile(r"^OPENDAL_TIER_ADDRESS\w*$")
 TIER_ADDRESS = re.compile(r"^export (OPENDAL_TIER_ADDRESS\w*)=\S+:(\d+)$")
 TIER_BACKEND_PORT = 4000
 TIER_BACKEND_WAIT = 30 * 60
@@ -177,19 +178,28 @@ def forward(listen_host, target_host, ports):
     threading.Thread(target=loop.run_forever, daemon=True).start()
 
     async def pipe(reader, writer):
-        try:
-            while data := await reader.read(1 << 16):
+        while True:
+            try:
+                data = await reader.read(1 << 16)
+            except OSError:
+                break
+            if not data:
+                break
+            try:
                 writer.write(data)
                 await writer.drain()
+            except OSError:
+                return
+        with contextlib.suppress(OSError):
             if writer.can_write_eof():
                 writer.write_eof()
-        except OSError:
-            writer.close()
 
     async def close(stream):
         stream.close()
-        with contextlib.suppress(OSError):
-            await stream.wait_closed()
+        try:
+            await asyncio.wait_for(stream.wait_closed(), timeout=5)
+        except (asyncio.TimeoutError, OSError):  # noqa: UP041
+            stream.transport.abort()
 
     async def connect(target_port, reader, writer):
         target_writer = None
@@ -203,17 +213,18 @@ def forward(listen_host, target_host, ports):
                     with contextlib.suppress(OSError):
                         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             await asyncio.gather(pipe(reader, target_writer), pipe(target_reader, writer))
-        except (TimeoutError, OSError):
+        except (asyncio.TimeoutError, OSError):  # noqa: UP041
             pass
         finally:
-            await close(writer)
-            if target_writer is not None:
-                await close(target_writer)
+            streams = [s for s in (writer, target_writer) if s is not None]
+            await asyncio.gather(*(close(s) for s in streams))
 
     async def listen():
         listening = {}
         for target_port, listen_port in ports.items():
-            server = await asyncio.start_server(functools.partial(connect, target_port), listen_host, listen_port)
+            server = await asyncio.start_server(
+                functools.partial(connect, target_port), listen_host, listen_port, family=socket.AF_INET
+            )
             listening[target_port] = server.sockets[0].getsockname()[1]
         return listening
 
@@ -223,54 +234,86 @@ def forward(listen_host, target_host, ports):
 def serve(address):
     """Start every emulator tier and serve it on `address` until stopped."""
     tiers = {}
-    for service in discover():
-        if service["kind"] == "emulator":
-            name = service["name"]
-            group(f"{name} up")
-            stdout = make(f"{name}-up", capture=True)
-            matches = [TIER_ADDRESS.match(line) for line in (stdout or "").splitlines()]
-            addresses = {m.group(1): int(m.group(2)) for m in matches if m}
-            if stdout is None or not addresses:
-                make(f"{name}-down")
-                tiers[name] = None
-            else:
-                tiers[name] = addresses
-            endgroup()
-    ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
-    served = forward(address, "127.0.0.1", dict.fromkeys(ports, 0))
-    advertised = {
-        name: None if addresses is None else {variable: served[port] for variable, port in addresses.items()}
-        for name, addresses in tiers.items()
-    }
-    body = json.dumps(advertised).encode()
-
-    class Tiers(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    for name, addresses in advertised.items():
-        print(f"  {name}: {'up' if addresses is not None else 'failed (up)'}")
-    print(f"Serving {len(advertised)} tiers until stopped.", flush=True)
-    server = http.server.ThreadingHTTPServer((address, TIER_BACKEND_PORT), Tiers)
+    server = None
     if not IN_ACTIONS:
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     try:
+        for service in discover():
+            if service["kind"] == "emulator":
+                name = service["name"]
+                group(f"{name} up")
+                try:
+                    stdout = make(f"{name}-up", capture=True)
+                    matches = [TIER_ADDRESS.match(line) for line in (stdout or "").splitlines()]
+                    addresses = {m.group(1): int(m.group(2)) for m in matches if m}
+                    if stdout is None or not addresses:
+                        make(f"{name}-down")
+                        tiers[name] = None
+                    else:
+                        tiers[name] = addresses
+                finally:
+                    endgroup()
+        ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
+        served = forward(address, "127.0.0.1", dict.fromkeys(ports, 0))
+        advertised = {
+            name: None if addresses is None else {variable: served[port] for variable, port in addresses.items()}
+            for name, addresses in tiers.items()
+        }
+        body = json.dumps(advertised).encode()
+
+        class Tiers(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        for name, addresses in advertised.items():
+            print(f"  {name}: {'up' if addresses is not None else 'failed (up)'}")
+        print(f"Serving {len(advertised)} tiers until stopped.", flush=True)
+        server = http.server.ThreadingHTTPServer((address, TIER_BACKEND_PORT), Tiers)
         server.serve_forever()
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
-        server.server_close()
+        if server is not None:
+            server.server_close()
         if not IN_ACTIONS:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             for name, addresses in tiers.items():
                 if addresses is not None:
                     make(f"{name}-down")
+
+
+def parse_tiers(payload):
+    """Validate the JSON payload returned by a tier backend."""
+    if not isinstance(payload, dict):
+        raise TypeError("tier payload must be a JSON object")
+    parsed = {}
+    for name, addresses in payload.items():
+        if not isinstance(name, str):
+            raise TypeError("tier name must be a string")
+        if addresses is None:
+            parsed[name] = None
+            continue
+        if not isinstance(addresses, dict):
+            raise TypeError(f"tier {name} addresses must be an object or null")
+        clean = {}
+        for variable, port in addresses.items():
+            if (
+                not isinstance(variable, str)
+                or not TIER_ADDRESS_VAR.match(variable)
+                or type(port) is not int
+                or not (1 <= port <= 65535)
+            ):
+                raise ValueError(f"invalid address entry for {name}: {variable!r}={port!r}")
+            clean[variable] = port
+        parsed[name] = clean
+    return parsed
 
 
 def attach(host):
@@ -289,10 +332,20 @@ def attach(host):
             lookup = ["tailscale", "ip", "-4", host]
             address = subprocess.run(lookup, check=True, capture_output=True, text=True, timeout=30).stdout.split()[0]
             with opener.open(f"http://{address}:{TIER_BACKEND_PORT}/", timeout=30) as response:
-                tiers = json.load(response)
+                tiers = parse_tiers(json.load(response))
             break
-        except (subprocess.SubprocessError, IndexError, OSError, ValueError, http.client.HTTPException) as exc:
-            last_error = exc
+        except (
+            subprocess.SubprocessError,
+            IndexError,
+            OSError,
+            TypeError,
+            ValueError,
+            http.client.HTTPException,
+        ) as exc:
+            if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                last_error = f"{exc}: {exc.stderr.strip()}"
+            else:
+                last_error = exc
             if time.monotonic() > deadline:
                 print(
                     f"The tier backend {host} served no tiers within {TIER_BACKEND_WAIT // 60} minutes ({last_error}).",
@@ -373,8 +426,9 @@ def summary(folder, targets):
         if os.path.exists(path):
             with open(path, encoding="utf-8") as handle:
                 rows = json.load(handle)
-            results[target] = {row["name"]: row["result"] for row in rows}
-            kinds.update({row["name"]: row["kind"] for row in rows})
+            if rows:
+                results[target] = {row["name"]: row["result"] for row in rows}
+                kinds.update({row["name"]: row["kind"] for row in rows})
     lines = ["### SQL test tiers", ""]
     if not kinds:
         return "\n".join(lines + ["No target job ran the tiers."]) + "\n"

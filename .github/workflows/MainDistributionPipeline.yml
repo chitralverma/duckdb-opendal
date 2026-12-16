@@ -244,9 +244,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BACKEND_JOB: ${{ matrix.duckdb_arch }} tier backend
         run: &check-tier-backend |
+          state=
           for delay in 5 15 0; do
-            state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.BACKEND_JOB) | "\(.status) \(.conclusion)"' | tr -d '\r') && break
-            [ "$delay" -gt 0 ] || exit 1
+            state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.BACKEND_JOB) | "\(.status) \(.conclusion)"' | tr -d '\r') || state=
+            [ -n "$state" ] && break
+            [ "$delay" -gt 0 ] || { echo "::error::The tier backend job $BACKEND_JOB was not found in this run attempt."; exit 1; }
             sleep "$delay"
           done
           case "$state" in
@@ -404,6 +406,7 @@ jobs:
         run: *check-tier-backend
 
       - name: Test / Join the tailnet of the tier backend
+        id: tailnet
         if: env.TIER_BACKEND
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
@@ -415,7 +418,7 @@ jobs:
       # On macOS the action points system DNS at the tailnet, which breaks GitHub endpoints.
       # The tiers find the tier backend with `tailscale ip`, not DNS.
       - name: Test / Keep the DNS of the runner
-        if: env.TIER_BACKEND && runner.os == 'macOS'
+        if: always() && steps.tailnet.outcome != 'skipped' && runner.os == 'macOS'
         run: |
           networksetup -setdnsservers Ethernet Empty
           networksetup -setsearchdomains Ethernet Empty
@@ -437,8 +440,16 @@ jobs:
           python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS" --have-containers ${{ runner.os == 'Linux' }} \
             ${TIER_BACKEND:+--tier-backend "$TIER_BACKEND"} --results "build/tier-results/$DUCKDB_PLATFORM.json"
 
+      # On a rerun that fails before tests, overwrite any results artifact from an earlier attempt.
+      - name: Upload / Clear stale tier results
+        if: always() && steps.tiers.outcome == 'skipped'
+        shell: bash
+        run: |
+          mkdir -p build/tier-results
+          printf '[]\n' > "build/tier-results/$DUCKDB_PLATFORM.json"
+
       - name: Upload / Tier results
-        if: always() && steps.tiers.outcome != 'skipped'
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: tier-results-${{ matrix.duckdb_arch }}
@@ -514,11 +525,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET_JOB: ${{ matrix.duckdb_arch }}
         run: |
+          state=
+          for delay in 5 15 0; do
+            state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"') || state=
+            [ -n "$state" ] && break
+            [ "$delay" -gt 0 ] || { echo "::error::The target job $TARGET_JOB was not found in this run attempt."; exit 1; }
+            sleep "$delay"
+          done
+          case "$state" in
+            "completed success") exit 0 ;;
+            completed*)
+              echo "::error::The target job $TARGET_JOB ended with ${state#completed }."
+              exit 1 ;;
+          esac
           ip=$(tailscale ip -4)
           [ -n "$ip" ] || { echo "::error::No Tailscale IPv4 address."; exit 1; }
           setsid python3 test/services/run_tiers.py --serve "$ip" &
           server=$!
           trap 'kill -- -"$server" 2>/dev/null || true' EXIT
+          trap 'exit 143' TERM
+          trap 'exit 130' INT
           while kill -0 "$server" 2> /dev/null; do
             for _ in $(seq 1 24); do
               kill -0 "$server" 2> /dev/null || break 2
@@ -532,6 +558,9 @@ jobs:
               "completed success") exit 0 ;;
               completed*)
                 echo "::error::The target job $TARGET_JOB ended with ${state#completed }."
+                exit 1 ;;
+              "")
+                echo "::error::The target job $TARGET_JOB was not found in this run attempt."
                 exit 1 ;;
             esac
           done
@@ -604,10 +633,12 @@ jobs:
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
       - if: needs.plan.result == 'success'
+        continue-on-error: true
         uses: actions/checkout@v7
         with:
           sparse-checkout: test/services
       - if: needs.plan.result == 'success'
+        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           pattern: tier-results-*
@@ -615,9 +646,21 @@ jobs:
           merge-multiple: true
       - name: Table of the tier results
         if: needs.plan.result == 'success'
+        continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
           TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
         run: |
+          # Drop stale results for targets whose latest attempt never started (e.g. not acquired).
+          not_started=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
+            --jq '.jobs[] | select((.steps | length) == 0) | .name') || not_started=
+          for target in $TARGETS; do
+            if grep -qxF "$target" <<<"$not_started"; then
+              rm -f "build/tier-results/$target.json"
+            fi
+          done
           # shellcheck disable=SC2086
           python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "$GITHUB_STEP_SUMMARY"
       # `needs.cpp-checks.result` can be `success` when a job of the called workflow was cancelled.
