@@ -14,7 +14,7 @@ result line prints per tier. Under GitHub Actions the results also go to the
 job summary. The exit code is 1 if a tier failed.
 
 `--have-secrets false` drops the cloud tiers, and `--have-containers false`
-drops the emulator tiers. The plan and the results list them as not run.
+drops the emulator tiers. The plan and the job summary list them as not run.
 
 Usage:
   run_tiers.py [--have-secrets true|false] [--have-containers true|false] [service ...]

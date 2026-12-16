@@ -2,7 +2,7 @@
 """Load the uploaded extension file in the DuckDB release CLI of the same version.
 
 Usage: release_cli_load.py <folder with the .duckdb_extension file>
-Environment: DUCKDB_VERSION, GH_TOKEN, and the CI_DUCKDB_CLI_* of `ci_phase.py cli-artifact`.
+Environment: `DUCKDB_VERSION`, `GH_TOKEN`, and the `CI_DUCKDB_CLI_*` of `ci_phase.py cli-artifact`.
 """
 
 import os
@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import time
 
 CHECK = (
     "COPY (SELECT 42 AS answer) TO 'memory:///check.csv'; "
@@ -24,7 +25,12 @@ def release_cli(version):
     archive = os.environ["CI_DUCKDB_CLI_ARTIFACT"]
     download = ["gh", "release", "download", version, "--repo", "duckdb/duckdb"]
     download += ["--pattern", archive, "--dir", str(folder), "--clobber"]
-    subprocess.run(download, check=True)
+    for delay in (10, 30, 0):
+        if subprocess.run(download, check=False).returncode == 0:
+            break
+        if not delay:
+            sys.exit(f"could not download {archive} of DuckDB {version}")
+        time.sleep(delay)
     with tarfile.open(folder / archive) as tar:
         tar.extractall(folder, filter="data")
     clis = [path for path in folder.iterdir() if path.stem == "duckdb"]
