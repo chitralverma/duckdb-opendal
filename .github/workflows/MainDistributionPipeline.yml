@@ -35,6 +35,7 @@ jobs:
       build_matrix: ${{ steps.matrix.outputs.build_matrix }}
       vcpkg_url: ${{ steps.matrix.outputs.vcpkg_url }}
       vcpkg_commit: ${{ steps.matrix.outputs.vcpkg_commit }}
+      rust_inputs: ${{ steps.scope.outputs.rust_inputs }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,6 +71,7 @@ jobs:
             grep -qxE "$BUILD_INPUTS" <<<"$changed" || all_targets=false
           fi
           echo "all_targets=$all_targets" >> "$GITHUB_OUTPUT"
+          echo "rust_inputs=${{ hashFiles('opendal/Cargo.lock', 'opendal/Cargo.toml', '.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v7
         with:
           go-version-file: extension-ci-tools/scripts/extbuild/go.mod
@@ -128,7 +130,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             opendal/target/
-          key: rust-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ hashFiles('opendal/Cargo.lock') }}
+          key: rust-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ needs.plan.outputs.rust_inputs }}
       - name: Rust format check
         run: make rust-fmt-check
       - name: Clippy
@@ -141,7 +143,7 @@ jobs:
 
   rust-tests:
     name: Rust tests
-    needs: [cpp-checks, rust-checks]
+    needs: [plan, cpp-checks, rust-checks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -158,7 +160,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             opendal/target/
-          key: rust-tests-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ hashFiles('opendal/Cargo.lock') }}
+          key: rust-tests-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ needs.plan.outputs.rust_inputs }}
       - name: Rust tests
         run: make rust-test
       - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
@@ -244,7 +246,7 @@ jobs:
           remove_folders: "/usr/local/share/powershell /usr/share/swift"
           testing: false
 
-      # Linux uses the system Python: the host configuration creates configure/venv, which the build container uses.
+      # Linux uses the system Python: the host configuration creates `configure/venv`, which the build container uses.
       - name: Checkout / Python
         if: runner.os != 'Linux'
         uses: actions/setup-python@v7
@@ -298,7 +300,7 @@ jobs:
       - name: Setup
         run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" setup
 
-      # The key has the rustc that builds the crate. The Linux build container installs the newest stable Rust.
+      # The key has the `rustc` that builds the crate. The Linux build container installs the newest stable Rust.
       - name: Setup / Rust cache key
         id: rust
         shell: bash
@@ -311,7 +313,7 @@ jobs:
           fi
           [ -n "$version" ]
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "key=rust-build-$DUCKDB_PLATFORM-$version-$CI_BUILD_TYPE-${{ hashFiles('opendal/Cargo.lock') }}" >> "$GITHUB_OUTPUT"
+          echo "key=rust-build-$DUCKDB_PLATFORM-$version-$CI_BUILD_TYPE-${{ needs.plan.outputs.rust_inputs }}" >> "$GITHUB_OUTPUT"
 
       - name: Setup / Rust cache
         id: rust_cache
@@ -330,7 +332,7 @@ jobs:
         env:
           KEY_VERSION: ${{ steps.rust.outputs.version }}
         run: |
-          version=$(jq -rs '[.[].outputs[].stdout | capture("^rustc (?<v>[^ ]+) ").v] | unique | join(" ")' build/"$CI_BUILD_TYPE"/cargo/*/.rustc_info.json)
+          version=$(jq -rs '[.[].outputs[].stdout | capture("^rustc (?<v>[^ ]+) ").v] | unique | join(" ")' build/"$CI_BUILD_TYPE"/cargo/*/.rustc_info.json | tr -d '\r')
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "$version" != "$KEY_VERSION" ]; then
             echo "::warning::The build used rustc $version, not $KEY_VERSION of the cache key, so the Rust cache is not saved."
@@ -349,30 +351,25 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo chown -R "$(id -u):$(id -g)" .
 
-      # One secret, `KEY=value` per line, for every credential-gated tier
-      # (format documented in CONTRIBUTING.md). Keeps CI service-agnostic.
-      - name: Test / Load service credentials
-        if: env.HAVE_SECRETS == 'true'
-        shell: bash
-        env:
-          OPENDAL_TEST_ENV: ${{ secrets.OPENDAL_TEST_ENV }}
-        run: |
-          printf '%s\n' "$OPENDAL_TEST_ENV" | while IFS= read -r line; do
-            case "$line" in ''|'#'*) continue ;; esac
-            printf '::add-mask::%s\n' "${line#*=}"
-            printf '%s\n' "$line" >> "$GITHUB_ENV"
-          done
-
       - name: Test / C++ tests
         shell: bash
         run: make test-cpp
 
-      # Prints the plan, one log group per tier, then a results table (also in
-      # the job summary). Every tier runs; the step fails if any tier failed.
+      # `OPENDAL_TEST_ENV` has one `KEY=value` line for each cloud tier variable (see CONTRIBUTING.md).
       # Hosted macOS and Windows runners cannot run Linux containers.
       - name: Test / Test tiers
         shell: bash
-        run: python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS" --have-containers ${{ runner.os == 'Linux' }}
+        env:
+          OPENDAL_TEST_ENV: ${{ secrets.OPENDAL_TEST_ENV }}
+        run: |
+          while IFS= read -r line; do
+            line=${line%$'\r'}
+            case "$line" in ''|'#'*) continue ;; esac
+            echo "::add-mask::${line#*=}"
+            export "${line?}"
+          done <<<"$OPENDAL_TEST_ENV"
+          unset OPENDAL_TEST_ENV
+          python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS" --have-containers ${{ runner.os == 'Linux' }}
 
       - name: Upload / Prepare artifacts
         id: artifacts
@@ -398,7 +395,7 @@ jobs:
   # registry builds from source and doesn't use these. See MAINTAINING.md.
   create-release-draft:
     name: Create draft release with built binaries
-    needs: [build]
+    needs: [build, rust-tests]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

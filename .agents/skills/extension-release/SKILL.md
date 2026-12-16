@@ -44,9 +44,9 @@ DuckDB / OpenDAL upgrades for this release are already merged.
    git tag -a vX.Y.Z <release-sha> -m "vX.Y.Z"
    git push origin vX.Y.Z
    ```
-   The tag run builds and tests every target. Then `create-release-draft`
-   drafts a GitHub release with the built files, and with notes generated from
-   the merged pull requests. Curate the draft, then **publish it** — that is the changelog; no
+   This starts the `create-release-draft` job (see
+   [MAINTAINING.md](../../../MAINTAINING.md#the-create-release-draft-job)). Its
+   notes come from the merged pull requests. Curate the draft, then **publish it** — that is the changelog; no
    file in this repo is edited by hand.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml` in the `community-extensions` checkout):

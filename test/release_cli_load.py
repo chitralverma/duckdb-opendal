@@ -19,7 +19,10 @@ import subprocess
 import sys
 import tarfile
 
-CHECK = "COPY (SELECT 42 AS answer) TO 'memory:///check.csv'; FROM 'memory:///check.csv';"
+CHECK = (
+    "COPY (SELECT 42 AS answer) TO 'memory:///check.csv'; "
+    "SELECT CASE WHEN answer = 42 THEN 'ok' ELSE error('read back ' || answer) END FROM 'memory:///check.csv';"
+)
 
 
 def release_cli(version):
@@ -30,7 +33,10 @@ def release_cli(version):
     subprocess.run(download, check=True)
     with tarfile.open(folder / archive) as tar:
         tar.extractall(folder, filter="data")
-    return next(path for path in folder.iterdir() if path.stem == "duckdb")
+    clis = [path for path in folder.iterdir() if path.stem == "duckdb"]
+    if len(clis) != 1:
+        sys.exit(f"expected one duckdb executable in {archive}, found {len(clis)}")
+    return clis[0]
 
 
 def main():
@@ -43,12 +49,7 @@ def main():
     extension = extension.resolve()
     cli = release_cli(version)
     print(f"Loading {extension} in the DuckDB {version} release CLI {cli}", flush=True)
-    command = [str(cli), "-unsigned", "-noheader", "-csv", "-c", f"LOAD '{extension}'; {CHECK}"]
-    output = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout
-    # Under Rosetta 2 the CLI prints a warning on stdout before the result.
-    answer = output.strip().splitlines()[-1] if output.strip() else ""
-    if answer != "42":
-        sys.exit(f"expected 42 from the extension, got {answer!r}")
+    subprocess.run([str(cli), "-unsigned", "-bail", "-c", f"LOAD '{extension}'; {CHECK}"], check=True)
     print("The release CLI loaded the extension and read back a file through it.")
     return 0
 
