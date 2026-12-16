@@ -13,7 +13,7 @@ matrix](README.md#compatibility) records them per release.
 
 | Axis | Pinned by | Moves when |
 | --- | --- | --- |
-| **A. DuckDB** (+ `extension-ci-tools`, together) | `duckdb_version` / `ci_tools_version` in `.github/workflows/MainDistributionPipeline.yml` + the `duckdb` / `extension-ci-tools` submodules — all pointed at the DuckDB **release-line branch** (`v2.0-cyanoptera`) | DuckDB ships a new **minor** (patches auto-tracked) |
+| **A. DuckDB** (+ `extension-ci-tools`) | The `duckdb` submodule at a DuckDB **release tag**, and the `extension-ci-tools` **release-line branch** (`v2.0-cyanoptera`) | DuckDB ships a new **patch** or **minor** |
 | **B. OpenDAL** | release version **or** git `rev` on the OpenDAL deps in `opendal/Cargo.toml` + `opendal/Cargo.lock` | you want newer OpenDAL, a fix, or new-service support |
 | **C. The extension** | `version` in `opendal/Cargo.toml` (source of truth), mirrored to the `community-extensions` registry `description.yml`, plus the compiled-in service set (`opendal/Cargo.toml [features]`) | you ship features or fixes |
 
@@ -25,42 +25,37 @@ matrix](README.md#compatibility) records them per release.
 
 ## Axis A — Upgrade DuckDB (+ extension-ci-tools)
 
-The pipeline tracks the DuckDB **release-line branch** (`v2.0-cyanoptera`), not a
-pinned patch tag. So:
+The pipeline builds and tests with the DuckDB **release tag** of the `duckdb`
+submodule. Keep it at the tag that the community registry uses, because a binary
+loads only in the DuckDB version that it was built for. The `plan` job of
+`.github/workflows/MainDistributionPipeline.yml` reads the tag from the submodule
+and fails when the commit has no release tag.
+
+The pipeline calls the `extension-ci-tools` workflows at the release-line branch
+(`v2.0-cyanoptera`), so their fixes arrive without a change here. `SQL tests` and
+local builds use the makefiles of the `extension-ci-tools` submodule, which moves
+only on a minor.
 
 | Event | Action |
 | --- | --- |
-| **Patch** (`v2.0.0` → `v2.0.1`) | **Nothing** — the daily run covers it. |
-| **Minor** (`v2.0.x` → `v2.1.x`) | Flip to the new line branch (see below). |
+| **Patch** (`v2.0.1` → `v2.0.2`) | One PR that moves the `duckdb` submodule to the new tag. |
+| **Minor** (`v2.0.x` → `v2.1.0`) | One PR that also moves every release-line branch name to the new line. |
+
+The [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill has the
+steps for both.
 
 **Daily health check:** the `schedule` cron in `MainDistributionPipeline.yml`
-runs the tests and builds every target against the current `v2.0-cyanoptera` head.
-It runs on `main`, not on a tag, so `create-release-draft` is skipped and nothing is
-published. No other run cancels it, and `retry.yml` reruns jobs without a runner
-(see [CI](CONTRIBUTING.md#ci)). A red run means a new DuckDB patch broke the build:
-fix it, then cut a release.
+runs the tests and builds every target. Its `build` job uses the
+`v2.0-cyanoptera` head instead of the release tag, to find a build break in the
+next DuckDB patch early. The tests use the release tag. The run is on `main`, not
+on a tag, so `create-release-draft` is skipped and nothing is published. No other
+run cancels it, and `retry.yml` reruns jobs without a runner (see
+[CI](CONTRIBUTING.md#ci)). A `build` failure that `push` runs do not show comes
+from the branch head: fix it before the next patch tag ships.
 
-### Minor bump (only) — see the [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill
-
-1. **New line branch** = `vX.Y-<codename>` (e.g. `v1.6-*`). Find it:
-   `git ls-remote --heads https://github.com/duckdb/duckdb "vX.Y*"`.
-2. **`.gitmodules`**: set the `branch` hint for both `duckdb` and
-   `extension-ci-tools` to the new line branch.
-3. **Submodules**: point both at the new line-branch head
-   (`git -C <sub> fetch --depth 1 origin <line-branch>` →
-   `git -C <sub> checkout --detach FETCH_HEAD` → `git add <sub>`).
-4. **`MainDistributionPipeline.yml`**: `duckdb_version`, `ci_tools_version`, and the
-   `@vX.Y-*` ref on the reusable `_extension_*` workflows → new line branch.
-5. **Docs**: submodule-pin note in `CONTRIBUTING.md` and the
-   [compatibility matrix](README.md#compatibility).
-6. **Verify**: `make format-all`, build (`GEN=ninja make`), then `make rust-test`, `make test-cpp`
-   and `make test-tiers`.
-7. **Review** `git diff --submodule=log`; note any C-API compatibility changes.
-8. Proceed to **[Releasing](#releasing)**.
-
-> **Reproducibility trade-off:** a branch ref is a moving target — a re-run can
-> build against a newer DuckDB commit than before. Release binaries are pinned by
-> the git tag's submodule commits at tag time; the registry builds its own DuckDB.
+> **Reproducibility:** the `duckdb` submodule names one DuckDB commit, so a
+> re-run builds with the same DuckDB. `extension-ci-tools` is a branch ref, so a
+> re-run can use newer CI scripts. The registry builds its own DuckDB.
 
 ---
 
