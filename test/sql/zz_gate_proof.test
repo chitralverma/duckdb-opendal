@@ -1,9 +1,0 @@
-# name: test/sql/zz_gate_proof.test
-# group: [opendal]
-
-require windows
-
-query I
-SELECT 1
-----
-2
