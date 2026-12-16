@@ -5,12 +5,12 @@ description: Move duckdb-opendal to a new DuckDB release, a patch tag (v2.0.1 ->
 
 # Move duckdb-opendal to a new DuckDB release
 
-The pipeline builds and tests with a DuckDB **release tag**, the one that the
-community registry uses. Two names identify DuckDB:
+[`MAINTAINING.md`](../../../MAINTAINING.md) axis A says why the pipeline uses a
+DuckDB release tag. Two names identify DuckDB:
 
 | Name | Where | Moves on |
 | --- | --- | --- |
-| Release tag (`vX.Y.Z`) | The `duckdb` submodule commit. The `plan` job in `.github/workflows/MainDistributionPipeline.yml` reads the tag from it and fails when the commit has no release tag | Patch and minor |
+| Release tag (`vX.Y.Z`) | The `duckdb` submodule commit | Patch and minor |
 | Release-line branch (`vX.Y-<codename>`) | Each occurrence that `git grep -n <branch>` prints, and the `extension-ci-tools` submodule commit | Minor |
 
 Do not touch the OpenDAL `rev` or the extension `version` here unless a compile

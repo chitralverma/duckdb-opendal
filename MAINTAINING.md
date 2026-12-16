@@ -25,10 +25,11 @@ matrix](README.md#compatibility) records them per release.
 
 ## Axis A — Upgrade DuckDB (+ extension-ci-tools)
 
-The pipeline builds and tests with the DuckDB **release tag** that the community
-registry uses. A binary loads only in the DuckDB version that it was built for.
-The `plan` job of `.github/workflows/MainDistributionPipeline.yml` reads the tag
-from the `duckdb` submodule.
+The pipeline builds and tests with the DuckDB **release tag** of the `duckdb`
+submodule. Keep it at the tag that the community registry uses, because a binary
+loads only in the DuckDB version that it was built for. The `plan` job of
+`.github/workflows/MainDistributionPipeline.yml` reads the tag from the submodule
+and fails when the commit has no release tag.
 
 The pipeline calls the `extension-ci-tools` workflows at the release-line branch
 (`v2.0-cyanoptera`), so their fixes arrive without a change here. `SQL tests` and
