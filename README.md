@@ -160,3 +160,4 @@ architecture).
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+Each [GitHub release](https://github.com/chitralverma/duckdb-opendal/releases) ships `THIRD_PARTY_NOTICES.txt` with the licenses and copyright notices of every statically linked third-party component.

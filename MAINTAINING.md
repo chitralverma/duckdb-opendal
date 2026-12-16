@@ -125,7 +125,9 @@ for the full checklist. Summary:
    **publish the draft**.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml`): set `version` to `X.Y.Z` and `ref` to
-   the tagged release commit, so the registry builds that exact commit.
+   the tagged release commit, so the registry builds that exact commit. Point
+   the `THIRD_PARTY_NOTICES.txt` link in `docs.extended_description` to tag
+   `vX.Y.Z`.
 7. **Open or update the community-extensions PR** with the tag (or, if already
    listed, a follow-up PR bumping `version` + `ref`).
 
@@ -166,15 +168,16 @@ Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#s
 Defined in `.github/workflows/MainDistributionPipeline.yml`. It runs on tags
 except `nightly` (on push or manual dispatch) and runs no build. It finds the
 passing `main` `push` run for the tagged commit, downloads its
-`opendal-*-extension-*` artifacts unchanged, flattens them, and creates a
-**draft** GitHub release with auto-generated notes compared against the previous
-published release.
+`opendal-*-extension-*` and `THIRD_PARTY_NOTICES` artifacts unchanged, flattens
+the binaries, and creates a **draft** GitHub release with
+`THIRD_PARTY_NOTICES.txt` next to the binaries and auto-generated notes compared
+against the previous published release.
 
 The job fails closed when:
 
 - no `main` `push` run exists for the commit (for example, the commit is not the tip of a push to `main`);
 - that run is still running or did not succeed;
-- any artifact expired (GitHub retains workflow artifacts for 90 days) or a target is missing.
+- any artifact expired (GitHub retains workflow artifacts for 90 days), a target is missing, or `THIRD_PARTY_NOTICES` is missing.
 
 To recover:
 
@@ -202,8 +205,30 @@ finds the newest passing `main` `push` run, checks whether the `nightly`
 pre-release and `nightly` tag already point to that commit, and does nothing
 when unchanged.
 
-When that commit changes, it downloads that `main` `push` run's artifacts and
-recreates the `nightly` pre-release at that commit. It never uses artifacts of a
-`schedule` run (those build against the DuckDB branch head and do not load in
-the pinned DuckDB release). The `nightly` tag never starts a tag release run:
-`on.push.tags` excludes `nightly` and the job runs with `GITHUB_TOKEN`.
+When that commit changes, it downloads that `main` `push` run's binaries and
+`THIRD_PARTY_NOTICES` and recreates the `nightly` pre-release at that commit. It
+never uses artifacts of a `schedule` run (those build against the DuckDB branch
+head and do not load in the pinned DuckDB release). The `nightly` tag never
+starts a tag release run: `on.push.tags` excludes `nightly` and the job runs
+with `GITHUB_TOKEN`.
+
+---
+
+## Third-party licence notices
+
+`make notices` writes `build/THIRD_PARTY_NOTICES.txt` from `opendal/Cargo.lock`
+and the `duckdb` submodule. It runs `cargo-about` with `opendal/about.toml` and
+`opendal/about.hbs` over all release targets. It also collects licence files
+from `duckdb/` (`LICENSE`, `third_party/*/`, and `src/`) and crate attribution
+files omitted by `cargo-about`.
+
+`opendal/about.toml` is the single Rust licence allow-list. The generator fails
+closed on a missing or unallowed Rust licence, a changed or unused `clarify`
+entry, or missing `duckdb/` licence files.
+
+The `notices` job in `.github/workflows/MainDistributionPipeline.yml` runs on
+every non-draft branch or PR pipeline run. It uploads the `THIRD_PARTY_NOTICES`
+artifact. `create-release-draft` and `publish-nightly` attach
+`THIRD_PARTY_NOTICES.txt` from the `main` `push` run next to the binaries.
+`extensions/opendal/description.yml` links the community registry page to the
+tagged release's `THIRD_PARTY_NOTICES.txt`.

@@ -46,13 +46,16 @@ DuckDB / OpenDAL upgrades for this release are already merged.
    ```
    This starts `create-release-draft` (see
    [MAINTAINING.md](../../../MAINTAINING.md#the-create-release-draft-job) for
-   details, failure recovery, and reported binary versions). Its notes come from
-   the merged pull requests. Curate the draft, then **publish it** — that is the
+   details, failure recovery, and reported binary versions). It attaches the
+   per-platform binaries and `THIRD_PARTY_NOTICES.txt`. Its notes come from the
+   merged pull requests. Curate the draft, then **publish it** — that is the
    changelog; no file in this repo is edited by hand.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml` in the `community-extensions` checkout):
    set `version` to `X.Y.Z` and `ref` to `<release-sha>`, so the registry builds
-   the tagged commit.
+   the tagged commit. Point the `THIRD_PARTY_NOTICES.txt` link in
+   `docs.extended_description` to
+   `https://github.com/chitralverma/duckdb-opendal/releases/download/vX.Y.Z/THIRD_PARTY_NOTICES.txt`.
 7. **Open or update the community-extensions PR** with the tag:
    - If the extension is not yet listed, open the add-extension PR; otherwise open
      a follow-up PR bumping `version` + `ref`.
@@ -71,9 +74,11 @@ The release is complete only when:
   commit**.
 - `opendal/Cargo.toml` version and the community-extensions `description.yml`
   version match `X.Y.Z`.
-- The GitHub release is published with per-platform assets and curated notes.
-- The community-extensions PR is updated (and, once merged + built, the CDN
-  serves the new binary for the target DuckDB version).
+- The GitHub release is published with per-platform assets,
+  `THIRD_PARTY_NOTICES.txt`, and curated notes.
+- The community-extensions PR is updated (including the `vX.Y.Z`
+  `THIRD_PARTY_NOTICES.txt` link in `docs.extended_description`), and once
+  merged and built, the CDN serves the new binary for the target DuckDB version.
 
 ## Notes
 
