@@ -19,9 +19,7 @@ import subprocess
 import sys
 import tarfile
 
-CHECK = (
-    "COPY (SELECT 42 AS answer) TO 'memory:///load-check.csv'; SELECT answer FROM 'memory:///load-check.csv';"
-)
+CHECK = "COPY (SELECT 42 AS answer) TO 'memory:///check.csv'; FROM 'memory:///check.csv';"
 
 
 def release_cli(version):
