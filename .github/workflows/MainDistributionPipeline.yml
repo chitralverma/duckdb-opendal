@@ -23,7 +23,7 @@ env:
   # The extension-ci-tools ref of the build phases. The `uses:` line of cpp-checks repeats it.
   CI_TOOLS_VERSION: v2.0-cyanoptera
   # Only `main` saves caches. PR caches would evict them from the repository cache budget.
-  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/build-once-test-each-target' }}
 
 jobs:
   plan:
