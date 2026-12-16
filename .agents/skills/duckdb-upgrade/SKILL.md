@@ -1,58 +1,60 @@
 ---
 name: duckdb-upgrade
-description: Move duckdb-opendal to a new DuckDB MINOR release line (e.g. v1.5 -> v1.6) — flip the duckdb + extension-ci-tools submodules and the CI workflow from one release-line branch to the next, refresh docs, then build and test. Patch releases (v1.5.x) need NO action (auto-tracked). Use when the user asks to upgrade DuckDB to a new minor, move to a new release line, or a new DuckDB minor broke the build.
+description: Move duckdb-opendal to a new DuckDB release, a patch tag (v2.0.1 -> v2.0.2) or a new minor line (v2.0 -> v2.1). Move the duckdb submodule and the pipeline's release tag, and for a minor every release-line branch name, refresh docs, then build and test. Use when DuckDB ships a release, the user asks to upgrade DuckDB, or a new DuckDB release broke the build.
 ---
 
-# Move duckdb-opendal to a new DuckDB minor line
+# Move duckdb-opendal to a new DuckDB release
 
-The pipeline tracks the DuckDB **release-line branch** (e.g. `v1.5-variegata`) via
-`duckdb_version`, not a pinned patch tag. Consequences:
+The pipeline builds and tests with a DuckDB **release tag**, the one that the
+community registry uses. Two names identify DuckDB:
 
-- **Patch** (`v1.5.5` → `v1.5.6`): **do nothing.** The moving branch ref picks it
-  up; the daily `schedule` run in `MainDistributionPipeline.yml` rebuilds + tests
-  against it. This skill is **not** needed.
-- **Minor** (`v1.5.x` → `v1.6.x`): flip everything to the new line branch — the
-  steps below.
+| Name | Where | Moves on |
+| --- | --- | --- |
+| Release tag (`vX.Y.Z`) | The `duckdb_version` output of the `plan` job in `.github/workflows/MainDistributionPipeline.yml`, and the `duckdb` submodule commit | Patch and minor |
+| Release-line branch (`vX.Y-<codename>`) | Each occurrence in `.github/workflows/` and `.gitmodules`, and the `extension-ci-tools` submodule commit | Minor |
 
-DuckDB and `extension-ci-tools` move **together**. Do not touch the OpenDAL `rev`
-or the extension `version` here unless a compile failure forces an OpenDAL
-compatibility fix (that is axis B / the release, see `MAINTAINING.md`).
+Do not touch the OpenDAL `rev` or the extension `version` here unless a compile
+failure forces an OpenDAL compatibility fix (that is axis B / the release, see
+`MAINTAINING.md`).
 
 ## Inputs
 
-Confirm the target minor and its DuckDB **release-line branch** name
-(`vX.Y-<codename>`):
+Find the target release tag. For a minor, also find its release-line branch:
 
 ```sh
+git ls-remote --tags https://github.com/duckdb/duckdb "refs/tags/vX.Y.*"
 git ls-remote --heads https://github.com/duckdb/duckdb "vX.Y*"
 git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
 ```
 
 ## Workflow (do not skip ahead)
 
-1. **`.gitmodules`**: set the `branch` hint for **both** `duckdb` and
-   `extension-ci-tools` to the new line branch (`vX.Y-<codename>`).
-2. **Point both submodules at the new line-branch head**:
-   ```sh
-   for sub in duckdb extension-ci-tools; do
-     git -C "$sub" fetch --depth 1 origin <line-branch>
-     git -C "$sub" checkout --detach FETCH_HEAD
-   done
-   git -C duckdb submodule update --init --recursive
-   git add duckdb extension-ci-tools
-   git submodule status duckdb extension-ci-tools
-   ```
-3. **Update `.github/workflows/MainDistributionPipeline.yml`**:
-   - `duckdb_version` and `ci_tools_version` in `cpp-checks` and `build` → the
-     new line branch.
-   - The `@vX.Y-*` ref on the reusable `_extension_distribution.yml` /
-     `_extension_code_quality.yml` workflows → the new line.
+1. **Minor only: move the release-line branch.**
+   - Replace each occurrence of the old branch that
+     `git grep -n <old-branch> -- .github .gitmodules` prints. This includes the
+     scheduled build in the `plan` job, `ci_tools_version`, the `@` refs of the
+     reusable `_extension_*` workflows and the `branch` hints.
+   - Point the `extension-ci-tools` submodule at the new branch head:
+     ```sh
+     git -C extension-ci-tools fetch --depth 1 origin <line-branch>
+     git -C extension-ci-tools checkout --detach FETCH_HEAD
+     git add extension-ci-tools
+     ```
    - Check `extension-ci-tools/config/distribution_matrix.json` for platforms
      marked `"opt_in": true`; list the ones to build in the `opt_in_archs`
      expression of the `build` job.
+2. **Point the `duckdb` submodule at the release tag**:
+   ```sh
+   git -C duckdb fetch --depth 1 origin tag vX.Y.Z
+   git -C duckdb checkout --detach vX.Y.Z
+   git add duckdb
+   git submodule status duckdb extension-ci-tools
+   ```
+3. **Set the release tag** in the `duckdb_version` output of the `plan` job. The
+   scheduled build keeps the release-line branch.
 4. **Update docs**:
-   - The submodule-pin note in `CONTRIBUTING.md`.
-   - The DuckDB column of the compatibility matrix in `README.md`.
+   - Minor only: the branch name in the `CONTRIBUTING.md` layout, and the DuckDB
+     column of the compatibility matrix in `README.md`.
    - The [claimed schemes](../../../docs/coexistence.md#claimed-schemes) table.
      Compare it with `EXTENSION_FILE_PREFIXES` in
      `duckdb/src/include/duckdb/main/extension_entries.hpp`, and with the
@@ -73,12 +75,14 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
 
 Complete only when:
 
-- `.gitmodules` + both submodules + `MainDistributionPipeline.yml`
-  (`duckdb_version`, `ci_tools_version`, reusable-workflow refs) all name the **new**
-  line branch.
+- The `duckdb` submodule is at the release tag's commit, and the `plan` job
+  names that tag.
+- Minor only: `git grep -n <old-branch> -- .github .gitmodules` prints nothing,
+  and the `extension-ci-tools` submodule is at the new branch head.
 - The static and loadable `opendal` targets link.
 - `make rust-test`, `make test-cpp` and `make test-tiers` pass.
-- `README.md` matrix and `CONTRIBUTING.md` reflect the new line.
+- The `osx_arm64` artifact of the PR run loads in the official DuckDB CLI of the
+  release tag: `duckdb -unsigned -c "LOAD '<file>'; FROM opendal_schemes();"`.
 
 ## Then
 

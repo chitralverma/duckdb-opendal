@@ -28,7 +28,8 @@ test/sql/                  common tests, run against every service
 test/services/<svc>/       one directory per service: config, secret, tests, emulator
 test/services/             run_tiers.py, render_config.py, fixtures/
 test/unittest/             Catch tests (make test-cpp)
-duckdb/, extension-ci-tools/   submodules on the v2.0 line (v2.0-cyanoptera)
+duckdb/                    submodule at the DuckDB release tag that CI builds with
+extension-ci-tools/        submodule on the v2.0-cyanoptera branch
 ```
 
 > Generated files (`src/include/rust.h`) are produced by cbindgen — never hand-edit.

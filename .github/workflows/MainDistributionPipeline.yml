@@ -7,7 +7,6 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
-  # Daily rebuild against the latest v2.0.x patch (duckdb_version tracks a branch).
   schedule:
     - cron: '0 6 * * *'
 
@@ -26,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       all_targets: ${{ steps.scope.outputs.all_targets }}
+      # The scheduled build uses the release-line branch head to find a break in the next DuckDB patch early.
+      duckdb_version: ${{ github.event_name == 'schedule' && 'v2.0-cyanoptera' || 'v2.0.1' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -49,7 +50,6 @@ jobs:
     needs: plan
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_code_quality.yml@v2.0-cyanoptera
     with:
-      duckdb_version: v2.0-cyanoptera
       ci_tools_version: v2.0-cyanoptera
       extension_name: opendal
       format_checks: 'format;tidy'
@@ -204,9 +204,7 @@ jobs:
     needs: [plan, rust-tests, sql-tests]
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     with:
-      # Track the v2.0 release branch (auto-picks v2.0.x patches). Flip only on a
-      # DuckDB minor bump. See MAINTAINING.md.
-      duckdb_version: v2.0-cyanoptera
+      duckdb_version: ${{ needs.plan.outputs.duckdb_version }}
       ci_tools_version: v2.0-cyanoptera
       extension_name: opendal
       extra_toolchains: "rust"
