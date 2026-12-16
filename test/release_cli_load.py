@@ -44,7 +44,9 @@ def main():
     cli = release_cli(version)
     print(f"Loading {extension} in the DuckDB {version} release CLI {cli}", flush=True)
     command = [str(cli), "-unsigned", "-noheader", "-csv", "-c", f"LOAD '{extension}'; {CHECK}"]
-    answer = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+    output = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout
+    # Under Rosetta 2 the CLI prints a warning on stdout before the result.
+    answer = output.strip().splitlines()[-1] if output.strip() else ""
     if answer != "42":
         sys.exit(f"expected 42 from the extension, got {answer!r}")
     print("The release CLI loaded the extension and read back a file through it.")
