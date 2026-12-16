@@ -18,7 +18,7 @@ drops the emulator tiers. The plan lists them as not run.
 A tier backend runs the emulator tiers for a machine without Docker:
 
   --serve ADDRESS       runs `make <svc>-up` for every emulator tier, then
-                        forwards each published port from the same port on
+                        forwards each published port from a free port on
                         ADDRESS, and serves the ports of each tier as JSON on
                         port TIER_BACKEND_PORT of ADDRESS, until it is stopped.
   --tier-backend HOST   runs the emulator tiers at the same time against the
@@ -48,6 +48,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -64,7 +65,7 @@ KINDS = {
     "cloud": "real account",
 }
 DESCRIPTION_BACKEND = re.compile(r"\(([^()]*)\)\s*$")
-TIER_ADDRESS = re.compile(r"^export (OPENDAL_TIER_ADDRESS\w*)=[^:\s]+:(\d+)$")
+TIER_ADDRESS = re.compile(r"^export (OPENDAL_TIER_ADDRESS\w*)=\S+:(\d+)$")
 TIER_BACKEND_PORT = 4000
 TIER_BACKEND_WAIT = 30 * 60
 TIER_ADDRESSES_DIR = "build/tier-addresses"
@@ -162,7 +163,7 @@ def make(target, *variables, capture=False, log=None):
     )
     if not capture:
         return run.returncode == 0
-    print(run.stdout, end="", flush=True)
+    print(run.stdout, end="" if run.stdout.endswith("\n") or not run.stdout else "\n", flush=True)
     return run.stdout if run.returncode == 0 else None
 
 
@@ -185,20 +186,29 @@ def forward(listen_host, target_host, ports):
         except OSError:
             writer.close()
 
+    async def close(stream):
+        stream.close()
+        with contextlib.suppress(OSError):
+            await stream.wait_closed()
+
     async def connect(target_port, reader, writer):
+        target_writer = None
         try:
-            target_reader, target_writer = await asyncio.open_connection(target_host, target_port)
-        except OSError:
-            writer.close()
-            return
-        for stream in (writer, target_writer):
-            sock = stream.get_extra_info("socket")
-            if sock is not None:
-                with contextlib.suppress(OSError):
-                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        await asyncio.gather(pipe(reader, target_writer), pipe(target_reader, writer))
-        writer.close()
-        target_writer.close()
+            target_reader, target_writer = await asyncio.wait_for(
+                asyncio.open_connection(target_host, target_port), timeout=30
+            )
+            for stream in (writer, target_writer):
+                sock = stream.get_extra_info("socket")
+                if sock is not None:
+                    with contextlib.suppress(OSError):
+                        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            await asyncio.gather(pipe(reader, target_writer), pipe(target_reader, writer))
+        except (TimeoutError, OSError):
+            pass
+        finally:
+            await close(writer)
+            if target_writer is not None:
+                await close(target_writer)
 
     async def listen():
         listening = {}
@@ -218,12 +228,21 @@ def serve(address):
             name = service["name"]
             group(f"{name} up")
             stdout = make(f"{name}-up", capture=True)
-            endgroup()
             matches = [TIER_ADDRESS.match(line) for line in (stdout or "").splitlines()]
-            tiers[name] = None if stdout is None else {m.group(1): int(m.group(2)) for m in matches if m}
+            addresses = {m.group(1): int(m.group(2)) for m in matches if m}
+            if stdout is None or not addresses:
+                make(f"{name}-down")
+                tiers[name] = None
+            else:
+                tiers[name] = addresses
+            endgroup()
     ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
-    forward(address, "127.0.0.1", {port: port for port in ports})
-    body = json.dumps(tiers).encode()
+    served = forward(address, "127.0.0.1", dict.fromkeys(ports, 0))
+    advertised = {
+        name: None if addresses is None else {variable: served[port] for variable, port in addresses.items()}
+        for name, addresses in tiers.items()
+    }
+    body = json.dumps(advertised).encode()
 
     class Tiers(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -236,10 +255,22 @@ def serve(address):
         def log_message(self, *args):
             pass
 
-    for name, addresses in tiers.items():
+    for name, addresses in advertised.items():
         print(f"  {name}: {'up' if addresses is not None else 'failed (up)'}")
-    print(f"Serving {len(tiers)} tiers until stopped.", flush=True)
-    http.server.ThreadingHTTPServer((address, TIER_BACKEND_PORT), Tiers).serve_forever()
+    print(f"Serving {len(advertised)} tiers until stopped.", flush=True)
+    server = http.server.ThreadingHTTPServer((address, TIER_BACKEND_PORT), Tiers)
+    if not IN_ACTIONS:
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
+    try:
+        server.serve_forever()
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        server.server_close()
+        if not IN_ACTIONS:
+            for name, addresses in tiers.items():
+                if addresses is not None:
+                    make(f"{name}-down")
 
 
 def attach(host):
@@ -250,17 +281,23 @@ def attach(host):
     if not shutil.which("tailscale"):
         sys.exit("--tier-backend needs the tailscale CLI")
     print(f"Waiting for the tier backend {host}", flush=True)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + TIER_BACKEND_WAIT
+    last_error = None
     while True:
         try:
             lookup = ["tailscale", "ip", "-4", host]
-            address = subprocess.run(lookup, check=True, capture_output=True, text=True).stdout.split()[0]
-            with urllib.request.urlopen(f"http://{address}:{TIER_BACKEND_PORT}/", timeout=30) as response:
+            address = subprocess.run(lookup, check=True, capture_output=True, text=True, timeout=30).stdout.split()[0]
+            with opener.open(f"http://{address}:{TIER_BACKEND_PORT}/", timeout=30) as response:
                 tiers = json.load(response)
             break
-        except (subprocess.CalledProcessError, IndexError, OSError, ValueError, http.client.HTTPException):
+        except (subprocess.SubprocessError, IndexError, OSError, ValueError, http.client.HTTPException) as exc:
+            last_error = exc
             if time.monotonic() > deadline:
-                print(f"The tier backend {host} served no tiers within {TIER_BACKEND_WAIT // 60} minutes.")
+                print(
+                    f"The tier backend {host} served no tiers within {TIER_BACKEND_WAIT // 60} minutes ({last_error}).",
+                    flush=True,
+                )
                 return {}
             time.sleep(15)
     ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
@@ -364,10 +401,14 @@ def main():
     )
     args = parser.parse_args()
 
-    if args.serve:
+    if args.serve is not None:
+        if not args.serve:
+            sys.exit("--serve requires an address")
         serve(args.serve)
         return 0
-    if args.summary:
+    if args.summary is not None:
+        if not args.summary:
+            sys.exit("--summary requires a directory")
         print(summary(args.summary, args.names), end="")
         return 0
 
@@ -394,27 +435,41 @@ def main():
         start = time.monotonic()
         return service, run_tier(service, tiers, log), time.monotonic() - start
 
+    def finish(entry, output=None):
+        service, result, _ = entry
+        if output is not None:
+            group(f"{service['name']} ({service['kind']}: {service['backend']})")
+            print(output, end="" if not output or output.endswith("\n") else "\n", flush=True)
+        endgroup()
+        if result.startswith("failed") and IN_ACTIONS:
+            print(f"::error title=SQL tier {service['name']}::{service['name']} {result}", flush=True)
+
     remote = [s for s in services if tiers is not None and s["kind"] == "emulator"]
     if remote:
         # Pre-create the root so parallel `unittest` processes do not race creating or reclaiming it.
         os.makedirs(os.path.join(render_config.REPO_ROOT, "duckdb_unittest_tempdir"), exist_ok=True)
     logs = {s["name"]: [] for s in remote}
-    results = []
+    by_name = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(len(remote), 1)) as pool:
-        running = {s["name"]: pool.submit(run, s, logs[s["name"]]) for s in remote}
+        running = {pool.submit(run, s, logs[s["name"]]): s for s in remote}
         for service in services:
-            name = service["name"]
-            if name in running:
-                results.append(running[name].result())
-                group(f"{name} ({service['kind']}: {service['backend']})")
-                print("".join(logs[name]), end="", flush=True)
-            else:
-                group(f"{name} ({service['kind']}: {service['backend']})")
-                results.append(run(service))
-            endgroup()
-            result = results[-1][1]
-            if result.startswith("failed") and IN_ACTIONS:
-                print(f"::error title=SQL tier {name}::{name} {result}", flush=True)
+            if service["kind"] == "local":
+                group(f"{service['name']} ({service['kind']}: {service['backend']})")
+                entry = run(service)
+                by_name[service["name"]] = entry
+                finish(entry)
+        for future in concurrent.futures.as_completed(running):
+            service = running[future]
+            entry = future.result()
+            by_name[service["name"]] = entry
+            finish(entry, "".join(logs[service["name"]]))
+        for service in services:
+            if service["name"] not in by_name:
+                group(f"{service['name']} ({service['kind']}: {service['backend']})")
+                entry = run(service)
+                by_name[service["name"]] = entry
+                finish(entry)
+    results = [by_name[s["name"]] for s in services]
 
     width = max((len(s["name"]) for s in services), default=0)
     print("\nResults")

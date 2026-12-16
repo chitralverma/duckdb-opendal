@@ -29,11 +29,11 @@ NEED_COMPOSE = test -f $(SERVICE_DIR)/docker-compose.yml || \
 fixtures: ## Generate the shared external-object test fixtures
 	mkdir -p $(FIXTURES_DIR)
 	@# A running tier bind-mounts single files, so `fixtures` never replaces one.
-	@test -f $(FIXTURES_DIR)/ext_seed.parquet || ./build/release/duckdb -c "COPY (SELECT range AS id, range * 2 AS d FROM range(100)) TO '$(FIXTURES_DIR)/ext_seed.parquet' (FORMAT parquet);"
-	@test -f $(FIXTURES_DIR)/ext_seed.csv || ./build/release/duckdb -c "COPY (SELECT range AS id, 'v' || range AS v FROM range(50)) TO '$(FIXTURES_DIR)/ext_seed.csv' (FORMAT csv, HEADER);"
+	@test -f $(FIXTURES_DIR)/ext_seed.parquet || { ./build/release/duckdb -c "COPY (SELECT range AS id, range * 2 AS d FROM range(100)) TO '$(FIXTURES_DIR)/ext_seed.parquet.tmp' (FORMAT parquet);" && mv $(FIXTURES_DIR)/ext_seed.parquet.tmp $(FIXTURES_DIR)/ext_seed.parquet; }
+	@test -f $(FIXTURES_DIR)/ext_seed.csv || { ./build/release/duckdb -c "COPY (SELECT range AS id, 'v' || range AS v FROM range(50)) TO '$(FIXTURES_DIR)/ext_seed.csv.tmp' (FORMAT csv, HEADER);" && mv $(FIXTURES_DIR)/ext_seed.csv.tmp $(FIXTURES_DIR)/ext_seed.csv; }
 	@# ~27 MB of uncompressed rows in 5 row groups, so a footer or
 	@# one-column read is far smaller than the object (test/sql/cache.test).
-	@test -f $(FIXTURES_DIR)/ext_big.parquet || ./build/release/duckdb -c "COPY (SELECT range AS id, md5(range::VARCHAR) || md5((range + 1)::VARCHAR) || md5((range + 2)::VARCHAR) AS pad FROM range(250000)) TO '$(FIXTURES_DIR)/ext_big.parquet' (FORMAT parquet, COMPRESSION uncompressed, ROW_GROUP_SIZE 50000);"
+	@test -f $(FIXTURES_DIR)/ext_big.parquet || { ./build/release/duckdb -c "COPY (SELECT range AS id, md5(range::VARCHAR) || md5((range + 1)::VARCHAR) || md5((range + 2)::VARCHAR) AS pad FROM range(250000)) TO '$(FIXTURES_DIR)/ext_big.parquet.tmp' (FORMAT parquet, COMPRESSION uncompressed, ROW_GROUP_SIZE 50000);" && mv $(FIXTURES_DIR)/ext_big.parquet.tmp $(FIXTURES_DIR)/ext_big.parquet; }
 
 # Echoes each unittest command, so that a failed tier can be run again directly.
 # `--test-dir .` replaces the test root that the build stores in the binary. The Linux CI

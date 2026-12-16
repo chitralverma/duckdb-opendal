@@ -236,6 +236,25 @@ jobs:
       # every such service's credentials (see CONTRIBUTING.md).
       OPENDAL_REQUIRE_CLOUD_TIERS: ${{ (vars.OPENDAL_REQUIRE_CLOUD_TIERS == '1' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))) && '1' || '0' }}
     steps:
+      # "Re-run job" on a target job does not run its tier backend again. "Re-run failed jobs" does.
+      - name: Check that the tier backend runs
+        if: env.TIER_BACKEND
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKEND_JOB: ${{ matrix.duckdb_arch }} tier backend
+        run: &check-tier-backend |
+          for delay in 5 15 0; do
+            state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.BACKEND_JOB) | "\(.status) \(.conclusion)"' | tr -d '\r') && break
+            [ "$delay" -gt 0 ] || exit 1
+            sleep "$delay"
+          done
+          case "$state" in
+            completed*)
+              echo "::error::The tier backend job $BACKEND_JOB ended (${state#completed }). Use \"Re-run failed jobs\" to run both again."
+              exit 1 ;;
+          esac
+
       - name: Checkout / Configure line endings
         if: runner.os == 'Windows'
         shell: bash
@@ -376,19 +395,13 @@ jobs:
         shell: bash
         run: make test-cpp
 
-      # "Re-run job" on a target job does not run its tier backend again. "Re-run failed jobs" does.
       - name: Test / Check that the tier backend runs
         if: env.TIER_BACKEND
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           BACKEND_JOB: ${{ matrix.duckdb_arch }} tier backend
-        run: |
-          state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.BACKEND_JOB) | .status' | tr -d '\r')
-          if [ "$state" = completed ]; then
-            echo "::error::The tier backend of this run attempt has ended. Use \"Re-run failed jobs\", which also runs it again."
-            exit 1
-          fi
+        run: *check-tier-backend
 
       - name: Test / Join the tailnet of the tier backend
         if: env.TIER_BACKEND
@@ -484,7 +497,11 @@ jobs:
           DUCKDB_RELEASE: ${{ needs.plan.outputs.duckdb_release }}
         run: |
           mkdir -p build/release
-          gh release download "$DUCKDB_RELEASE" -R duckdb/duckdb -p duckdb-cli-linux-amd64.tar.gz -O - | tar -xz -C build/release duckdb
+          for delay in 10 30 0; do
+            gh release download "$DUCKDB_RELEASE" -R duckdb/duckdb -p duckdb-cli-linux-amd64.tar.gz -O - | tar -xz -C build/release duckdb && break
+            [ "$delay" -gt 0 ] || exit 1
+            sleep "$delay"
+          done
       - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -497,11 +514,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET_JOB: ${{ matrix.duckdb_arch }}
         run: |
-          python3 test/services/run_tiers.py --serve "$(tailscale ip -4)" &
+          ip=$(tailscale ip -4)
+          [ -n "$ip" ] || { echo "::error::No Tailscale IPv4 address."; exit 1; }
+          setsid python3 test/services/run_tiers.py --serve "$ip" &
           server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
+          trap 'kill -- -"$server" 2>/dev/null || true' EXIT
           while kill -0 "$server" 2> /dev/null; do
-            sleep 120
+            for _ in $(seq 1 24); do
+              kill -0 "$server" 2> /dev/null || break 2
+              sleep 5
+            done
             if ! state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"'); then
               echo "::warning::Could not read the status of $TARGET_JOB; retrying."
               continue
@@ -529,6 +551,7 @@ jobs:
       - name: Download all build artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: 'opendal-*-extension-*'
           path: dist
 
       - name: Rename and flatten artifacts
