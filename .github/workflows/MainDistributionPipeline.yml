@@ -25,13 +25,22 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       all_targets: ${{ steps.scope.outputs.all_targets }}
-      # The scheduled build uses the release-line branch head to find a break in the next DuckDB patch early.
-      duckdb_version: ${{ github.event_name == 'schedule' && 'v2.0-cyanoptera' || 'v2.0.1' }}
+      # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
+      duckdb_version: ${{ github.event_name == 'schedule' && 'v2.0-cyanoptera' || steps.duckdb.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2
+      - id: duckdb
+        run: |
+          commit=$(git rev-parse HEAD:duckdb)
+          tags=$(git ls-remote --tags https://github.com/duckdb/duckdb)
+          version=$(awk -v commit="$commit" '$1 == commit { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+          if [ -z "$version" ]; then
+            echo "::error::The duckdb submodule is at $commit, which has no DuckDB release tag."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: scope
         env:
           EVENT: ${{ github.event_name }}

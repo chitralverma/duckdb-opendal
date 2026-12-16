@@ -13,7 +13,7 @@ matrix](README.md#compatibility) records them per release.
 
 | Axis | Pinned by | Moves when |
 | --- | --- | --- |
-| **A. DuckDB** (+ `extension-ci-tools`) | The DuckDB **release tag** in the `plan` job of `.github/workflows/MainDistributionPipeline.yml` and the `duckdb` submodule at that tag. The **release-line branch** (`v2.0-cyanoptera`) for `extension-ci-tools` | DuckDB ships a new **patch** or **minor** |
+| **A. DuckDB** (+ `extension-ci-tools`) | The `duckdb` submodule at a DuckDB **release tag**. The `plan` job of `.github/workflows/MainDistributionPipeline.yml` reads the tag from it. The **release-line branch** (`v2.0-cyanoptera`) for `extension-ci-tools` | DuckDB ships a new **patch** or **minor** |
 | **B. OpenDAL** | release version **or** git `rev` on the OpenDAL deps in `opendal/Cargo.toml` + `opendal/Cargo.lock` | you want newer OpenDAL, a fix, or new-service support |
 | **C. The extension** | `version` in `opendal/Cargo.toml` (source of truth), mirrored to the `community-extensions` registry `description.yml`, plus the compiled-in service set (`opendal/Cargo.toml [features]`) | you ship features or fixes |
 
@@ -32,7 +32,7 @@ fixes arrive without a change here.
 
 | Event | Action |
 | --- | --- |
-| **Patch** (`v2.0.1` → `v2.0.2`) | One PR that moves the release tag in the `plan` job and the `duckdb` submodule. |
+| **Patch** (`v2.0.1` → `v2.0.2`) | One PR that moves the `duckdb` submodule to the new tag. |
 | **Minor** (`v2.0.x` → `v2.1.0`) | One PR that also moves every release-line branch name to the new line. |
 
 The [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill has the
@@ -40,17 +40,16 @@ steps for both.
 
 **Daily health check:** the `schedule` cron in `MainDistributionPipeline.yml`
 runs the tests and builds every target. Its `build` job uses the
-`v2.0-cyanoptera` head instead of the release tag, to find a break in the next
-DuckDB patch early. It runs on `main`, not on a tag, so `create-release-draft` is
-skipped and nothing is published. No other run cancels it, and `retry.yml`
-reruns jobs without a runner (see [CI](CONTRIBUTING.md#ci)). A `build` failure
-that `push` runs do not show comes from the branch head: fix it before the next
-patch tag ships.
+`v2.0-cyanoptera` head instead of the release tag, to find a build break in the
+next DuckDB patch early. The tests use the release tag. The run is on `main`, not
+on a tag, so `create-release-draft` is skipped and nothing is published. No other
+run cancels it, and `retry.yml` reruns jobs without a runner (see
+[CI](CONTRIBUTING.md#ci)). A `build` failure that `push` runs do not show comes
+from the branch head: fix it before the next patch tag ships.
 
-> **Reproducibility:** the release tag and the `duckdb` submodule name one
-> DuckDB commit, so a re-run builds with the same DuckDB. `extension-ci-tools` is
-> a branch ref, so a re-run can use newer CI scripts. The registry builds its own
-> DuckDB.
+> **Reproducibility:** the `duckdb` submodule names one DuckDB commit, so a
+> re-run builds with the same DuckDB. `extension-ci-tools` is a branch ref, so a
+> re-run can use newer CI scripts. The registry builds its own DuckDB.
 
 ---
 
