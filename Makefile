@@ -34,6 +34,8 @@ fixtures: ## Generate the shared external-object test fixtures
 	@test -f $(FIXTURES_DIR)/ext_big.parquet || ./build/release/duckdb -c "COPY (SELECT range AS id, md5(range::VARCHAR) || md5((range + 1)::VARCHAR) || md5((range + 2)::VARCHAR) AS pad FROM range(250000)) TO '$(FIXTURES_DIR)/ext_big.parquet' (FORMAT parquet, COMPRESSION uncompressed, ROW_GROUP_SIZE 50000);"
 
 # Echoes each unittest command, so that a failed tier can be run again directly.
+# `--test-dir .` replaces the test root that the build stores in the binary. The Linux CI
+# build stores the path inside its build container.
 test-common-%: ## Run the common suite and the service tests for a service (e.g. test-common-fs)
 	@if [ -f $(SERVICE_DIR)/docker-compose.yml ]; then \
 	    addresses=$$($(TIER_ADDRESSES)) || exit $$?; \
@@ -43,15 +45,14 @@ test-common-%: ## Run the common suite and the service tests for a service (e.g.
 	  env_file=$(SERVICE_DIR)/client.env; \
 	  if [ -f "$$env_file" ]; then echo "set -a; . ./$$env_file; set +a"; set -a; . "./$$env_file"; set +a; fi; \
 	  client=; if [ -f $(SERVICE_DIR)/client.sh ]; then client="sh $(SERVICE_DIR)/client.sh "; fi; \
-	  run() { echo "DUCKDB_TEST_CONFIG=$$cfg $$client$(UNITTEST_BIN) '$$1'"; \
-	          DUCKDB_TEST_CONFIG=$$cfg $$client$(UNITTEST_BIN) "$$1"; }; \
+	  run() { echo "DUCKDB_TEST_CONFIG=$$cfg $$client$(UNITTEST_BIN) --test-dir . '$$1'"; \
+	          DUCKDB_TEST_CONFIG=$$cfg $$client$(UNITTEST_BIN) --test-dir . "$$1"; }; \
 	  run "test/sql/*" || exit $$?; \
 	  if [ -f $(SERVICE_DIR)/$*.test ]; then run "$(SERVICE_DIR)/$*.test" || exit $$?; fi
 
 test-local: test-common-fs test-common-memory test-cpp ## Run the fs, memory and C++ tests (no Docker)
 
-test-cpp: ## Build and run the C++ tests in test/unittest
-	cmake --build build/release --target unittest_opendal
+test-cpp: ## Run the C++ tests in test/unittest
 	./build/release/test/unittest_opendal
 
 test-tiers: ## Run every tier like CI does (needs Docker), then print results

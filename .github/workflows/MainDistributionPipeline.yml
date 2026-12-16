@@ -19,22 +19,39 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The extension-ci-tools ref of the build phases. The `uses:` line of cpp-checks repeats it.
+  CI_TOOLS_VERSION: v2.0-cyanoptera
+  # Only `main` saves caches. PR caches would evict them from the repository cache budget.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
+
 jobs:
   plan:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
-      all_targets: ${{ steps.scope.outputs.all_targets }}
       # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
       duckdb_version: ${{ github.event_name == 'schedule' && 'v2.0-cyanoptera' || steps.duckdb.outputs.version }}
+      build_matrix: ${{ steps.matrix.outputs.build_matrix }}
+      vcpkg_url: ${{ steps.matrix.outputs.vcpkg_url }}
+      vcpkg_commit: ${{ steps.matrix.outputs.vcpkg_commit }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+      - uses: actions/checkout@v7
+        with:
+          repository: duckdb/extension-ci-tools
+          ref: ${{ env.CI_TOOLS_VERSION }}
+          path: extension-ci-tools
       - id: duckdb
         run: |
           commit=$(git rev-parse HEAD:duckdb)
-          tags=$(git ls-remote --tags https://github.com/duckdb/duckdb)
+          for delay in 10 30 0; do
+            tags=$(git ls-remote --tags https://github.com/duckdb/duckdb) && break
+            [ "$delay" -gt 0 ] || exit 1
+            sleep "$delay"
+          done
           version=$(awk -v commit="$commit" '$1 == commit { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
           if [ -z "$version" ]; then
             echo "::error::The duckdb submodule is at $commit, which has no DuckDB release tag."
@@ -53,6 +70,33 @@ jobs:
             grep -qxE "$BUILD_INPUTS" <<<"$changed" || all_targets=false
           fi
           echo "all_targets=$all_targets" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: extension-ci-tools/scripts/extbuild/go.mod
+          cache-dependency-path: extension-ci-tools/scripts/extbuild/go.sum
+      # The targets, runners and vcpkg checkout of extension-ci-tools' distribution workflow, which the registry uses.
+      - id: matrix
+        env:
+          ALL_TARGETS: ${{ steps.scope.outputs.all_targets }}
+        run: |
+          # WASM: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
+          # MinGW: the Rtools toolchain lacks libgcc_eh.a, which rustc needs for the gnu target. MSVC builds Windows.
+          exclude='wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw'
+          opt_in='osx_amd64;windows_arm64'
+          if [ "$ALL_TARGETS" != true ]; then
+            exclude="$exclude;linux_arm64"
+            opt_in=
+          fi
+          make -C extension-ci-tools/scripts/extbuild build -s
+          matrices=$(mktemp)
+          extension-ci-tools/scripts/extbuild/build/extbuild matrix --input extension-ci-tools/config/distribution_matrix.json \
+            --exclude "$exclude" --opt-in "$opt_in" --reduced-ci-mode disabled --out "$matrices"
+          build_matrix=$(jq -cRn '{include: [inputs | capture("^(?<os>linux|osx|windows)_matrix=(?<m>.+)$") | .os as $os
+            | (.m | fromjson | .include // [])[] | . + {ci_platform: {linux: "linux", osx: "macos", windows: "windows"}[$os]}]}' "$matrices")
+          echo "build_matrix=$build_matrix" | tee -a "$GITHUB_OUTPUT"
+          distribution=extension-ci-tools/.github/workflows/_extension_distribution.yml
+          echo "vcpkg_url=$(yq '.on.workflow_call.inputs.vcpkg_url.default' "$distribution")" >> "$GITHUB_OUTPUT"
+          echo "vcpkg_commit=$(yq '.on.workflow_call.inputs.vcpkg_commit.default' "$distribution")" >> "$GITHUB_OUTPUT"
 
   cpp-checks:
     name: C++ checks (format, tidy)
@@ -69,31 +113,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          submodules: 'recursive'
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - id: rust
+        run: echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@v6
         with:
-          path: |
+          path: &rust-checks-cache |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: cargo-registry-${{ hashFiles('opendal/Cargo.lock') }}
-          restore-keys: cargo-registry-
-      - name: Cache rust target
-        uses: actions/cache@v6
-        with:
-          path: opendal/target/
-          key: rust-target-${{ runner.os }}-${{ hashFiles('opendal/Cargo.lock') }}
-          restore-keys: rust-target-${{ runner.os }}-
+            opendal/target/
+          key: rust-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ hashFiles('opendal/Cargo.lock') }}
       - name: Rust format check
         run: make rust-fmt-check
       - name: Clippy
         run: make rust-lint
+      - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *rust-checks-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   rust-tests:
     name: Rust tests
@@ -101,35 +143,65 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          submodules: 'recursive'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - id: rust
+        run: echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@v6
         with:
-          path: |
+          path: &rust-tests-cache |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: cargo-registry-${{ hashFiles('opendal/Cargo.lock') }}
-          restore-keys: cargo-registry-
-      - name: Cache rust target
-        uses: actions/cache@v6
-        with:
-          path: opendal/target/
-          key: rust-target-${{ runner.os }}-${{ hashFiles('opendal/Cargo.lock') }}
-          restore-keys: rust-target-${{ runner.os }}-
+            opendal/target/
+          key: rust-tests-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ hashFiles('opendal/Cargo.lock') }}
       - name: Rust tests
         run: make rust-test
+      - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: *rust-tests-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  sql-tests:
-    name: SQL tests
-    needs: [cpp-checks, rust-checks]
-    runs-on: ubuntu-latest
+  build:
+    name: ${{ matrix.duckdb_arch }}
+    needs: [plan, cpp-checks, rust-checks]
+    runs-on: ${{ startsWith(matrix.runner, '[') && fromJSON(matrix.runner) || matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
     env:
+      CI_BUILD_DIRECTORY: .
+      CI_TOOLS_PATH: ${{ github.workspace }}/extension-ci-tools
+      CI_PLATFORM: ${{ matrix.ci_platform }}
+      CI_MATRIX_RUNNER: ${{ matrix.runner }}
+      CI_USE_DEFAULT_RUNNERS: true
+      CI_OSX_BUILD_ARCH: ${{ matrix.osx_build_arch }}
+      CI_EXTENSION_NAME: opendal
+      CI_EXTRA_TOOLCHAINS: rust
+      CI_HAS_RUST: true
+      CI_BUILD_TYPE: release
+      CI_BUILD_DUCKDB_SHELL: true
+      CI_FETCH_PREBUILT_DUCKDB: true
+      CI_RUN_DISK_CLEAN_STEP: true
+      CI_EXTENSIONS_TEST_SELECTION: regular
+      CI_TEST_CONFIG: '{}'
+      CI_CUDA_VERSION: '13'
+      CI_VCPKG_URL: ${{ needs.plan.outputs.vcpkg_url }}
+      CI_VCPKG_COMMIT: ${{ needs.plan.outputs.vcpkg_commit }}
+      CI_VCPKG_OVERLAY_PORTS: extension-ci-tools/vcpkg_ports
+      CI_VCPKG_OVERLAY_TRIPLETS: extension-ci-tools/toolchains
+      DUCKDB_VERSION: ${{ needs.plan.outputs.duckdb_version }}
+      DUCKDB_PLATFORM: ${{ matrix.duckdb_arch }}
+      OSX_BUILD_ARCH: ${{ matrix.osx_build_arch }}
       GEN: ninja
-      CCACHE_DIR: ${{ github.workspace }}/ccache_dir
+      BUILD_SHELL: '1'
+      VCPKG_BINARY_SOURCES: clear;http,https://vcpkg-cache.duckdb.org,read
+      VCPKG_TARGET_TRIPLET: ${{ matrix.vcpkg_target_triplet }}
+      VCPKG_HOST_TRIPLET: ${{ matrix.vcpkg_host_triplet }}
+      VCPKG_TOOLCHAIN_PATH: ${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
+      VCPKG_OVERLAY_PORTS: ${{ matrix.ci_platform != 'linux' && format('{0}/extension-ci-tools/vcpkg_ports', github.workspace) || '' }}
+      VCPKG_OVERLAY_TRIPLETS: ${{ matrix.ci_platform != 'linux' && format('{0}/extension-ci-tools/toolchains', github.workspace) || '' }}
       # Fork PRs get no secrets, so run_tiers.py drops the cloud tiers.
       HAVE_SECRETS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
       # Where a skipped credential-gated tier must fail instead. Opt-in: set the
@@ -137,53 +209,147 @@ jobs:
       # every such service's credentials (see CONTRIBUTING.md).
       OPENDAL_REQUIRE_CLOUD_TIERS: ${{ (vars.OPENDAL_REQUIRE_CLOUD_TIERS == '1' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))) && '1' || '0' }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout / Configure line endings
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout / Extension repository
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          submodules: 'recursive'
+          submodules: recursive
 
-      - name: Install build tools
-        run: sudo apt-get update -y -qq && sudo apt-get install -y -qq ninja-build ccache
+      - name: Checkout / Extension CI tools
+        uses: actions/checkout@v7
+        with:
+          repository: duckdb/extension-ci-tools
+          ref: ${{ env.CI_TOOLS_VERSION }}
+          path: extension-ci-tools
+          fetch-depth: 0
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup / Free disk space
+        if: runner.os == 'Linux'
+        uses: endersonmenezes/free-disk-space@7901478139cff6e9d44df5972fd8ab8fcade4db1 # v3.2.2
+        continue-on-error: true
+        with:
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_folders: "/usr/local/share/powershell /usr/share/swift"
+          testing: false
 
-      # ccache with a timestamped key: each run saves a new entry, and restore-keys
-      # load the newest. The reusable Linux build compiles inside manylinux, so this
-      # job keeps its own cache.
-      - name: Generate timestamp for Ccache entry
-        id: ccache_timestamp
-        run: echo "timestamp=$(date -u '+%Y-%m-%d-%H;%M;%S')" >> "$GITHUB_OUTPUT"
+      # Linux uses the system Python: the host configuration creates configure/venv, which the build container uses.
+      - name: Checkout / Python
+        if: runner.os != 'Linux'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
 
-      - name: Create Ccache directory
-        run: mkdir -p ccache_dir
+      - name: Checkout / Prepare sources
+        id: prepare_sources
+        run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" checkout
 
-      - name: Load Ccache
+      - name: Setup / Homebrew
+        if: runner.os == 'macOS'
+        run: brew update
+
+      - name: Setup / Rust
+        if: runner.os == 'Windows'
+        uses: dtolnay/rust-toolchain@46511b1c83438f0dd37c02d843619ece5a4abb5b # 1.97.1
+
+      - name: Setup / Ccache
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        continue-on-error: true
+        with:
+          max-size: 5GB
+          evict-old-files: job
+          key: extension-distribution-${{ matrix.duckdb_arch }}-${{ steps.prepare_sources.outputs.duckdb_version }}
+          restore-keys: |
+            ccache-extension-distribution-${{ matrix.duckdb_arch }}-${{ steps.prepare_sources.outputs.duckdb_version }}
+            extension-distribution-${{ matrix.duckdb_arch }}-
+            ccache-extension-distribution-${{ matrix.duckdb_arch }}-
+          save: ${{ env.SAVE_CACHE }}
+
+      - name: Setup / MSVC compilers and short vcpkg path
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          echo "CC=cl" >> $env:GITHUB_ENV
+          echo "CXX=cl" >> $env:GITHUB_ENV
+          $basePath = Split-Path -Path (Split-Path -Path $env:GITHUB_WORKSPACE -Parent) -Parent
+          $vcpkgRoot = "$basePath/vcpkg"
+          echo "VCPKG_WINDOWS_ROOT=$vcpkgRoot" >> $env:GITHUB_ENV
+          echo "VCPKG_TOOLCHAIN_PATH=$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
+
+      - name: Setup / Vcpkg
+        if: runner.os == 'Windows'
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
+        with:
+          vcpkgGitCommitId: ${{ env.CI_VCPKG_COMMIT }}
+          vcpkgGitURL: ${{ env.CI_VCPKG_URL }}
+          vcpkgDirectory: ${{ env.VCPKG_WINDOWS_ROOT }}
+
+      - name: Setup
+        run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" setup
+
+      # The key has the rustc that builds the crate. The Linux build container installs the newest stable Rust.
+      - name: Setup / Rust cache key
+        id: rust
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            manifest=$(curl -fsS --retry 3 https://static.rust-lang.org/dist/channel-rust-stable.toml)
+            version=$(sed -n '/^\[pkg\.rustc\]/{n;s/^version = "\([^ ]*\) .*/\1/p;}' <<<"$manifest")
+          else
+            version=$(rustc --version | cut -d ' ' -f 2)
+          fi
+          [ -n "$version" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "key=rust-build-$DUCKDB_PLATFORM-$version-$CI_BUILD_TYPE-${{ hashFiles('opendal/Cargo.lock') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup / Rust cache
+        id: rust_cache
         uses: actions/cache/restore@v6
         with:
-          path: ./ccache_dir
-          key: ccache-sqltests-${{ runner.os }}-v2.0-cyanoptera-${{ steps.ccache_timestamp.outputs.timestamp }}
-          restore-keys: |
-            ccache-sqltests-${{ runner.os }}-v2.0-cyanoptera-
-            ccache-sqltests-${{ runner.os }}-
+          path: build/${{ env.CI_BUILD_TYPE }}/cargo
+          key: ${{ steps.rust.outputs.key }}
 
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - name: Build
+        run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" build
+
+      - name: Build / Rust version of the build
+        id: rust_built
+        if: env.SAVE_CACHE == 'true' && steps.rust_cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          KEY_VERSION: ${{ steps.rust.outputs.version }}
+        run: |
+          version=$(jq -rs '[.[].outputs[].stdout | capture("^rustc (?<v>[^ ]+) ").v] | unique | join(" ")' build/"$CI_BUILD_TYPE"/cargo/*/.rustc_info.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$version" != "$KEY_VERSION" ]; then
+            echo "::warning::The build used rustc $version, not $KEY_VERSION of the cache key, so the Rust cache is not saved."
+          fi
+
+      # A different rustc than the key says would store a mix of two toolchains' artifacts.
+      - name: Build / Save Rust cache
+        if: steps.rust_built.outputs.version == steps.rust.outputs.version
+        uses: actions/cache/save@v6
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-          key: cargo-registry-${{ hashFiles('opendal/Cargo.lock') }}
-          restore-keys: cargo-registry-
+          path: build/${{ env.CI_BUILD_TYPE }}/cargo
+          key: ${{ steps.rust.outputs.key }}
 
-      - name: Build extension
-        run: make
+      # The build container writes build/ as root, and the tests write to it.
+      - name: Test / Give the build to the runner user
+        if: runner.os == 'Linux'
+        run: sudo chown -R "$(id -u):$(id -g)" .
 
       # One secret, `KEY=value` per line, for every credential-gated tier
       # (format documented in CONTRIBUTING.md). Keeps CI service-agnostic.
-      - name: Load service credentials
+      - name: Test / Load service credentials
         if: env.HAVE_SECRETS == 'true'
+        shell: bash
         env:
           OPENDAL_TEST_ENV: ${{ secrets.OPENDAL_TEST_ENV }}
         run: |
@@ -193,39 +359,36 @@ jobs:
             printf '%s\n' "$line" >> "$GITHUB_ENV"
           done
 
-      - name: Save Ccache
-        uses: actions/cache/save@v6
-        with:
-          path: ./ccache_dir
-          key: ccache-sqltests-${{ runner.os }}-v2.0-cyanoptera-${{ steps.ccache_timestamp.outputs.timestamp }}
-
-      - name: Run the C++ tests
+      - name: Test / C++ tests
+        shell: bash
         run: make test-cpp
 
-      - name: Run test tiers
-        # Prints the plan, one log group per tier, then a results table (also in
-        # the job summary). Every tier runs; the step fails if any tier failed.
-        run: python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS"
+      # Prints the plan, one log group per tier, then a results table (also in
+      # the job summary). Every tier runs; the step fails if any tier failed.
+      # Hosted macOS and Windows runners cannot run Linux containers.
+      - name: Test / Test tiers
+        shell: bash
+        run: python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS" --have-containers ${{ runner.os == 'Linux' }}
 
-  # Per-platform binaries. Tests already ran, so skip_tests — build + upload only.
-  build:
-    name: Build extension binaries
-    needs: [plan, rust-tests, sql-tests]
-    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
-    with:
-      duckdb_version: ${{ needs.plan.outputs.duckdb_version }}
-      ci_tools_version: v2.0-cyanoptera
-      extension_name: opendal
-      extra_toolchains: "rust"
-      skip_tests: true
-      # Exclude:
-      # - WASM targets: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
-      # - Windows MinGW target: Rtools MinGW toolchain is missing libgcc_eh.a which is required by rustc for the gnu target. Rely on standard MSVC instead.
-      exclude_archs: ${{ format('wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw{0}', needs.plan.outputs.all_targets != 'true' && ';linux_arm64' || '') }}
-      # osx_amd64 and windows_arm64 are opt-in on the v2.0 matrix.
-      opt_in_archs: ${{ needs.plan.outputs.all_targets == 'true' && 'osx_amd64;windows_arm64' || '' }}
-      # 'auto' drops osx_arm64 and linux_arm64 on PRs.
-      reduced_ci_mode: 'disabled'
+      - name: Upload / Prepare artifacts
+        id: artifacts
+        run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" upload
+
+      - name: Test / Release CLI name
+        run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" cli-artifact
+
+      - name: Test / Load the uploaded file in the DuckDB release CLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 test/release_cli_load.py "${{ steps.artifacts.outputs.artifact_path }}"
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          if-no-files-found: error
+          name: ${{ steps.artifacts.outputs.artifact_name }}
+          path: ${{ steps.artifacts.outputs.artifact_path }}
 
   # Downloadable per-platform binaries (unsigned/manual installs); the community
   # registry builds from source and doesn't use these. See MAINTAINING.md.
@@ -279,7 +442,7 @@ jobs:
   # A skipped job passes a required check.
   result:
     if: always()
-    needs: [plan, cpp-checks, rust-checks, rust-tests, sql-tests, build, create-release-draft]
+    needs: [plan, cpp-checks, rust-checks, rust-tests, build, create-release-draft]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -290,7 +453,7 @@ jobs:
         run: |
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
-      # `needs.build.result` can be `success` when a job of the called workflow was cancelled.
+      # `needs.cpp-checks.result` can be `success` when a job of the called workflow was cancelled.
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
