@@ -14,8 +14,8 @@ use opendal::Writer;
 use crate::capability::require;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
+use crate::logging::{block_on, OdLogSink, Sink};
 use crate::operator::OdOperator;
-use crate::runtime::block_on;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WriterState {
@@ -43,8 +43,8 @@ impl OdWriter {
         }
     }
 
-    fn abort_after_failure(&mut self, primary: &opendal::Error) -> String {
-        match block_on(self.writer.abort()) {
+    fn abort_after_failure(&mut self, sink: Option<&Sink>, primary: &opendal::Error) -> String {
+        match block_on(sink, self.writer.abort()) {
             Ok(()) => {
                 self.state = WriterState::Aborted;
                 primary.to_string()
@@ -71,9 +71,11 @@ pub unsafe extern "C" fn od_writer_open(
     op: *const OdOperator,
     path: *const c_char,
     if_not_exists: u8,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> *mut OdWriter {
     ffi_guard!(err, std::ptr::null_mut(), "od_writer_open", {
+        let sink = Sink::take(sink);
         if op.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null operator");
             return std::ptr::null_mut();
@@ -101,7 +103,7 @@ pub unsafe extern "C" fn od_writer_open(
         if let Some(chunk) = odop.io.write_chunk() {
             b = b.chunk(chunk);
         }
-        match block_on(b.into_future()) {
+        match block_on(sink.as_ref(), b.into_future()) {
             Ok(writer) => {
                 set_ok(err);
                 Box::into_raw(Box::new(OdWriter {
@@ -128,9 +130,11 @@ pub unsafe extern "C" fn od_writer_write(
     writer: *mut OdWriter,
     data: *const u8,
     len: u64,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i32 {
     ffi_guard!(err, -1, "od_writer_write", {
+        let sink = Sink::take(sink);
         if writer.is_null() || (data.is_null() && len != 0) {
             set_error(err, OdErrorCode::InvalidInput, "null writer or data");
             return -1;
@@ -165,14 +169,14 @@ pub unsafe extern "C" fn od_writer_write(
         }
         // Copy the caller's bytes into an owned buffer for the async write.
         let bytes = std::slice::from_raw_parts(data, len).to_vec();
-        match block_on(writer.writer.write(bytes)) {
+        match block_on(sink.as_ref(), writer.writer.write(bytes)) {
             Ok(()) => {
                 set_ok(err);
                 0
             }
             Err(e) => {
                 let code = crate::error::opendal_error_code(&e);
-                let message = writer.abort_after_failure(&e);
+                let message = writer.abort_after_failure(sink.as_ref(), &e);
                 set_error(err, code, message);
                 -1
             }
@@ -187,8 +191,13 @@ pub unsafe extern "C" fn od_writer_write(
 /// # Safety
 /// `writer` must be a live handle from `od_writer_open`.
 #[no_mangle]
-pub unsafe extern "C" fn od_writer_close(writer: *mut OdWriter, err: *mut OdError) -> i32 {
+pub unsafe extern "C" fn od_writer_close(
+    writer: *mut OdWriter,
+    sink: *const OdLogSink,
+    err: *mut OdError,
+) -> i32 {
     ffi_guard!(err, -1, "od_writer_close", {
+        let sink = Sink::take(sink);
         if writer.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null writer");
             return -1;
@@ -198,7 +207,7 @@ pub unsafe extern "C" fn od_writer_close(writer: *mut OdWriter, err: *mut OdErro
             set_error(err, OdErrorCode::InvalidInput, message);
             return -1;
         }
-        match block_on(writer.writer.close()) {
+        match block_on(sink.as_ref(), writer.writer.close()) {
             Ok(_meta) => {
                 writer.state = WriterState::Closed;
                 set_ok(err);
@@ -206,7 +215,7 @@ pub unsafe extern "C" fn od_writer_close(writer: *mut OdWriter, err: *mut OdErro
             }
             Err(e) => {
                 let code = crate::error::opendal_error_code(&e);
-                let message = writer.abort_after_failure(&e);
+                let message = writer.abort_after_failure(sink.as_ref(), &e);
                 set_error(err, code, message);
                 -1
             }
@@ -220,8 +229,13 @@ pub unsafe extern "C" fn od_writer_close(writer: *mut OdWriter, err: *mut OdErro
 /// # Safety
 /// `writer` must be a live handle from `od_writer_open`.
 #[no_mangle]
-pub unsafe extern "C" fn od_writer_abort(writer: *mut OdWriter, err: *mut OdError) -> i32 {
+pub unsafe extern "C" fn od_writer_abort(
+    writer: *mut OdWriter,
+    sink: *const OdLogSink,
+    err: *mut OdError,
+) -> i32 {
     ffi_guard!(err, -1, "od_writer_abort", {
+        let sink = Sink::take(sink);
         if writer.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null writer");
             return -1;
@@ -231,7 +245,7 @@ pub unsafe extern "C" fn od_writer_abort(writer: *mut OdWriter, err: *mut OdErro
             set_error(err, OdErrorCode::InvalidInput, message);
             return -1;
         }
-        match block_on(writer.writer.abort()) {
+        match block_on(sink.as_ref(), writer.writer.abort()) {
             Ok(()) => {
                 writer.state = WriterState::Aborted;
                 set_ok(err);
@@ -254,4 +268,83 @@ pub unsafe extern "C" fn od_writer_abort(writer: *mut OdWriter, err: *mut OdErro
 #[no_mangle]
 pub unsafe extern "C" fn od_writer_free(writer: *mut OdWriter) {
     free_handle(writer);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::IntoFuture;
+    use std::time::Duration;
+
+    use opendal::{Buffer, HttpBody, HttpTransport, HttpTransporter, OperationContext, Operator};
+
+    use super::{OdWriter, WriterState};
+    use crate::logging::{block_on, recording};
+
+    /// Starts a multipart upload, fails each part and accepts the abort.
+    struct FailedParts;
+
+    impl HttpTransport for FailedParts {
+        async fn fetch(
+            &self,
+            request: http::Request<Buffer>,
+        ) -> opendal::Result<http::Response<HttpBody>> {
+            let query = request.uri().query().unwrap_or_default();
+            let (status, body) = match *request.method() {
+                http::Method::POST if query.contains("uploads") => (
+                    200,
+                    "<InitiateMultipartUploadResult><UploadId>id</UploadId></InitiateMultipartUploadResult>",
+                ),
+                http::Method::DELETE => (204, ""),
+                _ => (500, ""),
+            };
+            let body = Buffer::from(body);
+            Ok(http::Response::builder()
+                .status(status)
+                .header(http::header::CONTENT_LENGTH, body.len())
+                .body(HttpBody::new(
+                    futures::stream::iter([Ok(body.clone())]),
+                    Some(body.len() as u64),
+                ))
+                .unwrap())
+        }
+    }
+
+    #[test]
+    fn the_abort_after_a_failed_part_writes_an_entry() {
+        let s3 = opendal::services::S3::default()
+            .bucket("bucket")
+            .region("us-east-1")
+            .access_key_id("key")
+            .secret_access_key("secret");
+        let context =
+            OperationContext::new().with_http_transport(HttpTransporter::new(FailedParts));
+        crate::tests::init();
+        let op = Operator::new(s3)
+            .unwrap()
+            .with_context(context)
+            .layer(crate::logging::HttpLogLayer);
+        let chunk = 5 * 1024 * 1024;
+        let writer = block_on(None, op.writer_with("a.csv").chunk(chunk).into_future()).unwrap();
+        let mut writer = OdWriter {
+            writer,
+            state: WriterState::Open,
+        };
+        let (sink, records) = recording::sink(true, false);
+        let written = block_on(Some(&sink), async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                writer.writer.write(vec![0u8; chunk + 1]).await?;
+                writer.writer.close().await.map(|_| ())
+            })
+            .await
+            .expect("the write must end")
+        });
+        let error = written.expect_err("each part fails");
+        writer.abort_after_failure(Some(&sink), &error);
+        let methods: Vec<String> = records
+            .http()
+            .into_iter()
+            .map(|entry| entry.method)
+            .collect();
+        assert!(methods.contains(&"DELETE".to_string()), "{methods:?}");
+    }
 }

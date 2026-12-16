@@ -114,7 +114,10 @@ impl RetryConfig {
             .with_factor(self.factor)
             .with_min_delay(self.min_delay.get())
             .with_max_delay(self.max_delay.get())
-            .with_notify(RetryEvents { metrics });
+            .with_notify(RetryEvents {
+                metrics,
+                scheme: op.info().scheme(),
+            });
         if self.jitter {
             layer = layer.with_jitter();
         }

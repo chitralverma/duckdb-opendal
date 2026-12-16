@@ -13,8 +13,8 @@ use opendal::Reader;
 use crate::capability::require;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard, free_handle};
+use crate::logging::{block_on, OdLogSink, Sink};
 use crate::operator::OdOperator;
-use crate::runtime::block_on;
 
 /// Opaque handle wrapping an `opendal::Reader`. Free with `od_reader_free`.
 ///
@@ -35,9 +35,11 @@ pub struct OdReader {
 pub unsafe extern "C" fn od_reader_open(
     op: *const OdOperator,
     path: *const c_char,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> *mut OdReader {
     ffi_guard!(err, std::ptr::null_mut(), "od_reader_open", {
+        let sink = Sink::take(sink);
         if op.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null operator");
             return std::ptr::null_mut();
@@ -62,7 +64,7 @@ pub unsafe extern "C" fn od_reader_open(
         if let Some(chunk) = odop.io.read_chunk() {
             b = b.chunk(chunk);
         }
-        match block_on(b.into_future()) {
+        match block_on(sink.as_ref(), b.into_future()) {
             Ok(reader) => {
                 set_ok(err);
                 Box::into_raw(Box::new(OdReader { reader }))
@@ -91,9 +93,11 @@ pub unsafe extern "C" fn od_reader_read(
     offset: u64,
     len: u64,
     buf: *mut u8,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i64 {
     ffi_guard!(err, -1, "od_reader_read", {
+        let sink = Sink::take(sink);
         if reader.is_null() || (buf.is_null() && len != 0) {
             set_error(err, OdErrorCode::InvalidInput, "null reader or buffer");
             return -1;
@@ -127,7 +131,7 @@ pub unsafe extern "C" fn od_reader_read(
         // for a multi-chunk Buffer. The range is bounded to `len`, so the yielded
         // bytes fit; we still expose the slice as a fixed-capacity BufMut.
         let mut dst: &mut [u8] = std::slice::from_raw_parts_mut(buf, len);
-        match block_on(reader.read_into(&mut dst, offset..end)) {
+        match block_on(sink.as_ref(), reader.read_into(&mut dst, offset..end)) {
             Ok(n) => {
                 let n = match i64::try_from(n) {
                     Ok(n) => n,
