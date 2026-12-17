@@ -578,8 +578,6 @@ jobs:
           echo "::error::The tier backend stopped before the target job $TARGET_JOB ended."
           exit 1
 
-  # Downloadable per-platform binaries (unsigned/manual installs); the community
-  # registry builds from source and does not use these. See MAINTAINING.md.
   create-release-draft:
     name: Create draft release from main build
     if: startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/tags/nightly'
@@ -633,7 +631,7 @@ jobs:
             exit 1
           fi
           targets=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
-            --jq '.jobs[] | select(.name | test("^(linux|osx|windows|wasm)_[a-z0-9_]+$")) | .name')
+            --jq '.jobs[] | select(.name | test("^(linux|osx|windows)_[a-z0-9_]+$")) | .name')
           present=$(jq -rs '[.[] | select(.expired | not) | .name | sub("^opendal-v[0-9]+\\.[0-9]+\\.[0-9]+-extension-"; "")] | unique' <<<"$artifacts")
           missing=$(jq -rRn --argjson present "$present" '[inputs | select(length > 0 and (. as $t | $present | index($t) | not))] | join(", ")' <<<"$targets")
           if [ -z "$targets" ] || [ -n "$missing" ]; then

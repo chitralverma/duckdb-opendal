@@ -53,7 +53,7 @@ DuckDB / OpenDAL upgrades for this release are already merged.
    (`extensions/opendal/description.yml` in the `community-extensions` checkout):
    set `version` to `X.Y.Z` and `ref` to `<release-sha>`, so the registry builds
    the tagged commit.
-7. **Open or update the community-extensions PR** after the tag is pushed:
+7. **Open or update the community-extensions PR** with the tag:
    - If the extension is not yet listed, open the add-extension PR; otherwise open
      a follow-up PR bumping `version` + `ref`.
    - Push to update the PR. Community CI needs maintainer approval for fork PRs.
