@@ -3,7 +3,9 @@ run-name: Pipeline — ${{ github.head_ref || github.ref_name }} (${{ github.eve
 on:
   push:
     branches: [main]
-    tags: ['**']
+    tags:
+      - '**'
+      - '!nightly'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -15,7 +17,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Least-privilege default; create-release-draft overrides with contents: write.
+# Least-privilege default; release and nightly jobs override with only what they need.
 permissions:
   contents: read
 
@@ -118,6 +120,7 @@ jobs:
   cpp-checks:
     name: C++ checks (format, tidy)
     needs: plan
+    if: "!startsWith(github.ref, 'refs/tags/')"
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_code_quality.yml@v2.0-cyanoptera
     with:
       ci_tools_version: v2.0-cyanoptera
@@ -127,6 +130,7 @@ jobs:
   rust-checks:
     name: Rust checks (fmt, clippy)
     needs: plan
+    if: "!startsWith(github.ref, 'refs/tags/')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -159,6 +163,7 @@ jobs:
   rust-tests:
     name: Rust tests
     needs: [plan, cpp-checks, rust-checks]
+    if: "!startsWith(github.ref, 'refs/tags/')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -187,6 +192,7 @@ jobs:
   build:
     name: ${{ matrix.duckdb_arch }}
     needs: [plan, cpp-checks, rust-checks]
+    if: "!startsWith(github.ref, 'refs/tags/')"
     runs-on: ${{ startsWith(matrix.runner, '[') && fromJSON(matrix.runner) || matrix.runner }}
     permissions:
       contents: read
@@ -482,7 +488,7 @@ jobs:
   tier-backend:
     name: ${{ matrix.duckdb_arch }} tier backend
     needs: [plan, cpp-checks, rust-checks]
-    if: needs.plan.outputs.tier_backends == 'true'
+    if: "!startsWith(github.ref, 'refs/tags/') && needs.plan.outputs.tier_backends == 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -568,43 +574,53 @@ jobs:
           exit 1
 
   # Downloadable per-platform binaries (unsigned/manual installs); the community
-  # registry builds from source and doesn't use these. See MAINTAINING.md.
+  # registry builds from source and does not use these. See MAINTAINING.md.
   create-release-draft:
-    name: Create draft release with built binaries
-    needs: [build, rust-tests]
-    if: startsWith(github.ref, 'refs/tags/')
+    name: Create draft release from main build
+    needs: plan
+    if: startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/tags/nightly'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
-      - name: Download all build artifacts
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+      - id: resolve
+        name: Resolve main build for tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+          DUCKDB_RELEASE: ${{ needs.plan.outputs.duckdb_release }}
+          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 scripts/release_artifacts.py resolve-commit \
+            --repo "$GH_REPO" \
+            --commit "$COMMIT" \
+            --duckdb-release "$DUCKDB_RELEASE" \
+            --targets $TARGETS \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Download artifacts from main run
         uses: actions/download-artifact@v8
         with:
-          pattern: 'opendal-*-extension-*'
-          path: dist
-
-      - name: Rename and flatten artifacts
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          artifact-ids: ${{ steps.resolve.outputs.artifact_ids }}
+          path: raw-dist
+      - name: Prepare assets
+        env:
+          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
+          DUCKDB_RELEASE: ${{ steps.resolve.outputs.duckdb_release }}
         run: |
-          echo "Processing downloaded artifacts:"
-          ls -R dist || true
-          for dir in dist/*/; do
-            if [ -d "$dir" ]; then
-              dir_name=$(basename "$dir")
-              echo "Processing directory: $dir_name"
-              for file in "$dir"*; do
-                if [ -f "$file" ]; then
-                  ext="${file##*.}"
-                  dest="dist/${dir_name}.${ext}"
-                  echo "Renaming $file to $dest"
-                  mv "$file" "$dest"
-                fi
-              done
-              rm -rf "$dir"
-            fi
-          done
-          echo "Flattened artifacts:"
-          ls -la dist || true
-
+          # shellcheck disable=SC2086
+          python3 scripts/release_artifacts.py flatten \
+            --input-dir raw-dist \
+            --output-dir dist \
+            --duckdb-release "$DUCKDB_RELEASE" \
+            --targets $TARGETS
       - name: Create draft release and upload assets
         uses: softprops/action-gh-release@v3
         with:
@@ -617,10 +633,70 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  publish-nightly:
+    name: Update nightly pre-release
+    needs: plan
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+      - id: resolve
+        name: Resolve newest green main run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 scripts/release_artifacts.py resolve-nightly \
+            --repo "$GH_REPO" \
+            --targets $TARGETS \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Download artifacts from main run
+        if: steps.resolve.outputs.should_publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          artifact-ids: ${{ steps.resolve.outputs.artifact_ids }}
+          path: raw-dist
+      - name: Prepare assets
+        if: steps.resolve.outputs.should_publish == 'true'
+        env:
+          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
+          DUCKDB_RELEASE: ${{ steps.resolve.outputs.duckdb_release }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 scripts/release_artifacts.py flatten \
+            --input-dir raw-dist \
+            --output-dir dist \
+            --duckdb-release "$DUCKDB_RELEASE" \
+            --targets $TARGETS
+      - name: Publish nightly pre-release
+        if: steps.resolve.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ steps.resolve.outputs.commit }}
+          RUN_URL: ${{ steps.resolve.outputs.run_url }}
+          DUCKDB_RELEASE: ${{ steps.resolve.outputs.duckdb_release }}
+        run: |
+          python3 scripts/release_artifacts.py publish-nightly \
+            --repo "$GH_REPO" \
+            --commit "$COMMIT" \
+            --run-url "$RUN_URL" \
+            --duckdb-release "$DUCKDB_RELEASE" \
+            --assets-dir dist
+
   # A skipped job passes a required check.
   result:
     if: always()
-    needs: [plan, cpp-checks, rust-checks, rust-tests, build, tier-backend, create-release-draft]
+    needs: [plan, cpp-checks, rust-checks, rust-tests, build, tier-backend, create-release-draft, publish-nightly]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -632,12 +708,12 @@ jobs:
         run: |
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
-      - if: needs.plan.result == 'success'
+      - if: needs.plan.result == 'success' && needs.build.result != 'skipped'
         continue-on-error: true
         uses: actions/checkout@v7
         with:
           sparse-checkout: test/services
-      - if: needs.plan.result == 'success'
+      - if: needs.plan.result == 'success' && needs.build.result != 'skipped'
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -645,7 +721,7 @@ jobs:
           path: build/tier-results
           merge-multiple: true
       - name: Table of the tier results
-        if: needs.plan.result == 'success'
+        if: needs.plan.result == 'success' && needs.build.result != 'skipped'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

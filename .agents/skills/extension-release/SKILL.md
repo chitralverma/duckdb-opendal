@@ -1,6 +1,6 @@
 ---
 name: extension-release
-description: Cut a duckdb-opendal release — bump the extension version, update the compatibility matrix, tag it (triggers the create-release-draft binaries), then bump description.yml:ref and sync the DuckDB community-extensions registry entry. Use when the user asks to release, cut a version, tag a release, publish the extension, or update the community registry ref.
+description: Cut a duckdb-opendal release — bump the extension version, update the compatibility matrix, wait for the green main run, tag it (promotes main binaries to a draft release), then open the DuckDB community-extensions PR with the tag. Use when the user asks to release, cut a version, tag a release, publish the extension, or update the community registry ref.
 ---
 
 # Release duckdb-opendal
@@ -31,10 +31,11 @@ DuckDB / OpenDAL upgrades for this release are already merged.
 3. **Update the compatibility matrix** in `README.md` with the new row
    (extension, DuckDB, OpenDAL `rev`, services).
 4. **Commit** (e.g. `release: vX.Y.Z`) and **push `main`**. Record the commit SHA
-   — this is the release commit that everything must point to. Do not tag
-   before the `main` run of that commit passes:
+   — this is the release commit that everything must point to. Wait until the
+   `push` run on `main` for that commit succeeds before tagging (the tag job
+   promotes that run's artifacts and fails closed otherwise):
    ```sh
-   gh run list --workflow MainDistributionPipeline.yml --event push --commit <release-sha>
+   gh run list --workflow MainDistributionPipeline.yml --event push --branch main --commit <release-sha>
    gh run watch <run-id> --exit-status
    ```
    When GitHub cancels a job because no runner is free, `retry.yml` starts a new
@@ -44,15 +45,17 @@ DuckDB / OpenDAL upgrades for this release are already merged.
    git tag -a vX.Y.Z <release-sha> -m "vX.Y.Z"
    git push origin vX.Y.Z
    ```
-   This starts the `create-release-draft` job (see
-   [MAINTAINING.md](../../../MAINTAINING.md#the-create-release-draft-job)). Its
-   notes come from the merged pull requests. Curate the draft, then **publish it** — that is the changelog; no
-   file in this repo is edited by hand.
+   This starts `create-release-draft`, which promotes the `main` run's binaries
+   with no new build (see
+   [MAINTAINING.md](../../../MAINTAINING.md#the-create-release-draft-job) for
+   failure recovery and binary version reporting). Its notes come from the
+   merged pull requests. Curate the draft, then **publish it** — that is the
+   changelog; no file in this repo is edited by hand.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml` in the `community-extensions` checkout):
    set `version` to `X.Y.Z` and `ref` to `<release-sha>`, so the registry builds
-   exactly the tagged commit.
-7. **Open/refresh the community-extensions PR**:
+   the tagged commit.
+7. **Open/refresh the community-extensions PR** after the tag is pushed:
    - If the extension is not yet listed, open the add-extension PR; otherwise open
      a follow-up PR bumping `version` + `ref`.
    - Push to update the PR. Community CI needs maintainer approval for fork PRs.

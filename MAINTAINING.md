@@ -49,11 +49,12 @@ steps for both.
 **Daily health check:** the `schedule` cron in `MainDistributionPipeline.yml`
 builds and tests every target. Its target jobs use the `v2.0-cyanoptera` head
 instead of the release tag, to find a break in the next DuckDB patch early.
-Without a prebuilt DuckDB library for that commit, they compile DuckDB. The run
-is on `main`, not on a tag, so `create-release-draft` is skipped and nothing is
-published. No other run cancels it, and `retry.yml` reruns jobs without a
-runner (see [CI](CONTRIBUTING.md#ci)). A target failure that `push` runs do not show comes
-from the branch head: fix it before the next patch tag ships.
+Without a prebuilt DuckDB library for that commit, they compile DuckDB. No other
+run cancels it, and `retry.yml` reruns jobs without a runner (see
+[CI](CONTRIBUTING.md#ci)). A target failure that `push` runs do not show comes
+from the branch head: fix it before the next patch tag ships. In parallel,
+[`publish-nightly`](#the-publish-nightly-job) updates the `nightly` pre-release
+from the newest green `push` run on `main`.
 
 > **Reproducibility:** the `duckdb` submodule names one DuckDB commit, so a
 > re-run builds with the same DuckDB. `extension-ci-tools` is a branch ref, so a
@@ -118,15 +119,15 @@ for the full checklist. Summary:
    generated from the merged pull requests — nothing to write by hand; curate the
    draft the tag produces.
 4. **Commit and push `main`.** Record the commit SHA — this is the release commit.
-   Wait until the `main` run of that commit passes.
-5. **Tag `vX.Y.Z`** at that commit and push the tag. This starts the
-   [`create-release-draft` job](#the-create-release-draft-job). Review and
-   **publish the draft**.
+   Wait until the `push` run on `main` for that commit succeeds.
+5. **Tag `vX.Y.Z`** at that commit and push the tag. This starts
+   [`create-release-draft`](#the-create-release-draft-job), which promotes that
+   `main` run's binaries with no new build. Review and **publish the draft**.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml`): set `version` to `X.Y.Z` and `ref` to
-   the release commit, so the registry builds exactly the tagged commit.
-7. **Open/refresh the community-extensions PR** (or, if already listed, a
-   follow-up PR bumping `version` + `ref`).
+   the tagged release commit, so the registry builds that exact commit.
+7. **Open/refresh the community-extensions PR** with the tag (or, if already
+   listed, a follow-up PR bumping `version` + `ref`).
 
 > **Invariant:** the git tag, the community-extensions `description.yml:ref`, and
 > the deployed community binary must all point to the same commit. Cut each
@@ -162,16 +163,47 @@ Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#s
 
 ## The `create-release-draft` job
 
-Defined in `.github/workflows/MainDistributionPipeline.yml`, triggered on tags.
-A tag run builds and tests every target. The job downloads the per-platform build
-artifacts, flattens/renames them, and creates a **draft** GitHub release with
-auto-generated notes.
+Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered on tag
+pushes except `nightly`. A tag run runs no build. `scripts/release_artifacts.py`
+finds the successful `push` run on `main` for the tagged commit, downloads its
+`opendal-*-extension-*` artifacts unchanged, flattens them, and creates a
+**draft** GitHub release with auto-generated notes.
+
+The job fails closed when:
+
+- no `push` run on `main` exists for the commit (for example, the tag is not on `main`);
+- that run is still running or did not succeed;
+- any artifact expired (GitHub retains workflow artifacts for 90 days) or a target is missing.
+
+To recover: push the commit to `main` (or rerun the failed `main` run), wait for
+that `main` run to succeed, then rerun the failed tag job (`gh run rerun <run-id> --failed`).
+If artifacts expired after 90 days, only a new `main` push run produces fresh artifacts.
+
+GitHub release assets ship the `main` build unchanged, so `opendal_version()` and
+`duckdb_extensions().extension_version` report the 10-character commit hash.
+Community registry binaries build from source after the tag exists and report
+the tag (`vX.Y.Z`).
 
 Notes are generated from the merged pull requests, so PR titles are the
 changelog — see `CHANGELOG.md`.
 
 It is **not** required by the community registry (which builds from source at the
-community-extensions `description.yml:ref`). Kept as the project's only channel for
+community-extensions `description.yml:ref`). Kept as the project's channel for
 downloadable per-platform binaries — manual/unsigned installs, air-gapped
 environments, or targeting a DuckDB the registry no longer serves (load with
 `allow_unsigned_extensions`).
+
+## The `publish-nightly` job
+
+Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered by the
+daily `schedule`, independent of the scheduled DuckDB branch-head build.
+`scripts/release_artifacts.py` finds the newest commit on `main` with a
+successful `push` run, checks whether the `nightly` pre-release and `nightly` tag
+already match that commit and its targets, and does nothing when unchanged.
+
+When a newer green `main` commit exists, it downloads that `push` run's
+artifacts and moves the `nightly` pre-release to that commit. It never uses
+artifacts of a `schedule` run (those build against the DuckDB branch head and do
+not load in the pinned DuckDB release). The `nightly` tag never starts a tag
+release run: `on.push.tags` excludes `nightly` and the job runs with
+`GITHUB_TOKEN`.

@@ -326,7 +326,8 @@ The event selects the targets:
 | Draft PR | None. Only `result` runs, and it fails. |
 | PR that is ready for review | `linux_amd64`, `osx_arm64`, `windows_amd64` |
 | PR that is ready for review and changes a build input | Every target |
-| Push to `main`, tag, daily schedule, manual run | Every target |
+| Push to `main`, daily schedule, manual run | Every target |
+| Tag (except `nightly`) | None. Promotes the artifacts of the green `push` run on `main` for that commit. |
 
 `BUILD_INPUTS` in the workflow lists the build inputs.
 
