@@ -182,18 +182,18 @@ def format_duration(seconds):
 
 
 def ping_summary(host):
-    """Short path and RTT summary (no IPs) from one `tailscale ping`, or empty string."""
+    """Short path and RTT summary (no IPs) from `tailscale ping`, or empty string."""
     try:
         run = subprocess.run(
-            ["tailscale", "ping", "-c", "1", "--timeout=5s", host],
+            ["tailscale", "ping", "-c", "5", "--timeout=3s", host],
             check=False,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=20,
         )
     except (subprocess.SubprocessError, OSError):
         return ""
-    for line in run.stdout.splitlines():
+    for line in reversed(run.stdout.splitlines()):
         match = PING_PONG.search(line)
         if match:
             hop = match.group(1) if match.group(1).startswith("DERP(") else "direct"
@@ -208,10 +208,16 @@ def forward(listen_host, target_host, ports):
     Returns the same map with the listen ports in use.
     """
     loop = asyncio.new_event_loop()
+    # asyncio.start_server keeps no strong ref to per-client tasks; hold servers and tasks so GC cannot drop them.
+    servers = []
+    tasks = set()
 
     def run_loop():
         asyncio.set_event_loop(loop)
-        loop.run_forever()
+        try:
+            loop.run_forever()
+        finally:
+            servers.clear()
 
     threading.Thread(target=run_loop, daemon=True).start()
 
@@ -257,12 +263,18 @@ def forward(listen_host, target_host, ports):
             streams = [s for s in (writer, target_writer) if s is not None]
             await asyncio.gather(*(close(s) for s in streams))
 
+    def accept(target_port, reader, writer):
+        task = loop.create_task(connect(target_port, reader, writer))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
     async def listen():
         listening = {}
         for target_port, listen_port in ports.items():
             server = await asyncio.start_server(
-                functools.partial(connect, target_port), listen_host, listen_port, family=socket.AF_INET
+                functools.partial(accept, target_port), listen_host, listen_port, family=socket.AF_INET
             )
+            servers.append(server)
             listening[target_port] = server.sockets[0].getsockname()[1]
         return listening
 
