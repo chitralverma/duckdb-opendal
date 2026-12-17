@@ -580,7 +580,7 @@ jobs:
 
   create-release-draft:
     name: Create draft release from main build
-    if: github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/tags/nightly'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -591,8 +591,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          COMMIT: dcbe79afcddbe1aa70cec7491794f3a6c149dfce
-          TAG: v0.0.0-proof-121-v2
+          COMMIT: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
         run: |
           run=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --commit "$COMMIT" \
             --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty')
@@ -664,9 +664,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          name: duckdb-opendal v0.0.0-proof-121-v2
-          tag_name: v0.0.0-proof-121-v2
-          target_commitish: dcbe79afcddbe1aa70cec7491794f3a6c149dfce
+          name: duckdb-opendal ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
           generate_release_notes: true
           previous_tag: ${{ steps.resolve.outputs.previous_tag }}
           files: |
@@ -683,17 +682,6 @@ jobs:
       contents: write
       actions: read
     steps:
-      - name: Reset existing nightly before recreate proof
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if gh release view nightly >/dev/null 2>&1; then
-            gh release delete nightly --yes
-          fi
-          if gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
-            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"
-          fi
       - id: resolve
         name: Resolve newest green main push run
         env:
