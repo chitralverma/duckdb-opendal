@@ -282,6 +282,15 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
+      # Keep CI builds independent of tags pushed later, so reruns embed the same commit hash.
+      - name: Checkout / Drop extension tags on HEAD
+        shell: bash
+        run: |
+          while IFS= read -r tag; do
+            tag=${tag%$'\r'}
+            [ -n "$tag" ] && git tag -d "$tag"
+          done < <(git tag --points-at HEAD)
+
       - name: Checkout / Extension CI tools
         uses: actions/checkout@v7
         with:

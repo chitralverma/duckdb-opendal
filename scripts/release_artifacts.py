@@ -20,7 +20,7 @@ DEFAULT_WORKFLOW = "MainDistributionPipeline.yml"
 DEFAULT_BRANCH = "main"
 DEFAULT_NIGHTLY_TAG = "nightly"
 TARGET_JOB_RE = re.compile(r"^(?:linux|osx|windows|wasm)_[a-z0-9_]+$")
-RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+(?:[-+].+)?$")
+SEMVER_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 EXTENSION_ARTIFACT_RE = re.compile(r"^opendal-(v\d+\.\d+\.\d+)-extension-([a-z0-9_]+)$")
 ANY_EXTENSION_ARTIFACT_RE = re.compile(r"^opendal-(.+)-extension-([a-z0-9_]+)$")
 EXTENSION_ASSET_RE = re.compile(r"^opendal-(v\d+\.\d+\.\d+)-extension-([a-z0-9_]+)\.duckdb_extension$")
@@ -491,22 +491,31 @@ def is_nightly_up_to_date(
     return len(duckdb_versions) == 1 and found_targets == set(expected_targets)
 
 
+def _parse_semver(tag: str) -> tuple[int, int, int] | None:
+    match = SEMVER_TAG_RE.fullmatch(tag)
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
 def find_previous_release_tag(client: GitHubClient, *, repo: str, current_tag: str | None = None) -> str:
-    candidates = [
-        release
-        for release in client.list_releases(repo)
-        if not release.get("draft")
-        and not release.get("prerelease")
-        and RELEASE_TAG_RE.fullmatch(str(release.get("tag_name", "")))
-        and str(release.get("tag_name", "")) != current_tag
-    ]
+    current_version = _parse_semver(current_tag) if current_tag else None
+    candidates: list[tuple[tuple[int, int, int], str]] = []
+    for release in client.list_releases(repo):
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        tag_name = str(release.get("tag_name", ""))
+        if tag_name == current_tag:
+            continue
+        version = _parse_semver(tag_name)
+        if version is None:
+            continue
+        if current_version is not None and version >= current_version:
+            continue
+        candidates.append((version, tag_name))
     if not candidates:
         return ""
-    newest = max(
-        candidates,
-        key=lambda item: (str(item.get("published_at") or item.get("created_at") or ""), int(item.get("id", 0))),
-    )
-    return str(newest["tag_name"])
+    return max(candidates, key=lambda item: item[0])[1]
 
 
 def resolve_nightly(
@@ -617,12 +626,13 @@ def flatten_artifacts(
         source_dir = input_dir if single_flat_mode else input_dir / artifact_name
         if not source_dir.is_dir():
             raise ReleaseError(f"Expected artifact directory at {source_dir}.")
-        files = sorted(path for path in source_dir.iterdir() if path.is_file())
-        subdirs = sorted(path for path in source_dir.iterdir() if path.is_dir())
-        if subdirs or len(files) != 1 or files[0].suffix != ".duckdb_extension":
-            found = ", ".join(path.name for path in [*files, *subdirs]) or "(empty)"
+        ext_files = sorted(
+            path for path in source_dir.iterdir() if path.is_file() and path.suffix == ".duckdb_extension"
+        )
+        if len(ext_files) != 1:
+            found = ", ".join(path.name for path in sorted(source_dir.iterdir())) or "(empty)"
             raise ReleaseError(f"Artifact {artifact_name} must contain one .duckdb_extension file; found: {found}.")
-        src = files[0]
+        src = ext_files[0]
         if src.stat().st_size == 0:
             raise ReleaseError(f"Artifact file is empty: {src}")
         dest = output_dir / f"{artifact_name}.duckdb_extension"
@@ -673,11 +683,12 @@ def publish_nightly(
         checksums=checksums,
     )
 
+    for candidate in client.list_releases(repo):
+        if candidate.get("draft") and candidate.get("tag_name") == tag:
+            client.delete_release(repo, int(candidate["id"]))
+
     existing = client.get_release_by_tag(repo, tag)
     if existing is None:
-        for candidate in client.list_releases(repo):
-            if candidate.get("draft") and candidate.get("tag_name") == tag:
-                client.delete_release(repo, int(candidate["id"]))
         if client.get_tag_commit(repo, tag) is not None:
             client.upsert_tag_ref(repo, tag, commit)
         client.create_release(

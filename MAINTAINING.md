@@ -179,15 +179,14 @@ The job fails closed when:
 
 To recover:
 
-- If the `main` `push` run is still running or failed, wait for it (or rerun it), then rerun the failed tag job (`gh run rerun <run-id> --failed`). If you rerun only failed jobs after pushing the tag, rerun targets embed the tag while earlier targets keep the commit hash; delete the tag before rerunning or rerun all jobs for uniform versions.
-- If no `main` `push` run exists for the commit, GitHub starts a `main` `push` run only for the tip commit of a push to `main`. Push a new commit as the tip of `main`, wait for its `main` `push` run to succeed, and tag that commit.
+- If the `main` `push` run is still running or failed, wait for it or rerun it. Then rerun the failed tag job (`gh run rerun <run-id> --failed`).
+- If no `main` `push` run exists for the commit, push a new commit as the tip of `main`. Wait for its `main` `push` run to succeed, then tag that commit. GitHub starts a `main` `push` run only for the tip commit of a push to `main`.
 - If artifacts expired, push a new commit as the tip of `main` to produce fresh artifacts.
 
 GitHub release assets ship the `main` `push` run binaries unchanged, so
 `opendal_version()` and `duckdb_extensions().extension_version` report the
-10-character commit hash (unless the `main` `push` run ran after the tag
-existed). Community registry binaries build from source after the tag exists and
-report the tag (`vX.Y.Z`).
+10-character commit hash. Community registry binaries build from source after
+the tag exists and report the tag (`vX.Y.Z`).
 
 Notes are generated from the merged pull requests, so PR titles are the
 changelog — see `CHANGELOG.md`.

@@ -330,34 +330,42 @@ class ResolveCommitTests(unittest.TestCase):
             ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertIn("No build target jobs", str(ctx.exception))
 
-    def test_previous_release_tag_skips_nightly_prerelease_and_drafts(self) -> None:
+    def test_previous_release_tag_picks_highest_semver_below_current_skipping_nightly(self) -> None:
         client = FakeGitHubClient(
             all_releases=[
-                {"id": 4, "tag_name": "v0.3.0", "draft": True, "prerelease": False, "published_at": None},
+                {"id": 5, "tag_name": "v0.3.1", "draft": True, "prerelease": False, "published_at": None},
                 {
-                    "id": 3,
+                    "id": 4,
                     "tag_name": "nightly",
                     "draft": False,
                     "prerelease": True,
                     "published_at": "2026-12-17T06:00:00Z",
                 },
                 {
+                    "id": 3,
+                    "tag_name": "v0.2.1",
+                    "draft": False,
+                    "prerelease": False,
+                    "published_at": "2026-12-16T00:00:00Z",
+                },
+                {
                     "id": 2,
+                    "tag_name": "v0.3.0",
+                    "draft": False,
+                    "prerelease": False,
+                    "published_at": "2026-12-01T00:00:00Z",
+                },
+                {
+                    "id": 1,
                     "tag_name": "v0.2.0",
                     "draft": False,
                     "prerelease": False,
                     "published_at": "2026-11-23T00:00:00Z",
                 },
-                {
-                    "id": 1,
-                    "tag_name": "v0.1.0",
-                    "draft": False,
-                    "prerelease": False,
-                    "published_at": "2026-07-22T00:00:00Z",
-                },
             ],
         )
-        self.assertEqual(ra.find_previous_release_tag(client, repo=REPO, current_tag="v0.3.0"), "v0.2.0")
+        self.assertEqual(ra.find_previous_release_tag(client, repo=REPO, current_tag="v0.3.1"), "v0.3.0")
+        self.assertEqual(ra.find_previous_release_tag(client, repo=REPO, current_tag="v0.2.2"), "v0.2.1")
 
 
 class NightlyTests(unittest.TestCase):
@@ -504,6 +512,7 @@ class NightlyTests(unittest.TestCase):
                 (assets / f"opendal-v2.0.2-extension-{target}.duckdb_extension").write_bytes(f"v2-{target}".encode())
 
             client = FakeGitHubClient(
+                all_releases=[{"id": 88, "draft": True, "tag_name": "nightly"}],
                 releases_by_tag={
                     "nightly": {
                         "id": 99,
@@ -528,6 +537,7 @@ class NightlyTests(unittest.TestCase):
                 duckdb_release="v2.0.2",
                 assets_dir=assets,
             )
+            self.assertIn(("delete_release", 88), client.calls)
             call_names = [name for name, _ in client.calls]
             self.assertLess(call_names.index("upsert_tag_ref"), call_names.index("upload_release_assets"))
             deleted_asset_ids = [arg for name, arg in client.calls if name == "delete_release_asset"]
@@ -565,6 +575,25 @@ class FlattenTests(unittest.TestCase):
             )
             actual_hashes = {path.name: digest for path, digest in results}
             self.assertEqual(actual_hashes, expected_hashes)
+
+    def test_flattens_ignoring_auxiliary_test_support_subdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = pathlib.Path(tmp) / "raw"
+            dist = pathlib.Path(tmp) / "dist"
+            folder = raw / "opendal-v2.0.1-extension-linux_amd64"
+            (folder / "test-support" / "abc").mkdir(parents=True)
+            (folder / "test-support" / "abc" / "test-support.tar.gz").write_bytes(b"aux")
+            (folder / "opendal.duckdb_extension").write_bytes(b"ext-bytes")
+
+            results = ra.flatten_artifacts(
+                input_dir=raw,
+                output_dir=dist,
+                duckdb_release="v2.0.1",
+                expected_targets=["linux_amd64"],
+            )
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0][0].name, "opendal-v2.0.1-extension-linux_amd64.duckdb_extension")
+            self.assertEqual(results[0][1], hashlib.sha256(b"ext-bytes").hexdigest())
 
     def test_fails_on_missing_directories(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
