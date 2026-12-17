@@ -118,15 +118,15 @@ for the full checklist. Summary:
    (extension version, DuckDB, OpenDAL release/rev, services). Release notes are
    generated from the merged pull requests — nothing to write by hand; curate the
    draft the tag produces.
-4. **Commit and push `main`.** Record the commit SHA — this is the release commit.
-   Wait until the `push` run on `main` for that commit succeeds.
+4. **Commit and push `main`.** Record the commit SHA as the release commit.
+   Push it as the tip of `main`, then wait until its `push` run succeeds.
 5. **Tag `vX.Y.Z`** at that commit and push the tag. This starts
-   [`create-release-draft`](#the-create-release-draft-job), which promotes that
-   `main` run's binaries with no new build. Review and **publish the draft**.
+   [`create-release-draft`](#the-create-release-draft-job). Review and
+   **publish the draft**.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml`): set `version` to `X.Y.Z` and `ref` to
    the tagged release commit, so the registry builds that exact commit.
-7. **Open/refresh the community-extensions PR** with the tag (or, if already
+7. **Open or update the community-extensions PR** with the tag (or, if already
    listed, a follow-up PR bumping `version` + `ref`).
 
 > **Invariant:** the git tag, the community-extensions `description.yml:ref`, and
@@ -171,27 +171,28 @@ finds the successful `push` run on `main` for the tagged commit, downloads its
 
 The job fails closed when:
 
-- no `push` run on `main` exists for the commit (for example, the tag is not on `main`);
+- no `push` run on `main` exists for the commit (for example, the commit is not the tip of a push to `main`);
 - that run is still running or did not succeed;
 - any artifact expired (GitHub retains workflow artifacts for 90 days) or a target is missing.
 
-To recover: push the commit to `main` (or rerun the failed `main` run), wait for
-that `main` run to succeed, then rerun the failed tag job (`gh run rerun <run-id> --failed`).
-If artifacts expired after 90 days, only a new `main` push run produces fresh artifacts.
+To recover:
+
+- If the `main` run is still running or failed, wait for it (or rerun the failed `main` run), then rerun the failed tag job (`gh run rerun <run-id> --failed`).
+- If no `push` run exists for the commit, GitHub starts a `push` run only for the tip commit of a push to `main`. Push a new commit as the tip of `main`, wait for its run to succeed, and tag that commit.
+- If artifacts expired after 90 days, only a new `main` push run produces fresh artifacts.
 
 GitHub release assets ship the `main` build unchanged, so `opendal_version()` and
-`duckdb_extensions().extension_version` report the 10-character commit hash.
-Community registry binaries build from source after the tag exists and report
-the tag (`vX.Y.Z`).
+`duckdb_extensions().extension_version` report the 10-character commit hash
+(unless the `main` run ran after the tag existed). Community registry binaries
+build from source after the tag exists and report the tag (`vX.Y.Z`).
 
 Notes are generated from the merged pull requests, so PR titles are the
 changelog — see `CHANGELOG.md`.
 
-It is **not** required by the community registry (which builds from source at the
-community-extensions `description.yml:ref`). Kept as the project's channel for
-downloadable per-platform binaries — manual/unsigned installs, air-gapped
-environments, or targeting a DuckDB the registry no longer serves (load with
-`allow_unsigned_extensions`).
+The community registry does not use this release; it builds from source at
+`description.yml:ref`. This release serves as the channel for downloadable
+per-platform binaries (manual or unsigned installs, air-gapped environments, or
+older DuckDB versions, loaded with `allow_unsigned_extensions`).
 
 ## The `publish-nightly` job
 

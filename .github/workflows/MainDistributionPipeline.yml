@@ -30,7 +30,7 @@ env:
 
 jobs:
   plan:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     outputs:
       # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
@@ -120,7 +120,6 @@ jobs:
   cpp-checks:
     name: C++ checks (format, tidy)
     needs: plan
-    if: "!startsWith(github.ref, 'refs/tags/')"
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_code_quality.yml@v2.0-cyanoptera
     with:
       ci_tools_version: v2.0-cyanoptera
@@ -130,7 +129,6 @@ jobs:
   rust-checks:
     name: Rust checks (fmt, clippy)
     needs: plan
-    if: "!startsWith(github.ref, 'refs/tags/')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -160,10 +158,19 @@ jobs:
           path: *rust-checks-cache
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  script-tests:
+    name: Script tests
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+      - run: python3 -m unittest discover -s scripts -v
+
   rust-tests:
     name: Rust tests
     needs: [plan, cpp-checks, rust-checks]
-    if: "!startsWith(github.ref, 'refs/tags/')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -192,7 +199,6 @@ jobs:
   build:
     name: ${{ matrix.duckdb_arch }}
     needs: [plan, cpp-checks, rust-checks]
-    if: "!startsWith(github.ref, 'refs/tags/')"
     runs-on: ${{ startsWith(matrix.runner, '[') && fromJSON(matrix.runner) || matrix.runner }}
     permissions:
       contents: read
@@ -488,7 +494,7 @@ jobs:
   tier-backend:
     name: ${{ matrix.duckdb_arch }} tier backend
     needs: [plan, cpp-checks, rust-checks]
-    if: "!startsWith(github.ref, 'refs/tags/') && needs.plan.outputs.tier_backends == 'true'"
+    if: needs.plan.outputs.tier_backends == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -577,8 +583,7 @@ jobs:
   # registry builds from source and does not use these. See MAINTAINING.md.
   create-release-draft:
     name: Create draft release from main build
-    needs: plan
-    if: startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/tags/nightly'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -593,15 +598,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
-          DUCKDB_RELEASE: ${{ needs.plan.outputs.duckdb_release }}
-          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
         run: |
-          # shellcheck disable=SC2086
           python3 scripts/release_artifacts.py resolve-commit \
             --repo "$GH_REPO" \
             --commit "$COMMIT" \
-            --duckdb-release "$DUCKDB_RELEASE" \
-            --targets $TARGETS \
             --github-output "$GITHUB_OUTPUT"
       - name: Download artifacts from main run
         uses: actions/download-artifact@v8
@@ -612,7 +612,7 @@ jobs:
           path: raw-dist
       - name: Prepare assets
         env:
-          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
+          TARGETS: ${{ steps.resolve.outputs.targets }}
           DUCKDB_RELEASE: ${{ steps.resolve.outputs.duckdb_release }}
         run: |
           # shellcheck disable=SC2086
@@ -635,7 +635,6 @@ jobs:
 
   publish-nightly:
     name: Update nightly pre-release
-    needs: plan
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
@@ -650,12 +649,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
         run: |
-          # shellcheck disable=SC2086
           python3 scripts/release_artifacts.py resolve-nightly \
             --repo "$GH_REPO" \
-            --targets $TARGETS \
             --github-output "$GITHUB_OUTPUT"
       - name: Download artifacts from main run
         if: steps.resolve.outputs.should_publish == 'true'
@@ -668,7 +664,7 @@ jobs:
       - name: Prepare assets
         if: steps.resolve.outputs.should_publish == 'true'
         env:
-          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
+          TARGETS: ${{ steps.resolve.outputs.targets }}
           DUCKDB_RELEASE: ${{ steps.resolve.outputs.duckdb_release }}
         run: |
           # shellcheck disable=SC2086
@@ -696,7 +692,7 @@ jobs:
   # A skipped job passes a required check.
   result:
     if: always()
-    needs: [plan, cpp-checks, rust-checks, rust-tests, build, tier-backend, create-release-draft, publish-nightly]
+    needs: [plan, cpp-checks, rust-checks, script-tests, rust-tests, build, tier-backend, create-release-draft, publish-nightly]
     runs-on: ubuntu-latest
     permissions:
       contents: read

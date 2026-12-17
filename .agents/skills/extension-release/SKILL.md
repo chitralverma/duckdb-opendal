@@ -30,10 +30,9 @@ DuckDB / OpenDAL upgrades for this release are already merged.
    `pyproject.toml` (that is the `duckdb-opendal-tooling` venv, not the extension).
 3. **Update the compatibility matrix** in `README.md` with the new row
    (extension, DuckDB, OpenDAL `rev`, services).
-4. **Commit** (e.g. `release: vX.Y.Z`) and **push `main`**. Record the commit SHA
-   — this is the release commit that everything must point to. Wait until the
-   `push` run on `main` for that commit succeeds before tagging (the tag job
-   promotes that run's artifacts and fails closed otherwise):
+4. **Commit** (e.g. `release: vX.Y.Z`) and **push `main`** as the tip of `main`.
+   Record the commit SHA — this is the release commit that everything must point
+   to. Wait until its `push` run on `main` succeeds before tagging:
    ```sh
    gh run list --workflow MainDistributionPipeline.yml --event push --branch main --commit <release-sha>
    gh run watch <run-id> --exit-status
@@ -45,17 +44,16 @@ DuckDB / OpenDAL upgrades for this release are already merged.
    git tag -a vX.Y.Z <release-sha> -m "vX.Y.Z"
    git push origin vX.Y.Z
    ```
-   This starts `create-release-draft`, which promotes the `main` run's binaries
-   with no new build (see
+   This starts `create-release-draft` (see
    [MAINTAINING.md](../../../MAINTAINING.md#the-create-release-draft-job) for
-   failure recovery and binary version reporting). Its notes come from the
-   merged pull requests. Curate the draft, then **publish it** — that is the
+   details, failure recovery, and reported binary versions). Its notes come from
+   the merged pull requests. Curate the draft, then **publish it** — that is the
    changelog; no file in this repo is edited by hand.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml` in the `community-extensions` checkout):
    set `version` to `X.Y.Z` and `ref` to `<release-sha>`, so the registry builds
    the tagged commit.
-7. **Open/refresh the community-extensions PR** after the tag is pushed:
+7. **Open or update the community-extensions PR** after the tag is pushed:
    - If the extension is not yet listed, open the add-extension PR; otherwise open
      a follow-up PR bumping `version` + `ref`.
    - Push to update the PR. Community CI needs maintainer approval for fork PRs.

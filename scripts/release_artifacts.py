@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Resolve, verify, flatten, and publish promoted `main` extension artifacts."""
 
 from __future__ import annotations
 
@@ -20,17 +19,17 @@ from urllib.parse import urlencode
 DEFAULT_WORKFLOW = "MainDistributionPipeline.yml"
 DEFAULT_BRANCH = "main"
 DEFAULT_NIGHTLY_TAG = "nightly"
+TARGET_JOB_RE = re.compile(r"^(?:linux|osx|windows|wasm)_[a-z0-9_]+$")
 EXTENSION_ARTIFACT_RE = re.compile(r"^opendal-(v\d+\.\d+\.\d+)-extension-([a-z0-9_]+)$")
 ANY_EXTENSION_ARTIFACT_RE = re.compile(r"^opendal-(.+)-extension-([a-z0-9_]+)$")
 EXTENSION_ASSET_RE = re.compile(r"^opendal-(v\d+\.\d+\.\d+)-extension-([a-z0-9_]+)\.duckdb_extension$")
 ANY_EXTENSION_ASSET_RE = re.compile(r"^opendal-.+-extension-.+\.duckdb_extension$")
 RETRY_DELAYS = (5, 15, 0)
-MAX_COMMIT_PAGES = 5
 MAX_RUN_PAGES = 5
 
 
 class ReleaseError(RuntimeError):
-    """Fail-closed error with a user-facing cause."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -39,15 +38,21 @@ class SelectedRun:
     html_url: str
     commit: str
     duckdb_release: str
+    targets: tuple[str, ...]
     artifact_ids: tuple[int, ...]
     artifact_names: tuple[str, ...]
 
 
 class GitHubClient:
-    """Minimal GitHub API wrapper backed by the `gh` CLI."""
-
-    def _run_gh(self, args: list[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
-        for delay in RETRY_DELAYS:
+    def _run_gh(
+        self,
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        retry: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        delays = RETRY_DELAYS if retry else (0,)
+        for delay in delays:
             proc = subprocess.run(
                 ["gh", *args],
                 input=input_text,
@@ -75,7 +80,7 @@ class GitHubClient:
         if payload is not None:
             args.extend(["--input", "-"])
             input_text = json.dumps(payload)
-        proc = self._run_gh(args, input_text=input_text)
+        proc = self._run_gh(args, input_text=input_text, retry=(method == "GET"))
         if proc.returncode != 0:
             if allow_not_found and "HTTP 404" in proc.stderr:
                 return None
@@ -125,10 +130,8 @@ class GitHubClient:
         data = self.api_json(f"repos/{repo}/actions/workflows/{workflow}/runs?{query}")
         return list(data.get("workflow_runs", []))
 
-    def list_branch_commits(self, repo: str, branch: str, *, page: int = 1) -> list[dict[str, Any]]:
-        query = urlencode({"sha": branch, "per_page": 100, "page": page})
-        data = self.api_json(f"repos/{repo}/commits?{query}")
-        return list(data)
+    def list_run_jobs(self, repo: str, run_id: int) -> list[dict[str, Any]]:
+        return self.api_paginated_list(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest", key="jobs")
 
     def list_run_artifacts(self, repo: str, run_id: int) -> list[dict[str, Any]]:
         return self.api_paginated_list(f"repos/{repo}/actions/runs/{run_id}/artifacts", key="artifacts")
@@ -139,18 +142,11 @@ class GitHubClient:
     def list_releases(self, repo: str) -> list[dict[str, Any]]:
         return self.api_paginated_list(f"repos/{repo}/releases")
 
-    def _get_exact_tag_ref(self, repo: str, tag: str) -> dict[str, Any] | None:
-        ref = self.api_json(f"repos/{repo}/git/ref/tags/{tag}", allow_not_found=True)
-        expected_ref = f"refs/tags/{tag}"
-        # GitHub returns a list of prefix matches when `tags/<tag>` does not exist but `tags/<tag>/...` does.
-        if isinstance(ref, list):
-            return next((item for item in ref if item.get("ref") == expected_ref), None)
-        if isinstance(ref, dict) and ref.get("ref") == expected_ref:
-            return ref
-        return None
+    def list_release_assets(self, repo: str, release_id: int) -> list[dict[str, Any]]:
+        return self.api_paginated_list(f"repos/{repo}/releases/{release_id}/assets")
 
     def get_tag_commit(self, repo: str, tag: str) -> str | None:
-        ref = self._get_exact_tag_ref(repo, tag)
+        ref = self.api_json(f"repos/{repo}/git/ref/tags/{tag}", allow_not_found=True)
         if ref is None:
             return None
         obj = ref["object"]
@@ -162,7 +158,7 @@ class GitHubClient:
         raise ReleaseError(f"Tag {tag} points to unsupported object type {obj['type']}.")
 
     def upsert_tag_ref(self, repo: str, tag: str, commit: str) -> None:
-        existing = self._get_exact_tag_ref(repo, tag)
+        existing = self.api_json(f"repos/{repo}/git/ref/tags/{tag}", allow_not_found=True)
         if existing is None:
             self.api_json(
                 f"repos/{repo}/git/refs",
@@ -178,9 +174,6 @@ class GitHubClient:
 
     def delete_release(self, repo: str, release_id: int) -> None:
         self.api_json(f"repos/{repo}/releases/{release_id}", method="DELETE")
-
-    def list_release_assets(self, repo: str, release_id: int) -> list[dict[str, Any]]:
-        return self.api_paginated_list(f"repos/{repo}/releases/{release_id}/assets")
 
     def delete_release_asset(self, repo: str, asset_id: int) -> None:
         self.api_json(f"repos/{repo}/releases/assets/{asset_id}", method="DELETE")
@@ -220,7 +213,7 @@ class GitHubClient:
             ]
             if prerelease:
                 args.append("--prerelease")
-            proc = self._run_gh(args)
+            proc = self._run_gh(args, retry=False)
             if proc.returncode != 0:
                 raise ReleaseError(f"gh release create {tag} failed: {proc.stderr.strip()}")
         finally:
@@ -236,7 +229,7 @@ class GitHubClient:
             "--repo",
             repo,
         ]
-        proc = self._run_gh(args)
+        proc = self._run_gh(args, retry=False)
         if proc.returncode != 0:
             raise ReleaseError(f"gh release upload {tag} failed: {proc.stderr.strip()}")
 
@@ -275,6 +268,28 @@ def _run_sort_key(run: dict[str, Any]) -> tuple[str, int]:
     return (str(run.get("created_at", "")), int(run.get("id", 0)))
 
 
+def extract_build_targets(jobs: list[dict[str, Any]], *, run_id: int, run_url: str) -> list[str]:
+    targets: list[str] = []
+    failed_targets: list[str] = []
+    for job in jobs:
+        name = str(job.get("name", ""))
+        if not TARGET_JOB_RE.fullmatch(name):
+            continue
+        if job.get("status") != "completed" or job.get("conclusion") != "success":
+            failed_targets.append(f"{name} ({job.get('status')}/{job.get('conclusion')})")
+        else:
+            targets.append(name)
+
+    if failed_targets:
+        raise ReleaseError(
+            f"Build target jobs in main push run {run_id} ({run_url}) did not succeed: {', '.join(sorted(failed_targets))}."
+        )
+    unique_targets = sorted(set(targets))
+    if not unique_targets:
+        raise ReleaseError(f"No build target jobs were found in main push run {run_id} ({run_url}).")
+    return unique_targets
+
+
 def validate_run_artifacts(
     artifacts: list[dict[str, Any]],
     *,
@@ -282,22 +297,19 @@ def validate_run_artifacts(
     run_url: str,
     commit: str,
     expected_targets: list[str],
-    expected_duckdb_release: str | None = None,
 ) -> SelectedRun:
     if not expected_targets:
         raise ReleaseError("No expected build targets were provided.")
 
     expected_set = set(expected_targets)
     non_release_artifacts: list[str] = []
-    wrong_duckdb_artifacts: list[str] = []
     unexpected_targets: list[str] = []
     active_by_target: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     expired_targets: set[str] = set()
 
     for artifact in artifacts:
         name = str(artifact.get("name", ""))
-        any_match = ANY_EXTENSION_ARTIFACT_RE.fullmatch(name)
-        if not any_match:
+        if not ANY_EXTENSION_ARTIFACT_RE.fullmatch(name):
             continue
         release_match = EXTENSION_ARTIFACT_RE.fullmatch(name)
         if not release_match:
@@ -306,11 +318,6 @@ def validate_run_artifacts(
             continue
 
         duckdb_ver, target = release_match.group(1), release_match.group(2)
-        if expected_duckdb_release is not None and duckdb_ver != expected_duckdb_release:
-            if not artifact.get("expired", False):
-                wrong_duckdb_artifacts.append(name)
-            continue
-
         if target not in expected_set:
             if not artifact.get("expired", False):
                 unexpected_targets.append(name)
@@ -326,13 +333,6 @@ def validate_run_artifacts(
         raise ReleaseError(
             f"Run {run_id} ({run_url}) has non-release DuckDB artifacts ({names}). "
             "Releases require artifacts built against a pinned DuckDB release."
-        )
-
-    if wrong_duckdb_artifacts:
-        names = ", ".join(sorted(wrong_duckdb_artifacts))
-        raise ReleaseError(
-            f"Run {run_id} ({run_url}) has artifacts for a different DuckDB release ({names}); "
-            f"expected {expected_duckdb_release}."
         )
 
     if unexpected_targets:
@@ -373,6 +373,7 @@ def validate_run_artifacts(
         html_url=run_url,
         commit=commit,
         duckdb_release=duckdb_versions[0],
+        targets=tuple(item[0] for item in chosen),
         artifact_ids=tuple(item[2] for item in chosen),
         artifact_names=tuple(item[3] for item in chosen),
     )
@@ -384,8 +385,6 @@ def resolve_commit_run(
     repo: str,
     workflow: str,
     commit: str,
-    expected_targets: list[str],
-    expected_duckdb_release: str,
     branch: str = DEFAULT_BRANCH,
 ) -> SelectedRun:
     runs: list[dict[str, Any]] = []
@@ -399,7 +398,8 @@ def resolve_commit_run(
     if not matching:
         raise ReleaseError(
             f"No push run of {workflow} on {branch} exists for commit {commit}. "
-            f"Push the commit to {branch} and wait for its run to succeed, then rerun this job."
+            f"GitHub starts a push run only for the tip commit of a push to {branch}; "
+            f"push a new commit as the tip of {branch}, wait for its run to succeed, and tag that commit."
         )
 
     newest = max(matching, key=_run_sort_key)
@@ -419,6 +419,8 @@ def resolve_commit_run(
             f"(conclusion: {conclusion}). Fix or rerun that {branch} run until it succeeds, then rerun this job."
         )
 
+    jobs = client.list_run_jobs(repo, run_id)
+    expected_targets = extract_build_targets(jobs, run_id=run_id, run_url=run_url)
     artifacts = client.list_run_artifacts(repo, run_id)
     return validate_run_artifacts(
         artifacts,
@@ -426,7 +428,6 @@ def resolve_commit_run(
         run_url=run_url,
         commit=commit,
         expected_targets=expected_targets,
-        expected_duckdb_release=expected_duckdb_release,
     )
 
 
@@ -437,55 +438,18 @@ def find_newest_green_main_run(
     workflow: str,
     branch: str = DEFAULT_BRANCH,
 ) -> dict[str, Any]:
-    runs_by_sha: dict[str, dict[str, Any]] = {}
-    commits: list[str] = []
-    runs_exhausted = False
-    commits_exhausted = False
-
-    def load_run_page(page: int) -> None:
-        nonlocal runs_exhausted
-        batch = client.list_workflow_runs(repo, workflow, branch=branch, event="push", status="success", page=page)
-        for run in batch:
-            if not _is_main_push_run(run, repo, branch):
-                continue
-            if run.get("status") != "completed" or run.get("conclusion") != "success":
-                continue
-            sha = str(run.get("head_sha", ""))
-            if not sha:
-                continue
-            existing = runs_by_sha.get(sha)
-            if existing is None or _run_sort_key(run) > _run_sort_key(existing):
-                runs_by_sha[sha] = run
-        if len(batch) < 100:
-            runs_exhausted = True
-
-    def load_commit_page(page: int) -> None:
-        nonlocal commits_exhausted
-        batch = client.list_branch_commits(repo, branch, page=page)
-        for item in batch:
-            sha = str(item.get("sha", ""))
-            if sha:
-                commits.append(sha)
-        if len(batch) < 100:
-            commits_exhausted = True
-
-    for page in range(1, max(MAX_RUN_PAGES, MAX_COMMIT_PAGES) + 1):
-        if page <= MAX_RUN_PAGES and not runs_exhausted:
-            load_run_page(page)
-        if page <= MAX_COMMIT_PAGES and not commits_exhausted:
-            load_commit_page(page)
-        for sha in commits:
-            if sha in runs_by_sha:
-                return runs_by_sha[sha]
-        if runs_exhausted and commits_exhausted:
-            break
-
-    if not runs_by_sha:
+    batch = client.list_workflow_runs(repo, workflow, branch=branch, event="push", status="success", page=1)
+    matching = [
+        run
+        for run in batch
+        if _is_main_push_run(run, repo, branch)
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "success"
+        and run.get("head_sha")
+    ]
+    if not matching:
         raise ReleaseError(f"No successful push run of {workflow} on {branch} exists.")
-
-    raise ReleaseError(
-        f"No commit in the newest {MAX_COMMIT_PAGES * 100} commits of {branch} has a successful push run of {workflow}."
-    )
+    return max(matching, key=_run_sort_key)
 
 
 def is_nightly_up_to_date(
@@ -524,13 +488,15 @@ def resolve_nightly(
     repo: str,
     workflow: str,
     tag: str,
-    expected_targets: list[str],
     branch: str = DEFAULT_BRANCH,
 ) -> tuple[bool, dict[str, str]]:
     run = find_newest_green_main_run(client, repo=repo, workflow=workflow, branch=branch)
     run_id = int(run["id"])
     run_url = str(run.get("html_url", ""))
     commit = str(run["head_sha"])
+
+    jobs = client.list_run_jobs(repo, run_id)
+    expected_targets = extract_build_targets(jobs, run_id=run_id, run_url=run_url)
 
     release = client.get_release_by_tag(repo, tag)
     tag_commit = client.get_tag_commit(repo, tag)
@@ -556,6 +522,7 @@ def resolve_nightly(
         "run_id": str(selected.run_id),
         "run_url": selected.html_url,
         "duckdb_release": selected.duckdb_release,
+        "targets": " ".join(selected.targets),
         "artifact_ids": ",".join(str(artifact_id) for artifact_id in selected.artifact_ids),
     }
 
@@ -681,6 +648,7 @@ def publish_nightly(
         )
         return
 
+    client.upsert_tag_ref(repo, tag, commit)
     client.upload_release_assets(repo, tag, files)
 
     keep_names = {path.name for path in files}
@@ -688,7 +656,6 @@ def publish_nightly(
         if str(asset.get("name", "")) not in keep_names:
             client.delete_release_asset(repo, int(asset["id"]))
 
-    client.upsert_tag_ref(repo, tag, commit)
     client.update_release(
         repo,
         int(existing["id"]),
@@ -723,8 +690,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     commit_parser.add_argument("--workflow", default=DEFAULT_WORKFLOW)
     commit_parser.add_argument("--branch", default=DEFAULT_BRANCH)
     commit_parser.add_argument("--commit", required=True)
-    commit_parser.add_argument("--duckdb-release", required=True)
-    commit_parser.add_argument("--targets", nargs="+", required=True)
     commit_parser.add_argument("--github-output", type=pathlib.Path)
 
     nightly_parser = subparsers.add_parser("resolve-nightly", help="Find the newest green main run for nightly.")
@@ -732,7 +697,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     nightly_parser.add_argument("--workflow", default=DEFAULT_WORKFLOW)
     nightly_parser.add_argument("--branch", default=DEFAULT_BRANCH)
     nightly_parser.add_argument("--tag", default=DEFAULT_NIGHTLY_TAG)
-    nightly_parser.add_argument("--targets", nargs="+", required=True)
     nightly_parser.add_argument("--github-output", type=pathlib.Path)
 
     flatten_parser = subparsers.add_parser("flatten", help="Verify and flatten downloaded artifacts.")
@@ -763,14 +727,13 @@ def main(argv: list[str] | None = None) -> int:
                 workflow=args.workflow,
                 branch=args.branch,
                 commit=args.commit,
-                expected_targets=args.targets,
-                expected_duckdb_release=args.duckdb_release,
             )
             outputs = {
                 "run_id": str(selected.run_id),
                 "run_url": selected.html_url,
                 "commit": selected.commit,
                 "duckdb_release": selected.duckdb_release,
+                "targets": " ".join(selected.targets),
                 "artifact_ids": ",".join(str(artifact_id) for artifact_id in selected.artifact_ids),
             }
             write_github_outputs(args.github_output, outputs)
@@ -787,7 +750,6 @@ def main(argv: list[str] | None = None) -> int:
                 workflow=args.workflow,
                 branch=args.branch,
                 tag=args.tag,
-                expected_targets=args.targets,
             )
             write_github_outputs(args.github_output, outputs)
             if not should_publish:

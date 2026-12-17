@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Unit tests for `scripts/release_artifacts.py`."""
 
 from __future__ import annotations
 
 import hashlib
 import pathlib
+import sys
 import tempfile
 import unittest
 from typing import Any
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import release_artifacts as ra
 
 REPO = "chitralverma/duckdb-opendal"
@@ -38,6 +39,27 @@ def make_run(
         "html_url": f"https://github.com/{repo}/actions/runs/{run_id}",
         "head_repository": {"full_name": repo},
     }
+
+
+def make_jobs(targets: list[str] = TARGETS, *, failed: set[str] | None = None) -> list[dict[str, Any]]:
+    failed_set = failed or set()
+    jobs: list[dict[str, Any]] = [
+        {"name": "plan", "status": "completed", "conclusion": "success"},
+        {"name": "Rust checks (fmt, clippy)", "status": "completed", "conclusion": "success"},
+        {"name": "C++ checks (format, tidy) / Format Check", "status": "completed", "conclusion": "success"},
+        {"name": "Rust tests", "status": "completed", "conclusion": "success"},
+        {"name": "result", "status": "completed", "conclusion": "success"},
+    ]
+    for target in targets:
+        jobs.append(
+            {
+                "name": target,
+                "status": "completed",
+                "conclusion": "failure" if target in failed_set else "success",
+            }
+        )
+        jobs.append({"name": f"{target} tier backend", "status": "completed", "conclusion": "success"})
+    return jobs
 
 
 def make_artifacts(
@@ -74,14 +96,14 @@ class FakeGitHubClient(ra.GitHubClient):
         self,
         *,
         runs: list[dict[str, Any]] | None = None,
-        commits: list[str] | None = None,
+        jobs_by_run: dict[int, list[dict[str, Any]]] | None = None,
         artifacts_by_run: dict[int, list[dict[str, Any]]] | None = None,
         releases_by_tag: dict[str, dict[str, Any]] | None = None,
         all_releases: list[dict[str, Any]] | None = None,
         tag_commits: dict[str, str] | None = None,
     ) -> None:
         self.runs = runs or []
-        self.commits = commits or []
+        self.jobs_by_run = jobs_by_run or {}
         self.artifacts_by_run = artifacts_by_run or {}
         self.releases_by_tag = dict(releases_by_tag or {})
         self.all_releases = list(all_releases or [])
@@ -111,11 +133,9 @@ class FakeGitHubClient(ra.GitHubClient):
             result.append(run)
         return result
 
-    def list_branch_commits(self, repo: str, branch: str, *, page: int = 1) -> list[dict[str, Any]]:
-        self.calls.append(("list_branch_commits", (branch, page)))
-        if page > 1:
-            return []
-        return [{"sha": sha} for sha in self.commits]
+    def list_run_jobs(self, repo: str, run_id: int) -> list[dict[str, Any]]:
+        self.calls.append(("list_run_jobs", run_id))
+        return list(self.jobs_by_run.get(run_id, make_jobs()))
 
     def list_run_artifacts(self, repo: str, run_id: int) -> list[dict[str, Any]]:
         self.calls.append(("list_run_artifacts", run_id))
@@ -129,6 +149,13 @@ class FakeGitHubClient(ra.GitHubClient):
         self.calls.append(("list_releases", repo))
         return list(self.all_releases)
 
+    def list_release_assets(self, repo: str, release_id: int) -> list[dict[str, Any]]:
+        self.calls.append(("list_release_assets", release_id))
+        for release in self.releases_by_tag.values():
+            if int(release["id"]) == release_id:
+                return list(release.get("assets", []))
+        return []
+
     def get_tag_commit(self, repo: str, tag: str) -> str | None:
         self.calls.append(("get_tag_commit", tag))
         return self.tag_commits.get(tag)
@@ -139,13 +166,6 @@ class FakeGitHubClient(ra.GitHubClient):
 
     def delete_release(self, repo: str, release_id: int) -> None:
         self.calls.append(("delete_release", release_id))
-
-    def list_release_assets(self, repo: str, release_id: int) -> list[dict[str, Any]]:
-        self.calls.append(("list_release_assets", release_id))
-        for release in self.releases_by_tag.values():
-            if int(release["id"]) == release_id:
-                return list(release.get("assets", []))
-        return []
 
     def delete_release_asset(self, repo: str, asset_id: int) -> None:
         self.calls.append(("delete_release_asset", asset_id))
@@ -180,23 +200,19 @@ class FakeGitHubClient(ra.GitHubClient):
 
 
 class ResolveCommitTests(unittest.TestCase):
-    def test_resolves_green_main_push_run(self) -> None:
+    def test_resolves_green_main_push_run_with_its_own_targets(self) -> None:
         sha = "a" * 40
+        run_targets = ["linux_amd64", "osx_arm64"]
         client = FakeGitHubClient(
             runs=[make_run(500, sha)],
-            artifacts_by_run={500: make_artifacts()},
+            jobs_by_run={500: make_jobs(targets=run_targets)},
+            artifacts_by_run={500: make_artifacts(targets=run_targets)},
         )
-        selected = ra.resolve_commit_run(
-            client,
-            repo=REPO,
-            workflow=WORKFLOW,
-            commit=sha,
-            expected_targets=TARGETS,
-            expected_duckdb_release="v2.0.1",
-        )
+        selected = ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertEqual(selected.run_id, 500)
         self.assertEqual(selected.duckdb_release, "v2.0.1")
-        self.assertEqual(len(selected.artifact_ids), 6)
+        self.assertEqual(selected.targets, tuple(run_targets))
+        self.assertEqual(len(selected.artifact_ids), 2)
 
     def test_fails_when_no_main_push_run_exists(self) -> None:
         sha = "b" * 40
@@ -208,48 +224,23 @@ class ResolveCommitTests(unittest.TestCase):
             ],
         )
         with self.assertRaises(ra.ReleaseError) as ctx:
-            ra.resolve_commit_run(
-                client,
-                repo=REPO,
-                workflow=WORKFLOW,
-                commit=sha,
-                expected_targets=TARGETS,
-                expected_duckdb_release="v2.0.1",
-            )
+            ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertIn("No push run", str(ctx.exception))
         self.assertIn(sha, str(ctx.exception))
 
     def test_fails_when_main_run_is_still_running(self) -> None:
         sha = "c" * 40
-        client = FakeGitHubClient(
-            runs=[make_run(504, sha, status="in_progress", conclusion=None)],
-        )
+        client = FakeGitHubClient(runs=[make_run(504, sha, status="in_progress", conclusion=None)])
         with self.assertRaises(ra.ReleaseError) as ctx:
-            ra.resolve_commit_run(
-                client,
-                repo=REPO,
-                workflow=WORKFLOW,
-                commit=sha,
-                expected_targets=TARGETS,
-                expected_duckdb_release="v2.0.1",
-            )
+            ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertIn("still running", str(ctx.exception))
         self.assertIn("in_progress", str(ctx.exception))
 
     def test_fails_when_main_run_did_not_succeed(self) -> None:
         sha = "d" * 40
-        client = FakeGitHubClient(
-            runs=[make_run(505, sha, status="completed", conclusion="failure")],
-        )
+        client = FakeGitHubClient(runs=[make_run(505, sha, status="completed", conclusion="failure")])
         with self.assertRaises(ra.ReleaseError) as ctx:
-            ra.resolve_commit_run(
-                client,
-                repo=REPO,
-                workflow=WORKFLOW,
-                commit=sha,
-                expected_targets=TARGETS,
-                expected_duckdb_release="v2.0.1",
-            )
+            ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertIn("did not succeed", str(ctx.exception))
         self.assertIn("failure", str(ctx.exception))
 
@@ -260,14 +251,7 @@ class ResolveCommitTests(unittest.TestCase):
             artifacts_by_run={506: make_artifacts(expired_targets={"osx_arm64", "windows_arm64"})},
         )
         with self.assertRaises(ra.ReleaseError) as ctx:
-            ra.resolve_commit_run(
-                client,
-                repo=REPO,
-                workflow=WORKFLOW,
-                commit=sha,
-                expected_targets=TARGETS,
-                expected_duckdb_release="v2.0.1",
-            )
+            ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertIn("expired", str(ctx.exception))
         self.assertIn("osx_arm64, windows_arm64", str(ctx.exception))
 
@@ -279,14 +263,7 @@ class ResolveCommitTests(unittest.TestCase):
             artifacts_by_run={507: make_artifacts(targets=partial_targets)},
         )
         with self.assertRaises(ra.ReleaseError) as ctx:
-            ra.resolve_commit_run(
-                client,
-                repo=REPO,
-                workflow=WORKFLOW,
-                commit=sha,
-                expected_targets=TARGETS,
-                expected_duckdb_release="v2.0.1",
-            )
+            ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertIn("Missing extension artifacts", str(ctx.exception))
         self.assertIn("windows_arm64", str(ctx.exception))
 
@@ -297,60 +274,54 @@ class ResolveCommitTests(unittest.TestCase):
             artifacts_by_run={508: make_artifacts(duckdb_version="v2.0-cyanoptera")},
         )
         with self.assertRaises(ra.ReleaseError) as ctx:
-            ra.resolve_commit_run(
-                client,
-                repo=REPO,
-                workflow=WORKFLOW,
-                commit=sha,
-                expected_targets=TARGETS,
-                expected_duckdb_release="v2.0.1",
-            )
+            ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertIn("non-release DuckDB artifacts", str(ctx.exception))
 
-    def test_fails_on_duckdb_release_mismatch(self) -> None:
+    def test_fails_on_mixed_duckdb_versions(self) -> None:
         sha = "2" * 40
+        mixed = make_artifacts(duckdb_version="v2.0.1", targets=TARGETS[:-1]) + make_artifacts(
+            duckdb_version="v2.0.2",
+            targets=[TARGETS[-1]],
+            start_id=2000,
+        )
+        client = FakeGitHubClient(runs=[make_run(509, sha)], artifacts_by_run={509: mixed})
+        with self.assertRaises(ra.ReleaseError) as ctx:
+            ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
+        self.assertIn("mix DuckDB versions", str(ctx.exception))
+
+    def test_fails_when_run_has_no_build_target_jobs(self) -> None:
+        sha = "3" * 40
         client = FakeGitHubClient(
-            runs=[make_run(509, sha)],
-            artifacts_by_run={509: make_artifacts(duckdb_version="v2.0.0")},
+            runs=[make_run(510, sha)],
+            jobs_by_run={510: [{"name": "plan", "status": "completed", "conclusion": "success"}]},
+            artifacts_by_run={510: make_artifacts()},
         )
         with self.assertRaises(ra.ReleaseError) as ctx:
-            ra.resolve_commit_run(
-                client,
-                repo=REPO,
-                workflow=WORKFLOW,
-                commit=sha,
-                expected_targets=TARGETS,
-                expected_duckdb_release="v2.0.1",
-            )
-        self.assertIn("different DuckDB release", str(ctx.exception))
+            ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
+        self.assertIn("No build target jobs", str(ctx.exception))
 
 
 class NightlyTests(unittest.TestCase):
-    def test_selects_newest_green_push_ignoring_schedule_and_older_reruns(self) -> None:
-        c_head = "c" * 40
+    def test_selects_newest_green_push_ignoring_schedule_and_uses_its_targets(self) -> None:
         c_green = "b" * 40
         c_older = "a" * 40
+        subset = ["linux_amd64", "osx_arm64", "windows_amd64"]
         client = FakeGitHubClient(
-            commits=[c_head, c_green, c_older],
             runs=[
-                make_run(703, c_head, event="schedule", conclusion="success", created_at="2026-12-17T13:00:00Z"),
-                make_run(702, c_head, event="push", conclusion="failure", created_at="2026-12-17T12:30:00Z"),
-                make_run(701, c_older, event="push", conclusion="success", created_at="2026-12-17T12:20:00Z"),
-                make_run(700, c_green, event="push", conclusion="success", created_at="2026-12-17T12:00:00Z"),
+                make_run(703, "c" * 40, event="schedule", conclusion="success", created_at="2026-12-17T13:00:00Z"),
+                make_run(702, "c" * 40, event="push", conclusion="failure", created_at="2026-12-17T12:30:00Z"),
+                make_run(701, c_green, event="push", conclusion="success", created_at="2026-12-17T12:20:00Z"),
+                make_run(700, c_older, event="push", conclusion="success", created_at="2026-12-17T12:00:00Z"),
             ],
-            artifacts_by_run={700: make_artifacts()},
+            jobs_by_run={701: make_jobs(targets=subset)},
+            artifacts_by_run={701: make_artifacts(targets=subset)},
         )
-        should_publish, outputs = ra.resolve_nightly(
-            client,
-            repo=REPO,
-            workflow=WORKFLOW,
-            tag="nightly",
-            expected_targets=TARGETS,
-        )
+        should_publish, outputs = ra.resolve_nightly(client, repo=REPO, workflow=WORKFLOW, tag="nightly")
         self.assertTrue(should_publish)
         self.assertEqual(outputs["commit"], c_green)
-        self.assertEqual(outputs["run_id"], "700")
+        self.assertEqual(outputs["run_id"], "701")
         self.assertEqual(outputs["duckdb_release"], "v2.0.1")
+        self.assertEqual(outputs["targets"], " ".join(subset))
 
     def test_skips_when_nightly_commit_unchanged_without_fetching_artifacts(self) -> None:
         sha = "a" * 40
@@ -364,19 +335,12 @@ class NightlyTests(unittest.TestCase):
             ],
         }
         client = FakeGitHubClient(
-            commits=[sha],
             runs=[make_run(800, sha)],
             artifacts_by_run={800: make_artifacts(expired_targets=set(TARGETS))},
             releases_by_tag={"nightly": existing_release},
             tag_commits={"nightly": sha},
         )
-        should_publish, outputs = ra.resolve_nightly(
-            client,
-            repo=REPO,
-            workflow=WORKFLOW,
-            tag="nightly",
-            expected_targets=TARGETS,
-        )
+        should_publish, outputs = ra.resolve_nightly(client, repo=REPO, workflow=WORKFLOW, tag="nightly")
         self.assertFalse(should_publish)
         self.assertEqual(outputs["should_publish"], "false")
         self.assertEqual(outputs["commit"], sha)
@@ -389,28 +353,19 @@ class NightlyTests(unittest.TestCase):
             "draft": False,
             "prerelease": True,
             "body": f"Built at `{sha}`",
-            "assets": [
-                {"id": 1, "name": "opendal-v2.0-cyanoptera-extension-linux_amd64.duckdb_extension"},
-            ],
+            "assets": [{"id": 1, "name": "opendal-v2.0-cyanoptera-extension-linux_amd64.duckdb_extension"}],
         }
         client = FakeGitHubClient(
-            commits=[sha],
             runs=[make_run(801, sha)],
             artifacts_by_run={801: make_artifacts()},
             releases_by_tag={"nightly": bad_release},
             tag_commits={"nightly": sha},
         )
-        should_publish, outputs = ra.resolve_nightly(
-            client,
-            repo=REPO,
-            workflow=WORKFLOW,
-            tag="nightly",
-            expected_targets=TARGETS,
-        )
+        should_publish, outputs = ra.resolve_nightly(client, repo=REPO, workflow=WORKFLOW, tag="nightly")
         self.assertTrue(should_publish)
         self.assertEqual(outputs["run_id"], "801")
 
-    def test_publish_nightly_creates_new_and_updates_existing(self) -> None:
+    def test_publish_nightly_creates_new_and_updates_existing_with_tag_before_upload(self) -> None:
         sha1 = "1" * 40
         sha2 = "2" * 40
         with tempfile.TemporaryDirectory() as tmp:
@@ -449,6 +404,8 @@ class NightlyTests(unittest.TestCase):
                 duckdb_release="v2.0.2",
                 assets_dir=assets_v2,
             )
+            call_names = [name for name, _ in client.calls]
+            self.assertLess(call_names.index("upsert_tag_ref"), call_names.index("upload_release_assets"))
             deleted_asset_ids = [arg for name, arg in client.calls if name == "delete_release_asset"]
             self.assertEqual(len(deleted_asset_ids), 6)
             self.assertEqual(client.tag_commits["nightly"], sha2)
@@ -499,15 +456,6 @@ class FlattenTests(unittest.TestCase):
                     expected_targets=["linux_amd64", "osx_arm64"],
                 )
             self.assertIn("Missing downloaded artifact directories", str(ctx.exception))
-
-
-class TagRefPrefixTests(unittest.TestCase):
-    def test_handles_prefix_match_list_from_github_api(self) -> None:
-        class PrefixClient(ra.GitHubClient):
-            def api_json(self, path: str, **kwargs: Any) -> Any:
-                return [{"ref": "refs/tags/nightly/other", "object": {"type": "commit", "sha": "f" * 40}}]
-
-        self.assertIsNone(PrefixClient().get_tag_commit(REPO, "nightly"))
 
 
 if __name__ == "__main__":
