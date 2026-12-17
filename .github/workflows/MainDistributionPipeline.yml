@@ -738,7 +738,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix).include.*.duckdb_arch, ' ') }}
+          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix || '{"include":[]}').include.*.duckdb_arch, ' ') }}
         run: |
           # Drop stale results for targets whose latest attempt never started (e.g. not acquired).
           not_started=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
