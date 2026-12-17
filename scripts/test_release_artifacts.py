@@ -101,6 +101,7 @@ class FakeGitHubClient(ra.GitHubClient):
         releases_by_tag: dict[str, dict[str, Any]] | None = None,
         all_releases: list[dict[str, Any]] | None = None,
         tag_commits: dict[str, str] | None = None,
+        compare_results: dict[tuple[str, str], str] | None = None,
     ) -> None:
         self.runs = runs or []
         self.jobs_by_run = jobs_by_run or {}
@@ -108,6 +109,7 @@ class FakeGitHubClient(ra.GitHubClient):
         self.releases_by_tag = dict(releases_by_tag or {})
         self.all_releases = list(all_releases or [])
         self.tag_commits = dict(tag_commits or {})
+        self.compare_results = dict(compare_results or {})
         self.calls: list[tuple[str, Any]] = []
 
     def list_workflow_runs(
@@ -155,6 +157,10 @@ class FakeGitHubClient(ra.GitHubClient):
             if int(release["id"]) == release_id:
                 return list(release.get("assets", []))
         return []
+
+    def compare_commits(self, repo: str, base: str, head: str) -> str | None:
+        self.calls.append(("compare_commits", (base, head)))
+        return self.compare_results.get((base, head))
 
     def get_tag_commit(self, repo: str, tag: str) -> str | None:
         self.calls.append(("get_tag_commit", tag))
@@ -213,6 +219,30 @@ class ResolveCommitTests(unittest.TestCase):
         self.assertEqual(selected.duckdb_release, "v2.0.1")
         self.assertEqual(selected.targets, tuple(run_targets))
         self.assertEqual(len(selected.artifact_ids), 2)
+
+    def test_picks_highest_artifact_id_on_duplicate_target(self) -> None:
+        sha = "9" * 40
+        artifacts = [
+            {
+                "id": 2000,
+                "name": "opendal-v2.0.1-extension-linux_amd64",
+                "expired": False,
+                "created_at": "2026-12-17T12:00:00Z",
+            },
+            {
+                "id": 1500,
+                "name": "opendal-v2.0.1-extension-linux_amd64",
+                "expired": False,
+                "created_at": "2026-12-17T12:05:00Z",
+            },
+        ]
+        client = FakeGitHubClient(
+            runs=[make_run(511, sha)],
+            jobs_by_run={511: make_jobs(targets=["linux_amd64"])},
+            artifacts_by_run={511: artifacts},
+        )
+        selected = ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
+        self.assertEqual(selected.artifact_ids, (2000,))
 
     def test_fails_when_no_main_push_run_exists(self) -> None:
         sha = "b" * 40
@@ -300,6 +330,35 @@ class ResolveCommitTests(unittest.TestCase):
             ra.resolve_commit_run(client, repo=REPO, workflow=WORKFLOW, commit=sha)
         self.assertIn("No build target jobs", str(ctx.exception))
 
+    def test_previous_release_tag_skips_nightly_prerelease_and_drafts(self) -> None:
+        client = FakeGitHubClient(
+            all_releases=[
+                {"id": 4, "tag_name": "v0.3.0", "draft": True, "prerelease": False, "published_at": None},
+                {
+                    "id": 3,
+                    "tag_name": "nightly",
+                    "draft": False,
+                    "prerelease": True,
+                    "published_at": "2026-12-17T06:00:00Z",
+                },
+                {
+                    "id": 2,
+                    "tag_name": "v0.2.0",
+                    "draft": False,
+                    "prerelease": False,
+                    "published_at": "2026-11-23T00:00:00Z",
+                },
+                {
+                    "id": 1,
+                    "tag_name": "v0.1.0",
+                    "draft": False,
+                    "prerelease": False,
+                    "published_at": "2026-07-22T00:00:00Z",
+                },
+            ],
+        )
+        self.assertEqual(ra.find_previous_release_tag(client, repo=REPO, current_tag="v0.3.0"), "v0.2.0")
+
 
 class NightlyTests(unittest.TestCase):
     def test_selects_newest_green_push_ignoring_schedule_and_uses_its_targets(self) -> None:
@@ -346,7 +405,31 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(outputs["commit"], sha)
         self.assertNotIn(("list_run_artifacts", 800), client.calls)
 
-    def test_republishes_when_nightly_release_missing_asset_or_has_branch_asset(self) -> None:
+    def test_skips_when_candidate_commit_is_older_than_current_nightly(self) -> None:
+        older = "a" * 40
+        newer = "b" * 40
+        existing_release = {
+            "id": 42,
+            "draft": False,
+            "prerelease": True,
+            "body": f"Built and tested on `main` at `{newer[:10]}` (`{newer}`).",
+            "assets": [
+                {"id": i, "name": f"opendal-v2.0.1-extension-{t}.duckdb_extension"} for i, t in enumerate(TARGETS)
+            ],
+        }
+        client = FakeGitHubClient(
+            runs=[make_run(802, older)],
+            artifacts_by_run={802: make_artifacts()},
+            releases_by_tag={"nightly": existing_release},
+            tag_commits={"nightly": newer},
+            compare_results={(newer, older): "behind"},
+        )
+        should_publish, outputs = ra.resolve_nightly(client, repo=REPO, workflow=WORKFLOW, tag="nightly")
+        self.assertFalse(should_publish)
+        self.assertEqual(outputs["skip_reason"], "older")
+        self.assertEqual(outputs["commit"], newer)
+
+    def test_republishes_when_nightly_release_has_branch_asset(self) -> None:
         sha = "a" * 40
         bad_release = {
             "id": 42,
@@ -365,17 +448,34 @@ class NightlyTests(unittest.TestCase):
         self.assertTrue(should_publish)
         self.assertEqual(outputs["run_id"], "801")
 
-    def test_publish_nightly_creates_new_and_updates_existing_with_tag_before_upload(self) -> None:
+    def test_republishes_when_nightly_release_is_missing_target_asset(self) -> None:
+        sha = "a" * 40
+        partial_release = {
+            "id": 42,
+            "draft": False,
+            "prerelease": True,
+            "body": f"Built at `{sha}`",
+            "assets": [
+                {"id": i, "name": f"opendal-v2.0.1-extension-{t}.duckdb_extension"} for i, t in enumerate(TARGETS[:-1])
+            ],
+        }
+        client = FakeGitHubClient(
+            runs=[make_run(803, sha)],
+            artifacts_by_run={803: make_artifacts()},
+            releases_by_tag={"nightly": partial_release},
+            tag_commits={"nightly": sha},
+        )
+        should_publish, outputs = ra.resolve_nightly(client, repo=REPO, workflow=WORKFLOW, tag="nightly")
+        self.assertTrue(should_publish)
+        self.assertEqual(outputs["run_id"], "803")
+
+    def test_publish_nightly_creates_prerelease_and_deletes_stale_draft(self) -> None:
         sha1 = "1" * 40
-        sha2 = "2" * 40
         with tempfile.TemporaryDirectory() as tmp:
-            assets_v1 = pathlib.Path(tmp) / "v1"
-            assets_v2 = pathlib.Path(tmp) / "v2"
-            assets_v1.mkdir()
-            assets_v2.mkdir()
+            assets = pathlib.Path(tmp) / "v1"
+            assets.mkdir()
             for target in TARGETS:
-                (assets_v1 / f"opendal-v2.0.1-extension-{target}.duckdb_extension").write_bytes(f"v1-{target}".encode())
-                (assets_v2 / f"opendal-v2.0.2-extension-{target}.duckdb_extension").write_bytes(f"v2-{target}".encode())
+                (assets / f"opendal-v2.0.1-extension-{target}.duckdb_extension").write_bytes(f"v1-{target}".encode())
 
             client = FakeGitHubClient(
                 all_releases=[{"id": 77, "draft": True, "tag_name": "nightly"}],
@@ -388,13 +488,37 @@ class NightlyTests(unittest.TestCase):
                 commit=sha1,
                 run_url="https://github.com/chitralverma/duckdb-opendal/actions/runs/900",
                 duckdb_release="v2.0.1",
-                assets_dir=assets_v1,
+                assets_dir=assets,
             )
             self.assertIn(("delete_release", 77), client.calls)
             self.assertIn(("upsert_tag_ref", ("nightly", sha1)), client.calls)
             self.assertEqual(client.tag_commits["nightly"], sha1)
 
-            client.calls.clear()
+    def test_publish_nightly_updates_existing_moving_tag_before_upload(self) -> None:
+        sha1 = "1" * 40
+        sha2 = "2" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = pathlib.Path(tmp) / "v2"
+            assets.mkdir()
+            for target in TARGETS:
+                (assets / f"opendal-v2.0.2-extension-{target}.duckdb_extension").write_bytes(f"v2-{target}".encode())
+
+            client = FakeGitHubClient(
+                releases_by_tag={
+                    "nightly": {
+                        "id": 99,
+                        "tag_name": "nightly",
+                        "draft": False,
+                        "prerelease": True,
+                        "body": f"old {sha1}",
+                        "assets": [
+                            {"id": i + 1, "name": f"opendal-v2.0.1-extension-{t}.duckdb_extension"}
+                            for i, t in enumerate(TARGETS)
+                        ],
+                    }
+                },
+                tag_commits={"nightly": sha1},
+            )
             ra.publish_nightly(
                 client,
                 repo=REPO,
@@ -402,7 +526,7 @@ class NightlyTests(unittest.TestCase):
                 commit=sha2,
                 run_url="https://github.com/chitralverma/duckdb-opendal/actions/runs/901",
                 duckdb_release="v2.0.2",
-                assets_dir=assets_v2,
+                assets_dir=assets,
             )
             call_names = [name for name, _ in client.calls]
             self.assertLess(call_names.index("upsert_tag_ref"), call_names.index("upload_release_assets"))
@@ -442,7 +566,7 @@ class FlattenTests(unittest.TestCase):
             actual_hashes = {path.name: digest for path, digest in results}
             self.assertEqual(actual_hashes, expected_hashes)
 
-    def test_fails_on_missing_or_extra_directories(self) -> None:
+    def test_fails_on_missing_directories(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             raw = pathlib.Path(tmp) / "raw"
             dist = pathlib.Path(tmp) / "dist"
@@ -456,6 +580,22 @@ class FlattenTests(unittest.TestCase):
                     expected_targets=["linux_amd64", "osx_arm64"],
                 )
             self.assertIn("Missing downloaded artifact directories", str(ctx.exception))
+
+    def test_fails_on_extra_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = pathlib.Path(tmp) / "raw"
+            dist = pathlib.Path(tmp) / "dist"
+            for name in ("opendal-v2.0.1-extension-linux_amd64", "opendal-v2.0.1-extension-osx_arm64"):
+                (raw / name).mkdir(parents=True)
+                (raw / name / "opendal.duckdb_extension").write_bytes(b"ok")
+            with self.assertRaises(ra.ReleaseError) as ctx:
+                ra.flatten_artifacts(
+                    input_dir=raw,
+                    output_dir=dist,
+                    duckdb_release="v2.0.1",
+                    expected_targets=["linux_amd64"],
+                )
+            self.assertIn("Unexpected entries", str(ctx.exception))
 
 
 if __name__ == "__main__":

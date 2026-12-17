@@ -1,8 +1,9 @@
 # Changelog
 
-Release notes are **generated, not hand-written**: tagging `vX.Y.Z` runs the
-`create-release-draft` job, which builds the binaries and drafts a GitHub
-release whose notes come from the merged pull requests. Read them on the
+Release notes are **generated, not hand-written**: tagging `vX.Y.Z` runs
+[`create-release-draft`](MAINTAINING.md#the-create-release-draft-job), which
+drafts a GitHub release with the tested `main` binaries and notes from the
+merged pull requests. Read them on the
 [releases page](https://github.com/chitralverma/duckdb-opendal/releases).
 
 - **Unreleased changes:** [`v0.2.0...main`](https://github.com/chitralverma/duckdb-opendal/compare/v0.2.0...main).

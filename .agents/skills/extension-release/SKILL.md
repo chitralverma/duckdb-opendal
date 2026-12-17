@@ -1,6 +1,6 @@
 ---
 name: extension-release
-description: Cut a duckdb-opendal release — bump the extension version, update the compatibility matrix, wait for the green main run, tag it (promotes main binaries to a draft release), then open the DuckDB community-extensions PR with the tag. Use when the user asks to release, cut a version, tag a release, publish the extension, or update the community registry ref.
+description: Cut a duckdb-opendal release — bump the extension version, update the compatibility matrix, wait for the passing main push run, tag it (promotes main binaries to a draft release), then open the DuckDB community-extensions PR with the tag. Use when the user asks to release, cut a version, tag a release, publish the extension, or update the community registry ref.
 ---
 
 # Release duckdb-opendal
@@ -32,7 +32,7 @@ DuckDB / OpenDAL upgrades for this release are already merged.
    (extension, DuckDB, OpenDAL `rev`, services).
 4. **Commit** (e.g. `release: vX.Y.Z`) and **push `main`** as the tip of `main`.
    Record the commit SHA — this is the release commit that everything must point
-   to. Wait until its `push` run on `main` succeeds before tagging:
+   to. Wait until its `main` `push` run succeeds before tagging:
    ```sh
    gh run list --workflow MainDistributionPipeline.yml --event push --branch main --commit <release-sha>
    gh run watch <run-id> --exit-status

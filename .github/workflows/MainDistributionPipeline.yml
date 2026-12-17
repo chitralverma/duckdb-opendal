@@ -30,7 +30,7 @@ env:
 
 jobs:
   plan:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !startsWith(github.ref, 'refs/tags/')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
     outputs:
       # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
@@ -598,10 +598,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
         run: |
           python3 scripts/release_artifacts.py resolve-commit \
             --repo "$GH_REPO" \
             --commit "$COMMIT" \
+            --tag "$TAG" \
             --github-output "$GITHUB_OUTPUT"
       - name: Download artifacts from main run
         uses: actions/download-artifact@v8
@@ -628,6 +630,7 @@ jobs:
           name: duckdb-opendal ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
+          previous_tag: ${{ steps.resolve.outputs.previous_tag }}
           files: |
             dist/*
         env:
@@ -637,6 +640,9 @@ jobs:
     name: Update nightly pre-release
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    concurrency:
+      group: publish-nightly
+      cancel-in-progress: false
     permissions:
       contents: write
       actions: read

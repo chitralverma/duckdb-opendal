@@ -20,6 +20,7 @@ DEFAULT_WORKFLOW = "MainDistributionPipeline.yml"
 DEFAULT_BRANCH = "main"
 DEFAULT_NIGHTLY_TAG = "nightly"
 TARGET_JOB_RE = re.compile(r"^(?:linux|osx|windows|wasm)_[a-z0-9_]+$")
+RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+(?:[-+].+)?$")
 EXTENSION_ARTIFACT_RE = re.compile(r"^opendal-(v\d+\.\d+\.\d+)-extension-([a-z0-9_]+)$")
 ANY_EXTENSION_ARTIFACT_RE = re.compile(r"^opendal-(.+)-extension-([a-z0-9_]+)$")
 EXTENSION_ASSET_RE = re.compile(r"^opendal-(v\d+\.\d+\.\d+)-extension-([a-z0-9_]+)\.duckdb_extension$")
@@ -144,6 +145,13 @@ class GitHubClient:
 
     def list_release_assets(self, repo: str, release_id: int) -> list[dict[str, Any]]:
         return self.api_paginated_list(f"repos/{repo}/releases/{release_id}/assets")
+
+    def compare_commits(self, repo: str, base: str, head: str) -> str | None:
+        data = self.api_json(f"repos/{repo}/compare/{base}...{head}", allow_not_found=True)
+        if not isinstance(data, dict):
+            return None
+        status = data.get("status")
+        return str(status) if status is not None else None
 
     def get_tag_commit(self, repo: str, tag: str) -> str | None:
         ref = self.api_json(f"repos/{repo}/git/ref/tags/{tag}", allow_not_found=True)
@@ -354,9 +362,10 @@ def validate_run_artifacts(
 
     chosen: list[tuple[str, str, int, str]] = []
     for target in sorted(expected_set):
+        # Match `actions/download-artifact` (`latest: true`), which keeps the highest artifact ID per name.
         candidates = sorted(
             active_by_target[target],
-            key=lambda item: (str(item[1].get("created_at", "")), int(item[1].get("id", 0))),
+            key=lambda item: int(item[1].get("id", 0)),
             reverse=True,
         )
         duckdb_ver, artifact = candidates[0]
@@ -482,6 +491,24 @@ def is_nightly_up_to_date(
     return len(duckdb_versions) == 1 and found_targets == set(expected_targets)
 
 
+def find_previous_release_tag(client: GitHubClient, *, repo: str, current_tag: str | None = None) -> str:
+    candidates = [
+        release
+        for release in client.list_releases(repo)
+        if not release.get("draft")
+        and not release.get("prerelease")
+        and RELEASE_TAG_RE.fullmatch(str(release.get("tag_name", "")))
+        and str(release.get("tag_name", "")) != current_tag
+    ]
+    if not candidates:
+        return ""
+    newest = max(
+        candidates,
+        key=lambda item: (str(item.get("published_at") or item.get("created_at") or ""), int(item.get("id", 0))),
+    )
+    return str(newest["tag_name"])
+
+
 def resolve_nightly(
     client: GitHubClient,
     *,
@@ -506,6 +533,22 @@ def resolve_nightly(
             "commit": commit,
             "run_id": str(run_id),
             "run_url": run_url,
+            "skip_reason": "unchanged",
+        }
+    if (
+        release is not None
+        and release.get("draft") is False
+        and release.get("prerelease") is True
+        and tag_commit is not None
+        and tag_commit != commit
+        and client.compare_commits(repo, tag_commit, commit) == "behind"
+    ):
+        return False, {
+            "should_publish": "false",
+            "commit": tag_commit,
+            "run_id": str(run_id),
+            "run_url": run_url,
+            "skip_reason": "older",
         }
 
     artifacts = client.list_run_artifacts(repo, run_id)
@@ -690,6 +733,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     commit_parser.add_argument("--workflow", default=DEFAULT_WORKFLOW)
     commit_parser.add_argument("--branch", default=DEFAULT_BRANCH)
     commit_parser.add_argument("--commit", required=True)
+    commit_parser.add_argument("--tag")
     commit_parser.add_argument("--github-output", type=pathlib.Path)
 
     nightly_parser = subparsers.add_parser("resolve-nightly", help="Find the newest green main run for nightly.")
@@ -728,6 +772,7 @@ def main(argv: list[str] | None = None) -> int:
                 branch=args.branch,
                 commit=args.commit,
             )
+            previous_tag = find_previous_release_tag(client, repo=args.repo, current_tag=args.tag)
             outputs = {
                 "run_id": str(selected.run_id),
                 "run_url": selected.html_url,
@@ -735,11 +780,13 @@ def main(argv: list[str] | None = None) -> int:
                 "duckdb_release": selected.duckdb_release,
                 "targets": " ".join(selected.targets),
                 "artifact_ids": ",".join(str(artifact_id) for artifact_id in selected.artifact_ids),
+                "previous_tag": previous_tag,
             }
             write_github_outputs(args.github_output, outputs)
             print(
                 f"Resolved main push run {selected.run_id} ({selected.html_url}) for {selected.commit} "
-                f"(DuckDB {selected.duckdb_release}, {len(selected.artifact_ids)} artifacts)."
+                f"(DuckDB {selected.duckdb_release}, {len(selected.artifact_ids)} artifacts, "
+                f"previous release: {previous_tag or 'none'})."
             )
             return 0
 
@@ -753,10 +800,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             write_github_outputs(args.github_output, outputs)
             if not should_publish:
-                print(
-                    f"Nightly pre-release '{args.tag}' is already at {outputs['commit']} "
-                    f"(main push run {outputs['run_id']}); nothing to publish."
-                )
+                if outputs.get("skip_reason") == "older":
+                    print(
+                        f"Newest green main push run {outputs['run_id']} is older than nightly pre-release "
+                        f"'{args.tag}' at {outputs['commit']}; nothing to publish."
+                    )
+                else:
+                    print(
+                        f"Nightly pre-release '{args.tag}' is already at {outputs['commit']} "
+                        f"(main push run {outputs['run_id']}); nothing to publish."
+                    )
             else:
                 print(
                     f"Nightly pre-release '{args.tag}' will update to {outputs['commit']} "
