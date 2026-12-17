@@ -1,5 +1,5 @@
 # Miniflare (local Cloudflare R2) for the r2:// test tier. See server.mjs.
-FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
 
 WORKDIR /app
 COPY package.json package-lock.json ./
