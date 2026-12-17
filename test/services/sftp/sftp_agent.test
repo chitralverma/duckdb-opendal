@@ -1,0 +1,24 @@
+# name: test/services/sftp/sftp_agent.test
+# description: sftp:// login with the keys of an SSH agent
+# group: [sftp]
+
+# Needs the SSH agent of `client.sh`. The extension supports no SSH agent on Windows.
+
+require opendal
+
+require notwindows
+
+require-env OPENDAL_SFTP_AUTHORITY
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+# Without `password` and `key`, the keys in the SSH agent log in.
+statement ok
+CREATE SECRET sftp_agent (
+    TYPE sftp, SCOPE 'sftp://{OPENDAL_SFTP_AUTHORITY}/agent',
+    config MAP{'user': '{OPENDAL_SFTP_USER}', 'root': '{OPENDAL_SFTP_ROOT}', 'known_hosts_strategy': 'accept'}
+);
+
+statement ok
+SELECT * FROM opendal_ls('sftp://{OPENDAL_SFTP_AUTHORITY}/agent/');

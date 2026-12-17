@@ -23,6 +23,5 @@ dev = [
 package = false
 
 [tool.ruff]
-# Match the width the Python test helpers are written at; without this, ruff's
-# 88-column default rewraps them on every `ruff format` run.
-line-length = 110
+# Match the width of `black` in `duckdb/scripts/format.py` (CI Format Check).
+line-length = 120

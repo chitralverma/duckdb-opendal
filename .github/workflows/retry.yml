@@ -19,7 +19,8 @@ jobs:
       checks: read
       pull-requests: read
     steps:
-      - env:
+      - shell: bash
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
@@ -28,20 +29,34 @@ jobs:
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           NOT_ACQUIRED: The job was not acquired by Runner
+          PARTNER_ENDED: 'The tier backend job .* ended|The target job .* ended|failed \(no tier backend\)'
         run: |
-          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate \
-            --jq '.jobs[] | select(.conclusion == "cancelled" or (.conclusion == "failure" and .name != "result")) | .id')
-          if [ -z "$jobs" ]; then
+          # A target job and its tier backend fail together; retry if every failed unit lacked a runner.
+          units=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[]' \
+            | jq -sr '[.[] | select(.name != "result" and (.conclusion | IN("success", "skipped", "neutral") | not))]
+              | group_by(.name | sub(" tier backend$"; ""))
+              | .[] | [(.[0].name | sub(" tier backend$"; "")), (.[].id | tostring)] | @tsv')
+          if [ -z "$units" ]; then
             echo "No job of attempt $RUN_ATTEMPT failed."
             exit 0
           fi
-          for job in $jobs; do
-            messages=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
-            if ! grep -qF "$NOT_ACQUIRED" <<<"$messages"; then
-              echo "Job $job did not fail for lack of a runner."
+          while IFS=$'\t' read -r -a cols; do
+            unit=${cols[0]}
+            not_acquired=false
+            for job in "${cols[@]:1}"; do
+              messages=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
+              if grep -qF "$NOT_ACQUIRED" <<<"$messages"; then
+                not_acquired=true
+              elif ! grep -qE "$PARTNER_ENDED" <<<"$messages"; then
+                echo "Job $unit ($job) did not fail for lack of a runner."
+                exit 0
+              fi
+            done
+            if [ "$not_acquired" != true ]; then
+              echo "Job $unit did not fail for lack of a runner."
               exit 0
             fi
-          done
+          done <<<"$units"
 
           sleep $((60 << (RUN_ATTEMPT - 1)))
           if [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.run_attempt')" != "$RUN_ATTEMPT" ]; then

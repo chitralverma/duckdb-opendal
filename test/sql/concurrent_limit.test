@@ -11,7 +11,38 @@ require-env OPENDAL_BASE
 # Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
 
-# Set this before the data is written. The memory service keeps separate data for each configuration.
+statement ok
+SET preserve_insertion_order = false;
+
+statement ok
+SET enable_external_file_cache = false;
+
+# Seed the listing tree in parallel on external services. The memory service keeps
+# separate data for each configuration, so keep its final configuration.
+statement ok
+SET GLOBAL opendal_io_config = CASE WHEN '{OPENDAL_SERVICE}' = 'memory'
+    THEN MAP{'concurrent_limit': '1', 'read.concurrent': '4', 'read.chunk_size': '64 KiB'}
+    ELSE MAP{} END;
+
+statement ok
+SET threads = 16;
+
+# A temp table scans across row groups in parallel (35 row groups = 2100 chunks).
+# 2100 flat files exceed one scan chunk (2048 rows) and one 1000-key glob probe page.
+statement ok
+CREATE TEMP TABLE seed_listed AS SELECT 1::TINYINT AS x FROM range(2100 * 2048);
+
+statement ok
+COPY seed_listed
+TO '{OPENDAL_BASE}/concurrent_limit/listed/flat' (FORMAT csv, HEADER false, PER_THREAD_OUTPUT, FILE_SIZE_BYTES 1, OVERWRITE_OR_IGNORE);
+
+statement ok
+DROP TABLE seed_listed;
+
+statement ok
+COPY (SELECT range AS id FROM range(20))
+TO '{OPENDAL_BASE}/concurrent_limit/listed' (FORMAT csv, PARTITION_BY (id), WRITE_PARTITION_COLUMNS, OVERWRITE_OR_IGNORE);
+
 statement ok
 SET GLOBAL opendal_io_config = MAP{'concurrent_limit': '1', 'read.concurrent': '4', 'read.chunk_size': '64 KiB'};
 
@@ -19,12 +50,6 @@ SET GLOBAL opendal_io_config = MAP{'concurrent_limit': '1', 'read.concurrent': '
 # while the source file is still open for read.
 statement ok
 SET threads = 1;
-
-statement ok
-SET preserve_insertion_order = false;
-
-statement ok
-SET enable_external_file_cache = false;
 
 statement ok
 COPY (SELECT range AS id FROM range(300000))
@@ -41,27 +66,24 @@ FROM '{OPENDAL_BASE}/concurrent_limit/ids.parquet' POSITIONAL JOIN '{OPENDAL_BAS
 ----
 300000
 
-# On services that list the partition directories, this gives more entries
-# than one scan chunk (2048 rows). The output file is open while the listing runs.
-statement ok
-COPY (SELECT range AS id FROM range(1100))
-TO '{OPENDAL_BASE}/concurrent_limit/listed' (FORMAT csv, PARTITION_BY (id), WRITE_PARTITION_COLUMNS, OVERWRITE_OR_IGNORE);
-
+# The listing returns more entries than one scan chunk (2048 rows), so the output
+# file is open while the listing runs.
 statement ok
 COPY (FROM opendal_ls('{OPENDAL_BASE}/concurrent_limit/listed/', recursive := true))
 TO '{OPENDAL_BASE}/concurrent_limit/listing.csv';
 
-query I
-SELECT (SELECT count(*) FROM read_csv('{OPENDAL_BASE}/concurrent_limit/listing.csv'))
-    = (SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/concurrent_limit/listed/', recursive := true));
+query II
+SELECT count(*) > 2048,
+       count(*) = (SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/concurrent_limit/listed/', recursive := true))
+FROM read_csv('{OPENDAL_BASE}/concurrent_limit/listing.csv');
 ----
-true
+true	true
 
 # On object stores, a glob lists several directories at the same time.
 query I
 SELECT count(*) FROM glob('{OPENDAL_BASE}/concurrent_limit/listed/id=1*/*.csv');
 ----
-211
+11
 
 statement ok
 RESET opendal_io_config;

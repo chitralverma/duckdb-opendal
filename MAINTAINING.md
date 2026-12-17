@@ -134,6 +134,32 @@ for the full checklist. Summary:
 
 ---
 
+## The CI tailnet
+
+The target jobs reach their [tier backends](CONTRIBUTING.md#service-tiers)
+over a Tailscale network (the tailnet). The jobs log in with workload identity
+federation, so the repository stores no long-lived key. Each job joins as an
+ephemeral node with the tag `tag:ci` and logs out when it ends. Set up the
+tailnet once:
+
+1. Use a tailnet in which `tag:ci` nodes reach nothing else. Add this to its
+   policy file:
+
+   ```json
+   "tagOwners": { "tag:ci": ["autogroup:admin"] },
+   "grants": [ { "src": ["tag:ci"], "dst": ["tag:ci"], "ip": ["*"] } ]
+   ```
+
+2. Add a trust credential (admin console, Settings, Trust credentials, OpenID
+   Connect) with the GitHub issuer, the subject
+   `repo:chitralverma/duckdb-opendal:*`, the scope Auth Keys (write) and the tag
+   `tag:ci`. The subject matches every event of the repository. Fork PRs get no
+   token.
+3. Add the repository secrets `TS_OAUTH_CLIENT_ID` (the client ID of the
+   credential) and `TS_AUDIENCE` (its audience).
+
+Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#service-tiers).
+
 ## The `create-release-draft` job
 
 Defined in `.github/workflows/MainDistributionPipeline.yml`, triggered on tags.
