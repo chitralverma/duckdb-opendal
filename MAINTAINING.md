@@ -165,11 +165,10 @@ Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#s
 ## The `create-release-draft` job
 
 Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered on tag
-pushes except `nightly`. A tag run runs no build. `scripts/release_artifacts.py`
-finds the passing `main` `push` run for the tagged commit, downloads its
-`opendal-*-extension-*` artifacts unchanged, flattens them, and creates a
-**draft** GitHub release with auto-generated notes compared against the previous
-published `v*` release.
+pushes except `nightly`. A tag run runs no build. It finds the passing `main`
+`push` run for the tagged commit, downloads its `opendal-*-extension-*`
+artifacts unchanged, flattens them, and creates a **draft** GitHub release with
+auto-generated notes compared against the previous published release.
 
 The job fails closed when:
 
@@ -185,8 +184,9 @@ To recover:
 
 GitHub release assets ship the `main` `push` run binaries unchanged, so
 `opendal_version()` and `duckdb_extensions().extension_version` report the
-10-character commit hash. Community registry binaries build from source after
-the tag exists and report the tag (`vX.Y.Z`).
+10-character commit hash (unless the `main` `push` run ran after the tag
+existed). Community registry binaries build from source after the tag exists and
+report the tag (`vX.Y.Z`).
 
 Notes are generated from the merged pull requests, so PR titles are the
 changelog — see `CHANGELOG.md`.
@@ -199,14 +199,13 @@ older DuckDB versions, loaded with `allow_unsigned_extensions`).
 ## The `publish-nightly` job
 
 Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered by the
-daily `schedule`, independent of the scheduled DuckDB branch-head build.
-`scripts/release_artifacts.py` finds the newest passing `main` `push` run,
-checks whether the `nightly` pre-release and `nightly` tag already match that
-commit and its targets (or point to a newer commit), and does nothing when
-unchanged.
+daily `schedule`, independent of the scheduled DuckDB branch-head build. It
+finds the newest passing `main` `push` run, checks whether the `nightly`
+pre-release and `nightly` tag already point to that commit, and does nothing
+when unchanged.
 
-When a newer passing `main` `push` run exists, it downloads that run's artifacts
-and moves the `nightly` pre-release to that commit. It never uses artifacts of a
+When that commit changes, it downloads that `main` `push` run's artifacts and
+recreates the `nightly` pre-release at that commit. It never uses artifacts of a
 `schedule` run (those build against the DuckDB branch head and do not load in
 the pinned DuckDB release). The `nightly` tag never starts a tag release run:
 `on.push.tags` excludes `nightly` and the job runs with `GITHUB_TOKEN`.

@@ -158,16 +158,6 @@ jobs:
           path: *rust-checks-cache
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  script-tests:
-    name: Script tests
-    needs: plan
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts
-      - run: python3 -m unittest discover -s scripts -v
-
   rust-tests:
     name: Rust tests
     needs: [plan, cpp-checks, rust-checks]
@@ -281,15 +271,6 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
-
-      # Keep CI builds independent of tags pushed later, so reruns embed the same commit hash.
-      - name: Checkout / Drop extension tags on HEAD
-        shell: bash
-        run: |
-          while IFS= read -r tag; do
-            tag=${tag%$'\r'}
-            [ -n "$tag" ] && git tag -d "$tag"
-          done < <(git tag --points-at HEAD)
 
       - name: Checkout / Extension CI tools
         uses: actions/checkout@v7
@@ -598,40 +579,83 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts
       - id: resolve
-        name: Resolve main build for tagged commit
+        name: Resolve main push run
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
-          TAG: ${{ github.ref_name }}
         run: |
-          python3 scripts/release_artifacts.py resolve-commit \
-            --repo "$GH_REPO" \
-            --commit "$COMMIT" \
-            --tag "$TAG" \
-            --github-output "$GITHUB_OUTPUT"
+          run=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --commit "$COMMIT" \
+            --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty')
+          if [ -z "$run" ]; then
+            echo "::error::No push run of MainDistributionPipeline.yml on main exists for commit $COMMIT."
+            exit 1
+          fi
+          run_id=$(jq -r '.databaseId' <<<"$run")
+          status=$(jq -r '.status' <<<"$run")
+          conclusion=$(jq -r '.conclusion' <<<"$run")
+          url=$(jq -r '.url' <<<"$run")
+          if [ "$status" != completed ]; then
+            echo "::error::Main push run $run_id ($url) for commit $COMMIT is still running ($status)."
+            exit 1
+          fi
+          if [ "$conclusion" != success ]; then
+            echo "::error::Main push run $run_id ($url) for commit $COMMIT did not succeed ($conclusion)."
+            exit 1
+          fi
+          previous_tag=$(gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')
+          {
+            echo "run_id=$run_id"
+            echo "previous_tag=$previous_tag"
+          } >> "$GITHUB_OUTPUT"
+      - name: Verify main run artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ steps.resolve.outputs.run_id }}
+        run: &verify-artifacts |
+          artifacts=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" --paginate \
+            --jq '.artifacts[] | select(.name | test("^opendal-v[0-9]+\\.[0-9]+\\.[0-9]+-extension-"))')
+          expired=$(jq -rs '[.[] | select(.expired) | .name] | unique | join(", ")' <<<"$artifacts")
+          if [ -n "$expired" ]; then
+            echo "::error::Artifacts of main push run $RUN_ID expired: $expired."
+            exit 1
+          fi
+          targets=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
+            --jq '.jobs[] | select(.name | test("^(linux|osx|windows|wasm)_[a-z0-9_]+$")) | .name')
+          present=$(jq -rs '[.[] | select(.expired | not) | .name | sub("^opendal-v[0-9]+\\.[0-9]+\\.[0-9]+-extension-"; "")] | unique' <<<"$artifacts")
+          missing=$(jq -rRn --argjson present "$present" '[inputs | select(length > 0 and (. as $t | $present | index($t) | not))] | join(", ")' <<<"$targets")
+          if [ -z "$targets" ] || [ -n "$missing" ]; then
+            echo "::error::Missing extension artifacts in main push run $RUN_ID for targets: ${missing:-all}."
+            exit 1
+          fi
       - name: Download artifacts from main run
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.resolve.outputs.run_id }}
-          artifact-ids: ${{ steps.resolve.outputs.artifact_ids }}
+          pattern: 'opendal-*-extension-*'
           path: raw-dist
-      - name: Prepare assets
-        env:
-          TARGETS: ${{ steps.resolve.outputs.targets }}
-          DUCKDB_RELEASE: ${{ steps.resolve.outputs.duckdb_release }}
-        run: |
-          # shellcheck disable=SC2086
-          python3 scripts/release_artifacts.py flatten \
-            --input-dir raw-dist \
-            --output-dir dist \
-            --duckdb-release "$DUCKDB_RELEASE" \
-            --targets $TARGETS
+      - name: Rename and flatten artifacts
+        run: &flatten-artifacts |
+          shopt -s nullglob
+          mkdir -p dist
+          for dir in raw-dist/*/; do
+            dir_name=$(basename "$dir")
+            files=("$dir"*.duckdb_extension)
+            if [ "${#files[@]}" -ne 1 ] || [ ! -s "${files[0]}" ]; then
+              echo "::error::Expected one non-empty .duckdb_extension file in $dir_name."
+              exit 1
+            fi
+            mv "${files[0]}" "dist/${dir_name}.duckdb_extension"
+          done
+          assets=(dist/*.duckdb_extension)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error::No extension artifacts were downloaded."
+            exit 1
+          fi
+          sha256sum "${assets[@]}"
       - name: Create draft release and upload assets
         uses: softprops/action-gh-release@v3
         with:
@@ -649,65 +673,79 @@ jobs:
     name: Update nightly pre-release
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    concurrency:
-      group: publish-nightly
-      cancel-in-progress: false
+    concurrency: {group: publish-nightly, cancel-in-progress: false}
     permissions:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts
       - id: resolve
-        name: Resolve newest green main run
+        name: Resolve newest green main push run
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          python3 scripts/release_artifacts.py resolve-nightly \
-            --repo "$GH_REPO" \
-            --github-output "$GITHUB_OUTPUT"
+          run=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --status success \
+            --limit 1 --json databaseId,headSha,url --jq '.[0] // empty')
+          if [ -z "$run" ]; then
+            echo "::error::No successful push run of MainDistributionPipeline.yml on main exists."
+            exit 1
+          fi
+          run_id=$(jq -r '.databaseId' <<<"$run")
+          commit=$(jq -r '.headSha' <<<"$run")
+          url=$(jq -r '.url' <<<"$run")
+          current=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq '.object.sha' 2>/dev/null || true)
+          if [ "$current" = "$commit" ] && gh release view nightly >/dev/null 2>&1; then
+            echo "Nightly pre-release is already at $commit (main push run $run_id); nothing to publish."
+            exit 0
+          fi
+          {
+            echo "run_id=$run_id"
+            echo "commit=$commit"
+            echo "url=$url"
+            echo "should_publish=true"
+          } >> "$GITHUB_OUTPUT"
+      - name: Verify main run artifacts
+        if: steps.resolve.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ steps.resolve.outputs.run_id }}
+        run: *verify-artifacts
       - name: Download artifacts from main run
         if: steps.resolve.outputs.should_publish == 'true'
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.resolve.outputs.run_id }}
-          artifact-ids: ${{ steps.resolve.outputs.artifact_ids }}
+          pattern: 'opendal-*-extension-*'
           path: raw-dist
-      - name: Prepare assets
+      - name: Rename and flatten artifacts
         if: steps.resolve.outputs.should_publish == 'true'
-        env:
-          TARGETS: ${{ steps.resolve.outputs.targets }}
-          DUCKDB_RELEASE: ${{ steps.resolve.outputs.duckdb_release }}
-        run: |
-          # shellcheck disable=SC2086
-          python3 scripts/release_artifacts.py flatten \
-            --input-dir raw-dist \
-            --output-dir dist \
-            --duckdb-release "$DUCKDB_RELEASE" \
-            --targets $TARGETS
+        run: *flatten-artifacts
       - name: Publish nightly pre-release
         if: steps.resolve.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ steps.resolve.outputs.commit }}
-          RUN_URL: ${{ steps.resolve.outputs.run_url }}
-          DUCKDB_RELEASE: ${{ steps.resolve.outputs.duckdb_release }}
+          RUN_URL: ${{ steps.resolve.outputs.url }}
         run: |
-          python3 scripts/release_artifacts.py publish-nightly \
-            --repo "$GH_REPO" \
-            --commit "$COMMIT" \
-            --run-url "$RUN_URL" \
-            --duckdb-release "$DUCKDB_RELEASE" \
-            --assets-dir dist
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release delete nightly --cleanup-tag --yes
+          elif gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"
+          fi
+          gh release create nightly dist/*.duckdb_extension \
+            --prerelease \
+            --latest=false \
+            --target "$COMMIT" \
+            --title "duckdb-opendal nightly" \
+            --notes "Built and tested on \`main\` at \`${COMMIT:0:10}\` (\`$COMMIT\`). Source run: $RUN_URL"
 
   # A skipped job passes a required check.
   result:
     if: always()
-    needs: [plan, cpp-checks, rust-checks, script-tests, rust-tests, build, tier-backend, create-release-draft, publish-nightly]
+    needs: [plan, cpp-checks, rust-checks, rust-tests, build, tier-backend, create-release-draft, publish-nightly]
     runs-on: ubuntu-latest
     permissions:
       contents: read
