@@ -30,7 +30,7 @@ env:
 
 jobs:
   plan:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
@@ -592,7 +592,8 @@ jobs:
   # registry builds from source and does not use these. See MAINTAINING.md.
   create-release-draft:
     name: Create draft release from main build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: publish-nightly
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (always() && github.event_name == 'workflow_dispatch' && needs.publish-nightly.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -606,8 +607,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          COMMIT: ${{ github.sha }}
-          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.event_name == 'workflow_dispatch' && 'dcbe79afcddbe1aa70cec7491794f3a6c149dfce' || github.sha }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && 'v0.0.0-proof-121' || github.ref_name }}
         run: |
           python3 scripts/release_artifacts.py resolve-commit \
             --repo "$GH_REPO" \
@@ -636,8 +637,9 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          name: duckdb-opendal ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
+          name: duckdb-opendal ${{ github.event_name == 'workflow_dispatch' && 'v0.0.0-proof-121' || github.ref_name }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && 'v0.0.0-proof-121' || github.ref_name }}
+          target_commitish: ${{ github.event_name == 'workflow_dispatch' && 'dcbe79afcddbe1aa70cec7491794f3a6c149dfce' || '' }}
           generate_release_notes: true
           previous_tag: ${{ steps.resolve.outputs.previous_tag }}
           files: |
@@ -647,7 +649,7 @@ jobs:
 
   publish-nightly:
     name: Update nightly pre-release
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     concurrency:
       group: publish-nightly
