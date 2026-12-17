@@ -53,9 +53,8 @@ Without a prebuilt DuckDB library for that commit, they compile DuckDB. No other
 run cancels it, and `retry.yml` reruns jobs without a runner (see
 [CI](CONTRIBUTING.md#ci)). A target failure that `main` `push` runs do not show
 comes from the branch head: fix it before the next patch tag ships. In parallel,
-[`publish-nightly`](#the-publish-nightly-job) updates the `nightly` pre-release
-from the newest passing `main` `push` run; a failure in `publish-nightly` also
-fails `result`.
+[`publish-nightly`](#the-publish-nightly-job) runs; a failure in
+`publish-nightly` also fails `result`.
 
 > **Reproducibility:** the `duckdb` submodule names one DuckDB commit, so a
 > re-run builds with the same DuckDB. `extension-ci-tools` is a branch ref, so a
@@ -164,11 +163,12 @@ Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#s
 
 ## The `create-release-draft` job
 
-Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered on tag
-pushes except `nightly`. A tag run runs no build. It finds the passing `main`
-`push` run for the tagged commit, downloads its `opendal-*-extension-*`
-artifacts unchanged, flattens them, and creates a **draft** GitHub release with
-auto-generated notes compared against the previous published release.
+Defined in `.github/workflows/MainDistributionPipeline.yml`. It runs on tags
+except `nightly` (on push or manual dispatch) and runs no build. It finds the
+passing `main` `push` run for the tagged commit, downloads its
+`opendal-*-extension-*` artifacts unchanged, flattens them, and creates a
+**draft** GitHub release with auto-generated notes compared against the previous
+published release.
 
 The job fails closed when:
 
@@ -179,14 +179,12 @@ The job fails closed when:
 To recover:
 
 - If the `main` `push` run is still running or failed, wait for it or rerun it. Then rerun the failed tag job (`gh run rerun <run-id> --failed`).
-- If no `main` `push` run exists for the commit, push a new commit as the tip of `main`. Wait for its `main` `push` run to succeed, then tag that commit. GitHub starts a `main` `push` run only for the tip commit of a push to `main`.
-- If artifacts expired, push a new commit as the tip of `main` to produce fresh artifacts.
+- If no `main` `push` run exists for the commit or artifacts expired, push a new commit as the tip of `main` and wait for its `main` `push` run to succeed. Move the tag with `git tag -f -a vX.Y.Z <new-sha> -m "vX.Y.Z"` and `git push --force origin vX.Y.Z`. Use `<new-sha>` as `description.yml:ref`.
 
 GitHub release assets ship the `main` `push` run binaries unchanged, so
 `opendal_version()` and `duckdb_extensions().extension_version` report the
-10-character commit hash (unless the `main` `push` run ran after the tag
-existed). Community registry binaries build from source after the tag exists and
-report the tag (`vX.Y.Z`).
+10-character commit hash. Community registry binaries build from source after
+the tag exists and report the tag (`vX.Y.Z`).
 
 Notes are generated from the merged pull requests, so PR titles are the
 changelog — see `CHANGELOG.md`.

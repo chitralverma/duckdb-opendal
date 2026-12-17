@@ -30,7 +30,7 @@ env:
 
 jobs:
   plan:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     outputs:
       # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
@@ -271,6 +271,15 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
+
+      # Keep CI builds independent of tags pushed later, so reruns embed the same commit hash.
+      - name: Checkout / Drop extension tags on HEAD
+        shell: bash
+        run: |
+          while IFS= read -r tag; do
+            tag=${tag%$'\r'}
+            [ -n "$tag" ] && git tag -d "$tag"
+          done < <(git tag --points-at HEAD)
 
       - name: Checkout / Extension CI tools
         uses: actions/checkout@v7
@@ -573,7 +582,7 @@ jobs:
   # registry builds from source and does not use these. See MAINTAINING.md.
   create-release-draft:
     name: Create draft release from main build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/tags/nightly'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -585,6 +594,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
         run: |
           run=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --commit "$COMMIT" \
             --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty')
@@ -604,7 +614,7 @@ jobs:
             echo "::error::Main push run $run_id ($url) for commit $COMMIT did not succeed ($conclusion)."
             exit 1
           fi
-          previous_tag=$(gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')
+          previous_tag=$(gh release list --exclude-pre-releases --exclude-drafts --limit 2 --json tagName --jq '[.[] | select(.tagName != env.TAG)][0].tagName // ""')
           {
             echo "run_id=$run_id"
             echo "previous_tag=$previous_tag"
@@ -650,12 +660,8 @@ jobs:
             fi
             mv "${files[0]}" "dist/${dir_name}.duckdb_extension"
           done
-          assets=(dist/*.duckdb_extension)
-          if [ "${#assets[@]}" -eq 0 ]; then
-            echo "::error::No extension artifacts were downloaded."
-            exit 1
-          fi
-          sha256sum "${assets[@]}"
+          shopt -u nullglob
+          sha256sum dist/*.duckdb_extension
       - name: Create draft release and upload assets
         uses: softprops/action-gh-release@v3
         with:
@@ -731,8 +737,9 @@ jobs:
           RUN_URL: ${{ steps.resolve.outputs.url }}
         run: |
           if gh release view nightly >/dev/null 2>&1; then
-            gh release delete nightly --cleanup-tag --yes
-          elif gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
+            gh release delete nightly --yes
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"
           fi
           gh release create nightly dist/*.duckdb_extension \
@@ -757,12 +764,12 @@ jobs:
         run: |
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
-      - if: needs.plan.result == 'success' && needs.build.result != 'skipped'
+      - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/checkout@v7
         with:
           sparse-checkout: test/services
-      - if: needs.plan.result == 'success' && needs.build.result != 'skipped'
+      - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -770,7 +777,7 @@ jobs:
           path: build/tier-results
           merge-multiple: true
       - name: Table of the tier results
-        if: needs.plan.result == 'success' && needs.build.result != 'skipped'
+        if: needs.plan.result == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
