@@ -1,5 +1,5 @@
 name: Main Extension Distribution Pipeline
-run-name: Pipeline — ${{ github.head_ref || github.ref_name }} (${{ github.event.schedule || inputs.lane || github.event_name }})
+run-name: Pipeline — ${{ github.head_ref || github.ref_name }} (${{ fromJSON('{"0 1 * * *":"duckdb-head","0 2 * * *":"duckdb-patch","0 3 * * *":"opendal-main","0 4 * * *":"latest-deps","0 5 * * *":"registry-parity","0 6 * * *":"nightly"}')[github.event.schedule] || (inputs.lane != 'none' && inputs.lane) || github.event_name }})
 on:
   push:
     branches: [main]
@@ -15,6 +15,10 @@ on:
         type: choice
         default: none
         options: [none, duckdb-head, duckdb-patch, opendal-main, latest-deps, registry-parity]
+      force:
+        description: 'Run the lane even when its input did not change'
+        type: boolean
+        default: false
   schedule:
     - cron: '0 1 * * *'
     - cron: '0 2 * * *'
@@ -81,6 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REF_NAME: ${{ github.ref_name }}
+          FORCE_RUN: ${{ inputs.force }}
         run: bash scripts/ci/canary.sh plan_lane
       - if: steps.lane.outputs.cargo_artifact != ''
         uses: actions/upload-artifact@v7
@@ -90,7 +95,7 @@ jobs:
           path: |
             opendal/Cargo.toml
             opendal/Cargo.lock
-          retention-days: 1
+          retention-days: 7
           overwrite: true
       - if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
         uses: actions/checkout@v7
@@ -431,6 +436,8 @@ jobs:
         run: sudo chown -R "$(id -u):$(id -g)" .
 
       - name: Test / C++ tests
+        id: cpp_tests
+        continue-on-error: ${{ env.LANE != '' }}
         shell: bash
         run: make test-cpp
 
@@ -502,6 +509,10 @@ jobs:
           ARTIFACT_NAME: ${{ steps.artifacts.outputs.artifact_name }}
           ARTIFACT_PATH: ${{ steps.artifacts.outputs.artifact_path }}
         run: bash scripts/ci/pipeline.sh load_release_cli
+
+      - name: Test / Fail on C++ test failure
+        if: always() && steps.cpp_tests.outcome == 'failure'
+        run: exit 1
 
       - name: Upload
         if: env.LANE == ''
@@ -726,66 +737,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: bash scripts/ci/pipeline.sh result_gate
-      - if: env.LANE != '' && needs.plan.outputs.lane_fingerprint != '' && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true'
-        env:
-          FINGERPRINT: ${{ needs.plan.outputs.lane_fingerprint }}
-        run: printf '%s\n' "$FINGERPRINT" > fingerprint.txt
-      - if: env.LANE != '' && needs.plan.outputs.lane_fingerprint != '' && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          if-no-files-found: error
-          name: canary-input-${{ env.LANE }}
-          path: fingerprint.txt
-          overwrite: true
-
-  canary-issue:
-    name: Canary issue
-    needs: [plan, result, duckdb-patch-pr]
-    if: >-
-      always() && !cancelled() && needs.plan.outputs.skip != 'true' &&
-      ((github.event_name == 'schedule' && github.event.schedule != '0 6 * * *') ||
-      (github.event_name == 'workflow_dispatch' && inputs.lane != '' && inputs.lane != 'none'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      issues: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: |
-            scripts/ci
-            test/services
-      - if: needs.result.result != 'success' && needs.plan.result == 'success' && needs.plan.outputs.build_matrix != ''
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          pattern: tier-results-*
-          path: build/tier-results
-          merge-multiple: true
-      - if: needs.result.result != 'success' && needs.plan.result == 'success' && needs.plan.outputs.build_matrix != ''
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix || '{"include":[]}').include.*.duckdb_arch, ' ') }}
-          SUMMARY_OUT: tier-summary.md
-        run: bash scripts/ci/pipeline.sh result_summary
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULT: ${{ needs.result.result }}
-          PATCH_PR_RESULT: ${{ needs.duckdb-patch-pr.result }}
-          LANE_INPUT: ${{ needs.plan.outputs.lane_input }}
-        run: bash scripts/ci/canary.sh canary_issue
 
   duckdb-patch-pr:
     name: DuckDB patch PR
     needs: [plan, result]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.lane == 'duckdb-patch' && needs.plan.outputs.skip != 'true'
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.lane == 'duckdb-patch' && needs.plan.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -802,3 +758,60 @@ jobs:
           RESULT: ${{ needs.result.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash scripts/ci/canary.sh duckdb_patch_pr
+
+  canary-issue:
+    name: Canary issue
+    needs: [plan, result, duckdb-patch-pr]
+    if: >-
+      always() && !cancelled() &&
+      ((github.event_name == 'schedule' && github.event.schedule != '0 6 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.lane != '' && inputs.lane != 'none'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/ci
+            test/services
+      - if: needs.plan.outputs.skip != 'true' && needs.result.result != 'success' && needs.plan.result == 'success' && needs.plan.outputs.build_matrix != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tier-results-*
+          path: build/tier-results
+          merge-multiple: true
+      - if: needs.plan.outputs.skip != 'true' && needs.result.result != 'success' && needs.plan.result == 'success' && needs.plan.outputs.build_matrix != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix || '{"include":[]}').include.*.duckdb_arch, ' ') }}
+          SUMMARY_OUT: tier-summary.md
+        run: bash scripts/ci/pipeline.sh result_summary
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ needs.result.result }}
+          PATCH_PR_RESULT: ${{ needs.duckdb-patch-pr.result }}
+          SKIP: ${{ needs.plan.outputs.skip }}
+          SKIP_REASON: ${{ needs.plan.outputs.skip_reason }}
+          LANE_INPUT: ${{ needs.plan.outputs.lane_input }}
+        run: bash scripts/ci/canary.sh canary_issue
+      - if: needs.plan.result == 'success' && needs.plan.outputs.lane_fingerprint != '' && needs.plan.outputs.skip != 'true' && needs.result.result == 'success' && (needs.duckdb-patch-pr.result == 'success' || needs.duckdb-patch-pr.result == 'skipped')
+        env:
+          FINGERPRINT: ${{ needs.plan.outputs.lane_fingerprint }}
+        run: printf '%s\n' "$FINGERPRINT" > fingerprint.txt
+      - if: needs.plan.result == 'success' && needs.plan.outputs.lane_fingerprint != '' && needs.plan.outputs.skip != 'true' && needs.result.result == 'success' && (needs.duckdb-patch-pr.result == 'success' || needs.duckdb-patch-pr.result == 'skipped')
+        uses: actions/upload-artifact@v7
+        with:
+          if-no-files-found: error
+          name: canary-input-${{ env.LANE }}
+          path: fingerprint.txt
+          overwrite: true

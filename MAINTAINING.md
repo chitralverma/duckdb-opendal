@@ -46,8 +46,9 @@ which moves only on a minor.
 The [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill has the
 steps for both.
 
-**Canary checks:** the `duckdb-head`, `duckdb-patch`, and `registry-parity`
-[canary lanes](#canary-lanes) check upstream DuckDB changes daily.
+**Canary checks:** the `duckdb-head` and `duckdb-patch`
+[canary lanes](#canary-lanes) check upstream DuckDB changes daily;
+`registry-parity` checks community-registry build parity.
 
 > **Reproducibility:** the `duckdb` submodule names one DuckDB commit, so a
 > re-run builds with the same DuckDB. `extension-ci-tools` is a branch ref, so a
@@ -209,12 +210,12 @@ with `GITHUB_TOKEN`.
 Five scheduled lanes in `.github/workflows/MainDistributionPipeline.yml` test
 upstream changes daily, staggered one hour apart so runs do not crowd the
 runner limits. You can also run any lane manually with the `lane` input on
-`workflow_dispatch`.
+`workflow_dispatch` (set `force` to bypass the unchanged-input skip).
 
 | Lane | Schedule (UTC) | Checks | Maintainer action on failure |
 | --- | --- | --- | --- |
 | `duckdb-head` | `01:00` | Every target and service tier against the `v2.0-cyanoptera` branch head of `duckdb/duckdb` | Inspect the failing target or tier and fix C++ or test compatibility before the next DuckDB patch ships. |
-| `duckdb-patch` | `02:00` | Every target and service tier against a newer `v2.0.x` tag than the `duckdb` submodule, then opens or updates a submodule bump PR with `GITHUB_TOKEN` (requires **Allow GitHub Actions to create and approve pull requests** in workflow permissions) | Fix any break for the new tag, verify `docs/coexistence.md` per [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md), and close and reopen the PR (or approve its workflows) so `result` and `CodeQL` run before merging. |
+| `duckdb-patch` | `02:00` | Every target and service tier against a newer `v2.0.x` tag than the `duckdb` submodule; on `main`, opens or updates a submodule bump PR with `GITHUB_TOKEN` (requires **Allow GitHub Actions to create and approve pull requests** in workflow permissions; never force-pushes over an existing bump branch) | Fix any break on the bump branch, verify `docs/coexistence.md` per [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md), and close and reopen the PR (or approve its workflows) so `result` and `CodeQL` run before merging. |
 | `opendal-main` | `03:00` | Every target and service tier with every OpenDAL dependency in `opendal/Cargo.toml` at `apache/opendal` `main` | Review the upstream OpenDAL change and prepare the required FFI or licence notice update before bumping [Axis B](#axis-b--upgrade-opendal). |
 | `latest-deps` | `04:00` | Every target and service tier after `cargo update` on `opendal/Cargo.toml` | Find the crate that broke compilation, tests, or `make notices`, then fix or pin it before accepting dependency updates. |
 | `registry-parity` | `05:00` | Upstream `duckdb/extension-ci-tools` `_extension_distribution.yml` with the live inputs from `duckdb/community-extensions` (`build.yml` and `extensions/opendal/description.yml`) | Align `MainDistributionPipeline.yml`, the extension build, or `extensions/opendal/description.yml` with the registry workflow. |
@@ -225,22 +226,25 @@ runner limits. You can also run any lane manually with the `lane` input on
   `duckdb-patch` skips when no newer `v2.0.x` tag exists). `opendal-main` and
   `latest-deps` run without a skip check because their upstream inputs change
   almost daily.
-- **Full table:** lane runs set `fail-fast: false` and continue building and
-  testing every target even when `cpp-checks` or `rust-checks` fails. `result`
-  still counts every job and fails the run when any job does not succeed.
+- **Full table:** lane runs continue building and testing every target even
+  when `cpp-checks`, `rust-checks`, or C++ unit tests fail. `result` still
+  counts every job and fails the run when any job does not succeed.
 - **Failure issues:** `Canary issue` opens one issue titled
-  `Canary lane failed: <lane>` with the lane input, failed jobs, tier table,
-  and run link. Repeated failures update that open issue instead of opening a
-  duplicate. A passing run of the lane closes the open issue with a link to the
-  passing run.
-- **Caches:** canary lanes never save caches. They restore `main`'s caches
-  (with same-`rustc` prefix fallback on Rust caches) so lane churn cannot evict
-  `main` or PR entries.
+  `Canary lane failed: <lane>` (or `Canary lane failed: <lane> (<ref>)` on a
+  non-`main` branch) with the lane input, failed jobs, tier table, and run
+  link. Repeated failures update that open issue instead of opening a
+  duplicate. A passing or skipped run of the lane closes its open issue.
+- **Caches:** canary lanes save no Rust or ccache entries (only
+  `registry-parity` cannot turn off `setup-go`'s Go cache inside upstream
+  `_extension_distribution.yml`). They restore `main`'s caches (with
+  same-`rustc` prefix fallback on Rust caches) so lane churn cannot evict
+  `main`'s entries.
 - **Isolation:** each lane run keys concurrency on its own run ID, so lanes
   never cancel each other, `main` push runs, or PR runs. `retry.yml` retries
-  jobs that fail to acquire a runner. Lanes upload no release binary and no
-  `THIRD_PARTY_NOTICES` artifact; release drafts and `nightly` use only passing
-  `main` `push` runs.
+  jobs that fail to acquire a runner. Only `registry-parity` uploads its
+  upstream workflow's build artifacts; the other four lanes upload no extension
+  binary and no `THIRD_PARTY_NOTICES` artifact. Release drafts and `nightly`
+  read only passing `main` `push` runs.
 
 ---
 

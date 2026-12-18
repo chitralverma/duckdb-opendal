@@ -1,19 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-die() { echo "::error::$*"; exit 1; }
-out() { printf '%s\n' "$@" >> "$GITHUB_OUTPUT"; }
-capture_retry() {
-  local d val
-  for d in 10 30 0; do
-    val=$("$@") && { printf '%s\n' "$val"; return 0; }
-    [ "$d" -gt 0 ] || return 1
-    sleep "$d"
-  done
-}
+# shellcheck source=scripts/ci/pipeline.sh
+source "$(dirname "$0")/pipeline.sh"
 
 check_skip() {
   local fp=$1 art_id='' last_run='' last_fp tmp_zip
+  if [ "${FORCE_RUN:-false}" = true ]; then
+    echo "Lane $LANE running: forced by workflow_dispatch."
+    return 1
+  fi
   IFS=' ' read -r art_id last_run < <(gh api "repos/$GH_REPO/actions/artifacts?name=canary-input-$LANE&per_page=100" \
     --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == env.REF_NAME)][0] // empty | "\(.id) \(.workflow_run.id)"') || true
   [ -n "$art_id" ] || { echo "Lane $LANE running: no prior green run on $REF_NAME."; return 1; }
@@ -34,14 +30,14 @@ check_skip() {
 
 plan_lane() {
   local ci_sha d_sha tags sub_sha cur minor latest fp old o_sha lock_sha
-  local reg_uses reg_ref reg_ver reg_sha reg_ci reg_ci_sha reg_exc reg_opt reg_tc reg_vurl reg_vsha
+  local reg_uses reg_ref reg_ver reg_sha reg_ci reg_ci_sha reg_exc reg_opt reg_tc reg_vurl reg_vsha vexpr
   out "lane=$LANE"
   [ -n "$LANE" ] || return 0
-  ci_sha=$(capture_retry git ls-remote https://github.com/duckdb/extension-ci-tools "refs/heads/$CI_TOOLS_VERSION" | awk '{print $1}')
+  ci_sha=$(capture_retry git ls-remote https://github.com/duckdb/extension-ci-tools "refs/heads/$CI_TOOLS_VERSION" | awk '{print $1}' || true)
   [ -n "$ci_sha" ] || die "Could not resolve extension-ci-tools $CI_TOOLS_VERSION."
   case "$LANE" in
     duckdb-head)
-      d_sha=$(capture_retry git ls-remote https://github.com/duckdb/duckdb "refs/heads/$CI_TOOLS_VERSION" | awk '{print $1}')
+      d_sha=$(capture_retry git ls-remote https://github.com/duckdb/duckdb "refs/heads/$CI_TOOLS_VERSION" | awk '{print $1}' || true)
       [ -n "$d_sha" ] || die "Could not resolve duckdb $CI_TOOLS_VERSION."
       fp="repo=$GITHUB_SHA duckdb=$d_sha ci_tools=$ci_sha"
       if check_skip "$fp"; then return 0; fi
@@ -49,8 +45,8 @@ plan_lane() {
       ;;
     duckdb-patch)
       sub_sha=$(git rev-parse HEAD:duckdb)
-      tags=$(capture_retry git ls-remote --tags https://github.com/duckdb/duckdb)
-      cur=$(awk -v c="$sub_sha" '$1 == c { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+      tags=$(capture_retry git ls-remote --tags https://github.com/duckdb/duckdb) || die "Could not list tags from duckdb/duckdb."
+      cur=$(duckdb_release_tag "$sub_sha" "$tags")
       [ -n "$cur" ] || die "The duckdb submodule is at $sub_sha, which has no DuckDB release tag."
       minor=${cur%.*}
       latest=$(awk '{ sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | grep -xE "${minor//./\\.}\\.[0-9]+" | sort -uV | tail -n 1 || true)
@@ -67,11 +63,12 @@ plan_lane() {
       out "duckdb_version=$latest" "duckdb_release=$latest" "duckdb_commit=$d_sha" "fingerprint=$fp" "input=DuckDB patch tag $latest (${d_sha:0:10})"
       ;;
     opendal-main)
-      o_sha=$(capture_retry git ls-remote https://github.com/apache/opendal.git refs/heads/main | awk '{print $1}')
+      o_sha=$(capture_retry git ls-remote https://github.com/apache/opendal.git refs/heads/main | awk '{print $1}' || true)
       [ -n "$o_sha" ] || die "Could not resolve apache/opendal main."
-      old=$(sed -n 's/.*rev = "\([0-9a-f]\{40\}\)".*/\1/p' opendal/Cargo.toml | head -n 1)
-      [ -n "$old" ] || die "No pinned OpenDAL git rev found in opendal/Cargo.toml."
-      sed -i "s/$old/$o_sha/g" opendal/Cargo.toml
+      old=$(awk '/^\[/ { seen=0 } /apache\/opendal\.git/ { seen=1 } seen && match($0, /rev = "[0-9a-f]+"/) { s=substr($0, RSTART+7, RLENGTH-8); if (length(s)==40) { print s; exit } }' opendal/Cargo.toml)
+      [ -n "$old" ] || die "No pinned apache/opendal git rev found in opendal/Cargo.toml."
+      awk -v old="$old" -v new="$o_sha" '/^\[/ { seen=0 } /apache\/opendal\.git/ { seen=1 } seen && index($0, old) { gsub(old, new); seen=0 } { print }' opendal/Cargo.toml > opendal/Cargo.toml.tmp
+      mv opendal/Cargo.toml.tmp opendal/Cargo.toml
       cargo update -p opendal --manifest-path opendal/Cargo.toml
       out "cargo_artifact=lane-cargo-files" "input=OpenDAL main (${o_sha:0:10})"
       ;;
@@ -82,8 +79,10 @@ plan_lane() {
       ;;
     registry-parity)
       TMP_DIR=$(mktemp -d); trap 'rm -rf "$TMP_DIR"' EXIT
-      capture_retry gh api repos/duckdb/community-extensions/contents/extensions/opendal/description.yml --jq '.content' | base64 -d > "$TMP_DIR/desc.yml"
-      capture_retry gh api repos/duckdb/community-extensions/contents/.github/workflows/build.yml --jq '.content' | base64 -d > "$TMP_DIR/build.yml"
+      capture_retry gh api repos/duckdb/community-extensions/contents/extensions/opendal/description.yml --jq '.content' | base64 -d > "$TMP_DIR/desc.yml" \
+        || die "Could not fetch extensions/opendal/description.yml from duckdb/community-extensions."
+      capture_retry gh api repos/duckdb/community-extensions/contents/.github/workflows/build.yml --jq '.content' | base64 -d > "$TMP_DIR/build.yml" \
+        || die "Could not fetch .github/workflows/build.yml from duckdb/community-extensions."
       reg_uses=$(yq '.jobs.build.uses // ""' "$TMP_DIR/build.yml")
       reg_ref=${reg_uses##*@}
       [ "$reg_ref" = "$CI_TOOLS_VERSION" ] || die "Registry build.yml uses $reg_uses, but this workflow uses $CI_TOOLS_VERSION."
@@ -96,11 +95,15 @@ plan_lane() {
       reg_vurl=$(yq '.extension.vcpkg_url // ""' "$TMP_DIR/desc.yml")
       [ -n "$reg_vurl" ] || reg_vurl=$(yq '.jobs.prepare.outputs.COMMUNITY_EXTENSION_VCPKG_URL // ""' "$TMP_DIR/build.yml" | grep -oE "https://[^'\"[:space:]]+" | head -n 1 || true)
       reg_vsha=$(yq '.extension.vcpkg_commit // ""' "$TMP_DIR/desc.yml")
-      [ -n "$reg_vsha" ] || reg_vsha=$(yq '.jobs.prepare.outputs.COMMUNITY_EXTENSION_VCPKG_COMMIT // ""' "$TMP_DIR/build.yml" | grep -oE '[0-9a-f]{40}' | tail -n 1 || true)
+      if [ -z "$reg_vsha" ]; then
+        vexpr=$(yq '.jobs.prepare.outputs.COMMUNITY_EXTENSION_VCPKG_COMMIT // ""' "$TMP_DIR/build.yml")
+        reg_vsha=$(awk -v v="$reg_ver" '{ pat = "== \047" v "\047 && "; idx = index($0, pat); if (idx && match(substr($0, idx), /\047[0-9a-f]+\047/)) { s = substr($0, idx + RSTART, RLENGTH - 2); if (length(s) == 40) print s } }' <<<"$vexpr")
+        [ -n "$reg_vsha" ] || reg_vsha=$(grep -oE '[0-9a-f]{40}' <<<"$vexpr" | tail -n 1 || true)
+      fi
       if [ -z "$reg_ver" ] || [ -z "$reg_ci" ] || [ -z "$reg_vurl" ] || [ -z "$reg_vsha" ]; then
         die "Could not parse registry build inputs from duckdb/community-extensions."
       fi
-      reg_ci_sha=$(capture_retry git ls-remote https://github.com/duckdb/extension-ci-tools "refs/heads/$reg_ci" "refs/tags/$reg_ci" | awk 'NR == 1 {print $1}')
+      reg_ci_sha=$(capture_retry git ls-remote https://github.com/duckdb/extension-ci-tools "refs/heads/$reg_ci" "refs/tags/$reg_ci" | awk 'NR == 1 {print $1}' || true)
       [ -n "$reg_ci_sha" ] || die "Could not resolve registry ci_tools_version $reg_ci."
       fp="repo=$GITHUB_SHA ver=$reg_ver sha=$reg_sha ci=$reg_ci@$reg_ci_sha exc=$reg_exc opt=$reg_opt tc=$reg_tc vcpkg=$reg_vurl@$reg_vsha"
       if check_skip "$fp"; then return 0; fi
@@ -114,15 +117,19 @@ plan_lane() {
 
 canary_issue() {
   local title="Canary lane failed: $LANE" issue failed body
+  [ "$GITHUB_REF_NAME" = main ] || title="$title ($GITHUB_REF_NAME)"
   issue=$(TITLE="$title" gh issue list --state open --limit 100 --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
   if [ "$RESULT" = success ] && { [ "${PATCH_PR_RESULT:-skipped}" = success ] || [ "${PATCH_PR_RESULT:-skipped}" = skipped ]; }; then
     if [ -n "$issue" ]; then
-      gh issue close "$issue" --reason completed --comment "Lane \`$LANE\` passed in $RUN_URL (${LANE_INPUT:-unchanged})."
+      if [ "${SKIP:-}" = true ]; then
+        gh issue close "$issue" --reason completed --comment "Lane \`$LANE\` skipped in $RUN_URL: ${SKIP_REASON:-input unchanged}."
+      else
+        gh issue close "$issue" --reason completed --comment "Lane \`$LANE\` passed in $RUN_URL (${LANE_INPUT:-unchanged})."
+      fi
     fi
     return 0
   fi
-  failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
-    --jq '.jobs[] | select((.name | IN("result", "Canary issue") | not) and (.conclusion | IN("success", "skipped", "neutral") | not)) | "- \u0060\(.name)\u0060: \(.conclusion)"')
+  failed=$(latest_jobs --jq '.jobs[] | select((.name | IN("result", "Canary issue") | not) and (.conclusion | IN("success", "skipped", "neutral") | not)) | "- \u0060\(.name)\u0060: \(.conclusion)"')
   body=$(cat <<EOF
 Lane \`$LANE\` failed in $RUN_URL.
 
@@ -142,16 +149,16 @@ EOF
 }
 
 duckdb_patch_pr() {
-  local branch="ci/duckdb-patch-$DUCKDB_VERSION" title="build: bump DuckDB to $DUCKDB_VERSION" pr body pushed
-  git config user.name "github-actions[bot]"
-  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-  git switch -C "$branch"
-  git update-index --cacheinfo "160000,$DUCKDB_COMMIT,duckdb"
-  git commit -m "$title"
-  pushed=$(git ls-remote --heads origin "$branch" | awk '{print $1}')
-  if [ -n "$pushed" ]; then git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch" >/dev/null 2>&1 || true; fi
-  if [ -z "$pushed" ] || [ "$(git merge-tree --write-tree HEAD^ "origin/$branch" 2>/dev/null || true)" != "$(git rev-parse 'HEAD^{tree}')" ]; then
-    git push --force-with-lease="refs/heads/$branch:$pushed" origin "$branch"
+  local branch="ci/duckdb-patch-$DUCKDB_VERSION" title="build: bump DuckDB to $DUCKDB_VERSION" pr body pushed_line pushed
+  pushed_line=$(capture_retry git ls-remote --heads origin "$branch") || die "Could not inspect remote branch $branch."
+  pushed=$(awk '{print $1}' <<<"$pushed_line")
+  if [ -z "$pushed" ]; then
+    git config user.name "github-actions[bot]"
+    git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+    git switch -C "$branch"
+    git update-index --cacheinfo "160000,$DUCKDB_COMMIT,duckdb"
+    git commit -m "$title"
+    git push origin "$branch"
   fi
   body=$(cat <<EOF
 Moves the \`duckdb\` submodule to \`$DUCKDB_VERSION\` (\`${DUCKDB_COMMIT:0:10}\`).
@@ -164,7 +171,7 @@ EOF
   pr=$(gh pr list --head "$branch" --base "$BASE_BRANCH" --state open --json number,isCrossRepository \
     --jq 'map(select(.isCrossRepository | not))[0].number // empty')
   if [ -n "$pr" ]; then
-    gh pr edit "$pr" --title "$title" --body "$body"
+    gh pr edit "$pr" --body "$body"
   else
     gh pr create --base "$BASE_BRANCH" --head "$branch" --title "$title" --body "$body"
   fi

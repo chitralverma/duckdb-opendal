@@ -31,10 +31,9 @@ git ls-remote --heads https://github.com/duckdb/extension-ci-tools "vX.Y*"
 
 1. **Minor only: move the release-line branch.**
    - Replace each occurrence of the old branch that `git grep -n <old-branch>`
-     prints. This includes the scheduled build in the `plan` job,
-     `CI_TOOLS_VERSION`, `ci_tools_version` and the `@` ref of the reusable
-     `_extension_code_quality` workflow,
-     the `branch` hints and the docs.
+     prints. This includes `CI_TOOLS_VERSION`, `ci_tools_version`, the `@` refs
+     of the reusable `_extension_code_quality` and `_extension_distribution`
+     workflows, the `branch` hints, and the docs.
    - Point the `extension-ci-tools` submodule at the new branch head:
      ```sh
      git -C extension-ci-tools fetch --depth 1 origin <line-branch>
