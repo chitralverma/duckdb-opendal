@@ -115,14 +115,14 @@ plan_lane() {
 canary_issue() {
   local title="Canary lane failed: $LANE" issue failed body
   issue=$(TITLE="$title" gh issue list --state open --limit 100 --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
-  if [ "$RESULT" = success ]; then
+  if [ "$RESULT" = success ] && { [ "${PATCH_PR_RESULT:-skipped}" = success ] || [ "${PATCH_PR_RESULT:-skipped}" = skipped ]; }; then
     if [ -n "$issue" ]; then
       gh issue close "$issue" --reason completed --comment "Lane \`$LANE\` passed in $RUN_URL (${LANE_INPUT:-unchanged})."
     fi
     return 0
   fi
   failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
-    --jq '.jobs[] | select((.name | IN("result", "Canary issue", "DuckDB patch PR") | not) and (.conclusion | IN("success", "skipped", "neutral") | not)) | "- \u0060\(.name)\u0060: \(.conclusion)"')
+    --jq '.jobs[] | select((.name | IN("result", "Canary issue") | not) and (.conclusion | IN("success", "skipped", "neutral") | not)) | "- \u0060\(.name)\u0060: \(.conclusion)"')
   body=$(cat <<EOF
 Lane \`$LANE\` failed in $RUN_URL.
 
