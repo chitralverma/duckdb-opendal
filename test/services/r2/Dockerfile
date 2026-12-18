@@ -6,8 +6,11 @@ COPY package.json package-lock.json ./
 # workerd's postinstall only fetches its platform binary from the lockfile's
 # optional dependencies; nothing else runs install scripts that matter here.
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+# workerd's rustls verifier needs CA roots at startup; node:*-slim ships none.
+RUN node -e "process.stdout.write(require('node:tls').rootCertificates.join('\n') + '\n')" > /app/ca.pem
 COPY server.mjs ./
 
 USER node
 ENV R2_READY_FILE=/tmp/r2-ready
+ENV SSL_CERT_FILE=/app/ca.pem
 CMD ["node", "server.mjs"]

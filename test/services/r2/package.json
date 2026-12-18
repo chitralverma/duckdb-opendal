@@ -4,14 +4,9 @@
   "description": "Miniflare-backed local Cloudflare R2 for the r2:// SQL test tier",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19.0"
   },
   "dependencies": {
     "miniflare": "5.20261208.1"
-  },
-  "overrides": {
-    "sharp": "0.35.5",
-    "undici": "7.30.2",
-    "ws": "8.23.1"
   }
 }

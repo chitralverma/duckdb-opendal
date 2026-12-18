@@ -1,8 +1,8 @@
 // Miniflare (the workerd-based simulator behind `wrangler dev`) simulates R2 for the `r2://` test tier.
-// It serves the R2 S3-compatible API at /cdn-cgi/local/r2/s3/<bucket> when the bucket has `s3Credentials`.
+// It serves the R2 S3-compatible API at /cdn-cgi/local/r2/s3/<bucket> when the bucket has `dev.experimentalS3Credentials`.
 // It applies R2 rules: equal-size multipart parts, header screening and error codes.
 //
-// That endpoint answers only Host localhost or 127.0.0.1, so a sidecar cannot seed the bucket over S3.
+// By default, that endpoint answers only loopback Host headers, so a sidecar cannot seed the bucket over S3.
 // This script writes the fixtures through the Workers binding, not through OpenDAL.
 
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -23,15 +23,34 @@ const binding = (bucket) => `BUCKET_${bucket.toUpperCase().replace(/[^A-Z0-9]/g,
 rmSync(readyFile, { force: true });
 
 const mf = new Miniflare({
-  modules: true,
-  script: `export default { fetch() { return new Response("opendal r2 test tier"); } };`,
-  // Matches the workerd release in package-lock.json.
-  compatibilityDate: "2026-07-30",
   host: "0.0.0.0",
   port,
   // Do not fetch Request.cf data from Cloudflare at startup.
   cf: false,
-  r2Buckets: Object.fromEntries(buckets.map((id) => [binding(id), { id, s3Credentials }])),
+  enableDevRegistry: false,
+  workers: [
+    {
+      config: {
+        name: "",
+        compatibilityDate: "2026-12-08",
+        manifest: {
+          mainModule: "index.mjs",
+          modules: {
+            "index.mjs": {
+              type: "esm",
+              contents: `export default { fetch() { return new Response("opendal r2 test tier"); } };`,
+            },
+          },
+        },
+        env: Object.fromEntries(
+          buckets.map((name) => [
+            binding(name),
+            { type: "r2", name, dev: { experimentalS3Credentials: s3Credentials } },
+          ]),
+        ),
+      },
+    },
+  ],
 });
 await mf.ready;
 
