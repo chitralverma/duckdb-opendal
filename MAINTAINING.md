@@ -49,11 +49,12 @@ steps for both.
 **Daily health check:** the `schedule` cron in `MainDistributionPipeline.yml`
 builds and tests every target. Its target jobs use the `v2.0-cyanoptera` head
 instead of the release tag, to find a break in the next DuckDB patch early.
-Without a prebuilt DuckDB library for that commit, they compile DuckDB. The run
-is on `main`, not on a tag, so `create-release-draft` is skipped and nothing is
-published. No other run cancels it, and `retry.yml` reruns jobs without a
-runner (see [CI](CONTRIBUTING.md#ci)). A target failure that `push` runs do not show comes
-from the branch head: fix it before the next patch tag ships.
+Without a prebuilt DuckDB library for that commit, they compile DuckDB. No other
+run cancels it, and `retry.yml` reruns jobs without a runner (see
+[CI](CONTRIBUTING.md#ci)). A target failure that `main` `push` runs do not show
+comes from the branch head: fix it before the next patch tag ships. In parallel,
+[`publish-nightly`](#the-publish-nightly-job) runs; a failure in
+`publish-nightly` also fails `result`.
 
 > **Reproducibility:** the `duckdb` submodule names one DuckDB commit, so a
 > re-run builds with the same DuckDB. `extension-ci-tools` is a branch ref, so a
@@ -117,16 +118,16 @@ for the full checklist. Summary:
    (extension version, DuckDB, OpenDAL release/rev, services). Release notes are
    generated from the merged pull requests — nothing to write by hand; curate the
    draft the tag produces.
-4. **Commit and push `main`.** Record the commit SHA — this is the release commit.
-   Wait until the `main` run of that commit passes.
-5. **Tag `vX.Y.Z`** at that commit and push the tag. This starts the
-   [`create-release-draft` job](#the-create-release-draft-job). Review and
+4. **Commit and push `main`.** Record the commit SHA as the release commit.
+   Push it as the tip of `main`, then wait until its `main` `push` run succeeds.
+5. **Tag `vX.Y.Z`** at that commit and push the tag. This starts
+   [`create-release-draft`](#the-create-release-draft-job). Review and
    **publish the draft**.
 6. **Update the community-extensions `description.yml`**
    (`extensions/opendal/description.yml`): set `version` to `X.Y.Z` and `ref` to
-   the release commit, so the registry builds exactly the tagged commit.
-7. **Open/refresh the community-extensions PR** (or, if already listed, a
-   follow-up PR bumping `version` + `ref`).
+   the tagged release commit, so the registry builds that exact commit.
+7. **Open or update the community-extensions PR** with the tag (or, if already
+   listed, a follow-up PR bumping `version` + `ref`).
 
 > **Invariant:** the git tag, the community-extensions `description.yml:ref`, and
 > the deployed community binary must all point to the same commit. Cut each
@@ -162,16 +163,47 @@ Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#s
 
 ## The `create-release-draft` job
 
-Defined in `.github/workflows/MainDistributionPipeline.yml`, triggered on tags.
-A tag run builds and tests every target. The job downloads the per-platform build
-artifacts, flattens/renames them, and creates a **draft** GitHub release with
-auto-generated notes.
+Defined in `.github/workflows/MainDistributionPipeline.yml`. It runs on tags
+except `nightly` (on push or manual dispatch) and runs no build. It finds the
+passing `main` `push` run for the tagged commit, downloads its
+`opendal-*-extension-*` artifacts unchanged, flattens them, and creates a
+**draft** GitHub release with auto-generated notes compared against the previous
+published release.
+
+The job fails closed when:
+
+- no `main` `push` run exists for the commit (for example, the commit is not the tip of a push to `main`);
+- that run is still running or did not succeed;
+- any artifact expired (GitHub retains workflow artifacts for 90 days) or a target is missing.
+
+To recover:
+
+- If the `main` `push` run is still running or failed, wait for it or rerun it. Then rerun the failed tag job (`gh run rerun <run-id> --failed`).
+- If no `main` `push` run exists for the commit or artifacts expired, push a new commit as the tip of `main` and wait for its `main` `push` run to succeed. Move the tag with `git tag -f -a vX.Y.Z <new-sha> -m "vX.Y.Z"` and `git push --force origin vX.Y.Z`. Use `<new-sha>` as `description.yml:ref`.
+
+GitHub release assets ship the `main` `push` run binaries unchanged, so
+`opendal_version()` and `duckdb_extensions().extension_version` report the
+10-character commit hash. Community registry binaries build from source after
+the tag exists and report the tag (`vX.Y.Z`).
 
 Notes are generated from the merged pull requests, so PR titles are the
 changelog — see `CHANGELOG.md`.
 
-It is **not** required by the community registry (which builds from source at the
-community-extensions `description.yml:ref`). Kept as the project's only channel for
-downloadable per-platform binaries — manual/unsigned installs, air-gapped
-environments, or targeting a DuckDB the registry no longer serves (load with
-`allow_unsigned_extensions`).
+The community registry does not use this release; it builds from source at
+`description.yml:ref`. This release serves as the channel for downloadable
+per-platform binaries (manual or unsigned installs, air-gapped environments, or
+older DuckDB versions, loaded with `allow_unsigned_extensions`).
+
+## The `publish-nightly` job
+
+Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered by the
+daily `schedule`, independent of the scheduled DuckDB branch-head build. It
+finds the newest passing `main` `push` run, checks whether the `nightly`
+pre-release and `nightly` tag already point to that commit, and does nothing
+when unchanged.
+
+When that commit changes, it downloads that `main` `push` run's artifacts and
+recreates the `nightly` pre-release at that commit. It never uses artifacts of a
+`schedule` run (those build against the DuckDB branch head and do not load in
+the pinned DuckDB release). The `nightly` tag never starts a tag release run:
+`on.push.tags` excludes `nightly` and the job runs with `GITHUB_TOKEN`.
