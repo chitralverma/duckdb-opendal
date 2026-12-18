@@ -65,7 +65,7 @@ def main():
     (extension,) = pathlib.Path(folder).glob("*.duckdb_extension")
     extension = extension.resolve()
     cli = release_cli(version)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         tmp_dir = pathlib.Path(tmp)
         asset = tmp_dir / asset_name
         shutil.copy2(extension, asset)
@@ -73,7 +73,7 @@ def main():
         ext_dir.mkdir()
         set_ext_dir = f"SET extension_directories = [{sql_string(ext_dir)}]; "
         print(f"Loading {asset} in the DuckDB {version} release CLI {cli}", flush=True)
-        run_cli(cli, f"{set_ext_dir}LOAD {sql_string(asset)}; {check_extension(False)} {CHECK_IO}")
+        run_cli(cli, f"{set_ext_dir}LOAD {sql_string(asset)}; {check_extension(False)}")
         print(f"Installing {asset} and loading opendal in a new DuckDB {version} process", flush=True)
         run_cli(cli, f"{set_ext_dir}INSTALL {sql_string(asset)};")
         run_cli(cli, f"{set_ext_dir}LOAD opendal; {check_extension(True)} {CHECK_IO}")

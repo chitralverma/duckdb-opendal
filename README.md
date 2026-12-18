@@ -140,7 +140,10 @@ INSTALL 'opendal.<duckdb_version>.<arch>.duckdb_extension';
 LOAD opendal;
 ```
 
-Use `FORCE INSTALL` to replace an existing `opendal` install.
+Match `<duckdb_version>` to `SELECT version();` and `<arch>` to
+`PRAGMA platform;`. Start later sessions that load `opendal` with
+`duckdb -unsigned`. Use `FORCE INSTALL` to replace an existing `opendal`
+install.
 
 ---
 
