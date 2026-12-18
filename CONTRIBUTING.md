@@ -315,8 +315,8 @@ then builds, tests and uploads the extension:
 2. `make test-cpp` and `run_tiers.py` run on that build, with the emulator
    tiers on the [tier backend](#service-tiers) of the target. The `osx_amd64`
    job builds on an arm64 runner and runs its tests under Rosetta 2.
-3. The DuckDB release CLI of the same version loads the `.duckdb_extension`
-   file that the job uploads.
+3. The DuckDB release CLI of the same version loads and installs the
+   `.duckdb_extension` file under its release asset name.
 
 The target list, the runners and the vcpkg version come from extension-ci-tools.
 The event selects the targets:

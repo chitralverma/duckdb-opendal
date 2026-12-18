@@ -27,6 +27,8 @@ env:
   # Only `main` saves caches. PR caches would evict them from the repository cache budget.
   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
   ATTEMPT_JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
+  # DuckDB reads the extension name up to the first `.`, so release assets start with `opendal.`.
+  RELEASE_ASSET_FILTER: 'capture("^opendal-(?<version>v[0-9]+\\.[0-9]+\\.[0-9]+)-extension-(?<arch>[a-z0-9_]+)$") | "opendal.\(.version).\(.arch).duckdb_extension"'
 
 jobs:
   plan:
@@ -497,13 +499,22 @@ jobs:
         run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" upload
 
       - name: Test / Release CLI name
+        if: needs.plan.outputs.duckdb_version == needs.plan.outputs.duckdb_release
         run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" cli-artifact
 
-      - name: Test / Load the uploaded file in the DuckDB release CLI
+      - name: Test / Load the release asset in the DuckDB release CLI
+        if: needs.plan.outputs.duckdb_version == needs.plan.outputs.duckdb_release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 test/release_cli_load.py "${{ steps.artifacts.outputs.artifact_path }}"
+          ARTIFACT_NAME: ${{ steps.artifacts.outputs.artifact_name }}
+          ARTIFACT_PATH: ${{ steps.artifacts.outputs.artifact_path }}
+        run: |
+          if ! asset_name=$(jq -Rre "$RELEASE_ASSET_FILTER" <<<"$ARTIFACT_NAME"); then
+            echo "::error::Unexpected artifact name: $ARTIFACT_NAME."
+            exit 1
+          fi
+          python3 test/release_cli_load.py "$ARTIFACT_PATH" "${asset_name%$'\r'}"
 
       - name: Upload
         uses: actions/upload-artifact@v7
@@ -691,7 +702,15 @@ jobs:
               echo "::error::Expected one non-empty .duckdb_extension file in $dir_name."
               exit 1
             fi
-            mv "${files[0]}" "dist/${dir_name}.duckdb_extension"
+            if ! asset_name=$(jq -Rre "$RELEASE_ASSET_FILTER" <<<"$dir_name"); then
+              echo "::error::Unexpected artifact name: $dir_name."
+              exit 1
+            fi
+            if [[ "$asset_name" != *.duckdb_extension || "$asset_name" == */* ]] || [ -e "dist/$asset_name" ]; then
+              echo "::error::Invalid or duplicate release asset name '$asset_name' for $dir_name."
+              exit 1
+            fi
+            mv "${files[0]}" "dist/$asset_name"
           done
           shopt -u nullglob
           if [ ! -s dist/THIRD_PARTY_NOTICES.txt ]; then

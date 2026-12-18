@@ -168,10 +168,11 @@ Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#s
 Defined in `.github/workflows/MainDistributionPipeline.yml`. It runs on tags
 except `nightly` (on push or manual dispatch) and runs no build. It finds the
 passing `main` `push` run for the tagged commit, downloads its
-`opendal-*-extension-*` and `THIRD_PARTY_NOTICES` artifacts unchanged, flattens
-the binaries, and creates a **draft** GitHub release with
-`THIRD_PARTY_NOTICES.txt` next to the binaries and auto-generated notes compared
-against the previous published release.
+`opendal-*-extension-*` and `THIRD_PARTY_NOTICES` artifacts unchanged, renames
+each binary to `opendal.<duckdb_version>.<arch>.duckdb_extension` (DuckDB reads
+the extension name up to the first `.`), and creates a **draft** GitHub release
+with `THIRD_PARTY_NOTICES.txt` next to the binaries and auto-generated notes
+compared against the previous published release.
 
 The job fails closed when:
 
