@@ -219,12 +219,12 @@ result_summary() {
     if grep -qxF "$target" <<<"$not_started"; then rm -f "build/tier-results/$target.json"; fi
   done
   # shellcheck disable=SC2086
-  python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "$GITHUB_STEP_SUMMARY"
+  python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "${SUMMARY_OUT:-$GITHUB_STEP_SUMMARY}"
 }
 
 result_gate() {
   local failed
-  failed=$(latest_jobs --jq '.jobs[] | select(.name != "result" and (.conclusion | IN("success", "skipped", "neutral") | not)) | "\(.name): \(.conclusion)"')
+  failed=$(latest_jobs --jq '.jobs[] | select((.name | IN("result", "Canary issue", "DuckDB patch PR") | not) and (.conclusion | IN("success", "skipped", "neutral") | not)) | "\(.name): \(.conclusion)"')
   [ -z "$failed" ] || die "These jobs did not succeed: $(paste -sd, - <<<"$failed")"
 }
 

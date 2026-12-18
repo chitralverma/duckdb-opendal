@@ -46,15 +46,8 @@ which moves only on a minor.
 The [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md) skill has the
 steps for both.
 
-**Daily health check:** the `schedule` cron in `MainDistributionPipeline.yml`
-builds and tests every target. Its target jobs use the `v2.0-cyanoptera` head
-instead of the release tag, to find a break in the next DuckDB patch early.
-Without a prebuilt DuckDB library for that commit, they compile DuckDB. No other
-run cancels it, and `retry.yml` reruns jobs without a runner (see
-[CI](CONTRIBUTING.md#ci)). A target failure that `main` `push` runs do not show
-comes from the branch head: fix it before the next patch tag ships. In parallel,
-[`publish-nightly`](#the-publish-nightly-job) runs; a failure in
-`publish-nightly` also fails `result`.
+**Canary checks:** the `duckdb-head`, `duckdb-patch`, and `registry-parity`
+[canary lanes](#canary-lanes) check upstream DuckDB changes daily.
 
 > **Reproducibility:** the `duckdb` submodule names one DuckDB commit, so a
 > re-run builds with the same DuckDB. `extension-ci-tools` is a branch ref, so a
@@ -200,17 +193,54 @@ older DuckDB versions, loaded with `allow_unsigned_extensions`).
 ## The `publish-nightly` job
 
 Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered by the
-daily `schedule`, independent of the scheduled DuckDB branch-head build. It
+daily `schedule` at `06:00 UTC`, separate from the [canary lanes](#canary-lanes). It
 finds the newest passing `main` `push` run, checks whether the `nightly`
 pre-release and `nightly` tag already point to that commit, and does nothing
 when unchanged.
 
 When that commit changes, it downloads that `main` `push` run's binaries and
 `THIRD_PARTY_NOTICES` and recreates the `nightly` pre-release at that commit. It
-never uses artifacts of a `schedule` run (those build against the DuckDB branch
-head and do not load in the pinned DuckDB release). The `nightly` tag never
+never uses artifacts of a canary lane run. The `nightly` tag never
 starts a tag release run: `on.push.tags` excludes `nightly` and the job runs
 with `GITHUB_TOKEN`.
+
+## Canary lanes
+
+Five scheduled lanes in `.github/workflows/MainDistributionPipeline.yml` test
+upstream changes daily, staggered one hour apart so runs do not crowd the
+runner limits. You can also run any lane manually with the `lane` input on
+`workflow_dispatch`.
+
+| Lane | Schedule (UTC) | Checks | Maintainer action on failure |
+| --- | --- | --- | --- |
+| `duckdb-head` | `01:00` | Every target and service tier against the `v2.0-cyanoptera` branch head of `duckdb/duckdb` | Inspect the failing target or tier and fix C++ or test compatibility before the next DuckDB patch ships. |
+| `duckdb-patch` | `02:00` | Every target and service tier against a newer `v2.0.x` tag than the `duckdb` submodule, then opens or updates a submodule bump PR with `GITHUB_TOKEN` | Fix any break for the new tag, verify `docs/coexistence.md` per [`duckdb-upgrade`](.agents/skills/duckdb-upgrade/SKILL.md), and close and reopen the PR (or approve its workflows) so `result` and `CodeQL` run before merging. |
+| `opendal-main` | `03:00` | Every target and service tier with every OpenDAL dependency in `opendal/Cargo.toml` at `apache/opendal` `main` | Review the upstream OpenDAL change and prepare the required FFI or licence notice update before bumping [Axis B](#axis-b--upgrade-opendal). |
+| `latest-deps` | `04:00` | Every target and service tier after `cargo update` on `opendal/Cargo.toml` | Find the crate that broke compilation, tests, or `make notices`, then fix or pin it before accepting dependency updates. |
+| `registry-parity` | `05:00` | Upstream `duckdb/extension-ci-tools` `_extension_distribution.yml` with the live inputs from `duckdb/community-extensions` (`build.yml` and `extensions/opendal/description.yml`) | Align `MainDistributionPipeline.yml`, the extension build, or `extensions/opendal/description.yml` with the registry workflow. |
+
+- **Skip when unchanged:** `duckdb-head`, `duckdb-patch`, and `registry-parity`
+  compare their resolved inputs against the `canary-input-<lane>` artifact from
+  the last passing run on the same branch and skip when unchanged (and
+  `duckdb-patch` skips when no newer `v2.0.x` tag exists). `opendal-main` and
+  `latest-deps` run without a skip check because their upstream inputs change
+  almost daily.
+- **Full table:** lane runs set `fail-fast: false` and continue building and
+  testing every target even when `cpp-checks` or `rust-checks` fails. `result`
+  still counts every job and fails the run when any job does not succeed.
+- **Failure issues:** `Canary issue` opens one issue titled
+  `Canary lane failed: <lane>` with the lane input, failed jobs, tier table,
+  and run link. Repeated failures update that open issue instead of opening a
+  duplicate. A passing run of the lane closes the open issue with a link to the
+  passing run.
+- **Caches:** canary lanes never save caches. They restore `main`'s caches
+  (with same-`rustc` prefix fallback on Rust caches) so lane churn cannot evict
+  `main` or PR entries.
+- **Isolation:** each lane run keys concurrency on its own run ID, so lanes
+  never cancel each other, `main` push runs, or PR runs. `retry.yml` retries
+  jobs that fail to acquire a runner. Lanes upload no release binary and no
+  `THIRD_PARTY_NOTICES` artifact; release drafts and `nightly` use only passing
+  `main` `push` runs.
 
 ---
 
