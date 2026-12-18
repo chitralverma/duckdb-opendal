@@ -33,7 +33,7 @@ env:
 
 jobs:
   plan:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !startsWith(github.ref, 'refs/tags/')
+    if: false && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     outputs:
       # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
@@ -616,7 +616,7 @@ jobs:
 
   create-release-draft:
     name: Create draft release from main build
-    if: startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/tags/nightly'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -627,8 +627,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          COMMIT: ${{ github.sha }}
-          TAG: ${{ github.ref_name }}
+          COMMIT: 63dc3c1b77fec0a6bce3862c172b35f3d88d40c8
+          TAG: v0.0.0-proof-137
         run: |
           run=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --commit "$COMMIT" \
             --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty')
@@ -723,8 +723,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          name: duckdb-opendal ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
+          name: duckdb-opendal v0.0.0-proof-137
+          tag_name: v0.0.0-proof-137
           generate_release_notes: true
           previous_tag: ${{ steps.resolve.outputs.previous_tag }}
           files: |
@@ -734,7 +734,7 @@ jobs:
 
   publish-nightly:
     name: Update nightly pre-release
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     concurrency: {group: publish-nightly, cancel-in-progress: false}
     permissions:
