@@ -83,3 +83,5 @@ plain HTTP.
   honour `Range`: a ranged read answered with `200 OK` instead of
   `206 Partial Content` fails rather than return the wrong bytes.
 - Caching helps most here; see [caching](../caching.md).
+- The server cannot list, so `opendal_stat` of a path that ends with `/`
+  returns a directory, also for a missing one.

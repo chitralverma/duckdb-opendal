@@ -5,6 +5,9 @@
 
 use std::ffi::c_char;
 
+use opendal::options::StatOptions;
+use opendal::{ErrorKind, Metadata, Operator};
+
 use crate::capability::require;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard};
@@ -132,11 +135,7 @@ pub unsafe extern "C" fn od_dir_exists(
             }
         };
 
-        let target = if odop.op.info().hints().dir_stat() && !path.ends_with('/') {
-            format!("{path}/")
-        } else {
-            path.to_owned()
-        };
+        let target = directory_path(&odop.op, path).unwrap_or_else(|| path.to_owned());
         match block_on(odop.op.stat(&target)) {
             Ok(meta) => {
                 set_ok(err);
@@ -199,4 +198,33 @@ pub unsafe extern "C" fn od_exists(
             }
         }
     })
+}
+
+/// `path/`, when the service can stat a directory and `path` has no trailing `/`.
+fn directory_path(op: &Operator, path: &str) -> Option<String> {
+    (op.info().hints().dir_stat() && !path.ends_with('/')).then(|| format!("{path}/"))
+}
+
+/// Stat the file at `path`, else the directory `path/`, as a file system does.
+/// A directory takes no stat options. Returns the path with a trailing `/` for a
+/// directory.
+pub(crate) fn stat_file_or_dir(
+    op: &Operator,
+    path: &str,
+    options: StatOptions,
+) -> opendal::Result<(String, Metadata)> {
+    let directory = directory_path(op, path).filter(|_| options == StatOptions::default());
+    let metadata = match (block_on(op.stat_options(path, options)), directory) {
+        (Err(error), Some(directory)) if error.kind() == ErrorKind::NotFound => {
+            block_on(op.stat(&directory)).map_err(|other| match other.kind() {
+                ErrorKind::NotFound => error,
+                _ => other,
+            })?
+        }
+        (result, _) => result?,
+    };
+    match metadata.is_dir() && !path.ends_with('/') {
+        true => Ok((format!("{path}/"), metadata)),
+        false => Ok((path.to_owned(), metadata)),
+    }
 }

@@ -73,6 +73,22 @@ SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/copy/tree_dst/**/*.parquet') WHE
 ----
 3
 
+query I
+SELECT count(*) FROM opendal_copy('{OPENDAL_BASE}/copy/tree', '{OPENDAL_BASE}/copy/tree_dst2/')
+WHERE destination LIKE '%copy/tree_dst2/part=_/%.parquet';
+----
+3
+
+statement error
+SELECT * FROM opendal_copy('{OPENDAL_BASE}/copy/tree', '{OPENDAL_BASE}/copy/tree_dst3/', source_content_length_hint := 1);
+----
+only valid for single-file copy
+
+statement error
+SELECT * FROM opendal_copy('{OPENDAL_BASE}/copy/tre', '{OPENDAL_BASE}/copy/tre_dst/');
+----
+NotFound
+
 # A glob copy keeps each path relative to the static prefix of the glob.
 query I
 SELECT count(*) FROM opendal_copy('{OPENDAL_BASE}/copy/tree/**/*.parquet', '{OPENDAL_BASE}/copy/glob_dst/');
