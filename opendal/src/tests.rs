@@ -96,27 +96,9 @@ fn built_urls_resolve_to_the_same_path() {
 fn memory_operator_write_stat_read() {
     // Build a memory operator, write via the async API on the runtime, then
     // exercise the FFI stat + reader paths end to end.
-    let scheme = CString::new("memory").unwrap();
-    let mut err = OdError::ok();
-    let op = unsafe {
-        od_operator_new(
-            scheme.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            metrics_store(),
-            &mut err,
-        )
-    };
-    assert!(
-        !op.is_null(),
-        "operator_new failed: code {}",
-        err.code as i32
-    );
+    let op = build_operator("memory", &[], &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
 
     // Seed a value using the underlying operator directly.
     let payload = b"hello opendal fs".to_vec();
@@ -395,42 +377,14 @@ fn exclusive_writer_requires_write_with_if_not_exists() {
 fn memory_operator_with_config_sections() {
     // Build a memory operator with retry + timeout + concurrent-limit layers
     // and confirm it still reads/writes (layers are transparent to callers).
-    let scheme = CString::new("memory").unwrap();
-    let lk: Vec<CString> = [
-        "retry.max_times",
-        "timeout.operation_timeout",
-        "io.concurrent_limit",
-    ]
-    .iter()
-    .map(|s| CString::new(*s).unwrap())
-    .collect();
-    let lv: Vec<CString> = ["3", "30", "8"]
-        .iter()
-        .map(|s| CString::new(*s).unwrap())
-        .collect();
-    let lk_ptrs: Vec<*const c_char> = lk.iter().map(|c| c.as_ptr()).collect();
-    let lv_ptrs: Vec<*const c_char> = lv.iter().map(|c| c.as_ptr()).collect();
-
-    let mut err = OdError::ok();
-    let op = unsafe {
-        od_operator_new(
-            scheme.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            lk_ptrs.as_ptr(),
-            lv_ptrs.as_ptr(),
-            lk_ptrs.len(),
-            std::ptr::null(),
-            metrics_store(),
-            &mut err,
-        )
-    };
-    assert!(
-        !op.is_null(),
-        "layered operator_new failed: code {}",
-        err.code as i32
-    );
+    let options = [
+        ("retry.max_times", "3"),
+        ("timeout.operation_timeout", "30"),
+        ("io.concurrent_limit", "8"),
+    ];
+    let op = build_operator("memory", &[], &options)
+        .map_err(|(_, message)| message)
+        .unwrap();
 
     {
         let inner = unsafe { &(*op).op };
@@ -705,39 +659,15 @@ fn s3_operator_from_uri_extracts_bucket() {
     // from_uri must map the URI authority to the s3 `bucket` config via
     // OpenDAL's per-service parsing — no bucket key passed explicitly.
     // Uses a dummy endpoint/creds; no network I/O (operator build is lazy).
-    init(); // register services (no auto-register ctor)
-    let uri = CString::new("s3://my-bucket").unwrap();
-    let keys: Vec<CString> = ["endpoint", "region", "access_key_id", "secret_access_key"]
-        .iter()
-        .map(|s| CString::new(*s).unwrap())
-        .collect();
-    let vals: Vec<CString> = ["http://127.0.0.1:1", "us-east-1", "x", "y"]
-        .iter()
-        .map(|s| CString::new(*s).unwrap())
-        .collect();
-    let k_ptrs: Vec<*const c_char> = keys.iter().map(|c| c.as_ptr()).collect();
-    let v_ptrs: Vec<*const c_char> = vals.iter().map(|c| c.as_ptr()).collect();
-
-    let mut err = OdError::ok();
-    let op = unsafe {
-        od_operator_new(
-            uri.as_ptr(),
-            k_ptrs.as_ptr(),
-            v_ptrs.as_ptr(),
-            k_ptrs.len(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            metrics_store(),
-            &mut err,
-        )
-    };
-    assert!(
-        !op.is_null(),
-        "s3 from_uri operator_new failed: code {}",
-        err.code as i32
-    );
+    let config = [
+        ("endpoint", "http://127.0.0.1:1"),
+        ("region", "us-east-1"),
+        ("access_key_id", "x"),
+        ("secret_access_key", "y"),
+    ];
+    let op = build_operator("s3://my-bucket", &config, &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
     // The operator's name should be the bucket parsed from the authority.
     let name = unsafe { (*op).op.info().name().to_string() };
     assert_eq!(name, "my-bucket");
@@ -915,30 +845,11 @@ fn fs_copy_succeeds() {
     // The fs service supports copy; exercise the od_copy FFI end to end
     // (this is the branch the C++ MoveFile copy+delete fallback uses when a
     // service lacks server-side rename, e.g. s3).
-    init(); // register services (no auto-register ctor)
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_str().unwrap();
-    let uri = CString::new("fs://").unwrap();
-    let keys = [CString::new("root").unwrap()];
-    let vals = [CString::new(root).unwrap()];
-    let k_ptrs: Vec<*const c_char> = keys.iter().map(|c| c.as_ptr()).collect();
-    let v_ptrs: Vec<*const c_char> = vals.iter().map(|c| c.as_ptr()).collect();
-    let mut err = OdError::ok();
-    let op = unsafe {
-        od_operator_new(
-            uri.as_ptr(),
-            k_ptrs.as_ptr(),
-            v_ptrs.as_ptr(),
-            k_ptrs.len(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            metrics_store(),
-            &mut err,
-        )
-    };
-    assert!(!op.is_null(), "fs operator_new failed: {}", err.code as i32);
+    let op = build_operator("fs://", &[("root", root)], &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
 
     // Seed a file, copy it, verify both exist with the same content.
     {
@@ -964,44 +875,15 @@ fn fs_copy_succeeds() {
 fn memory_operator_with_io_options() {
     // Set per-operator I/O tuning via the layers map (io.* keys) and confirm
     // read/write still work — the options are transparent to correctness.
-    init(); // concurrent reads need the executor
-    let scheme = CString::new("memory").unwrap();
-    let lk: Vec<CString> = [
-        "io.write.concurrent",
-        "io.write.chunk_size",
-        "io.read.concurrent",
-        "io.read.chunk_size",
-    ]
-    .iter()
-    .map(|s| CString::new(*s).unwrap())
-    .collect();
-    let lv: Vec<CString> = ["4", "1048576", "2", "262144"]
-        .iter()
-        .map(|s| CString::new(*s).unwrap())
-        .collect();
-    let lk_ptrs: Vec<*const c_char> = lk.iter().map(|c| c.as_ptr()).collect();
-    let lv_ptrs: Vec<*const c_char> = lv.iter().map(|c| c.as_ptr()).collect();
-
-    let mut err = OdError::ok();
-    let op = unsafe {
-        od_operator_new(
-            scheme.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            lk_ptrs.as_ptr(),
-            lv_ptrs.as_ptr(),
-            lk_ptrs.len(),
-            std::ptr::null(),
-            metrics_store(),
-            &mut err,
-        )
-    };
-    assert!(
-        !op.is_null(),
-        "io-options operator_new failed: {}",
-        err.code as i32
-    );
+    let options = [
+        ("io.write.concurrent", "4"),
+        ("io.write.chunk_size", "1048576"),
+        ("io.read.concurrent", "2"),
+        ("io.read.chunk_size", "262144"),
+    ];
+    let op = build_operator("memory", &[], &options)
+        .map_err(|(_, message)| message)
+        .unwrap();
     // The parsed options are stored on the operator.
     unsafe {
         assert_eq!((*op).io.write.concurrent.map(|value| value.get()), Some(4));
