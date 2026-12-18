@@ -1,5 +1,5 @@
 name: Main Extension Distribution Pipeline
-run-name: Pipeline — ${{ github.head_ref || github.ref_name }} (${{ github.event_name }})
+run-name: Pipeline — ${{ github.head_ref || github.ref_name }} (${{ github.event.schedule || inputs.lane || github.event_name }})
 on:
   push:
     branches: [main]
@@ -9,7 +9,18 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      lane:
+        description: 'Canary lane to run'
+        type: choice
+        default: none
+        options: [none, duckdb-head, duckdb-patch, opendal-main, latest-deps, registry-parity]
   schedule:
+    - cron: '0 1 * * *'
+    - cron: '0 2 * * *'
+    - cron: '0 3 * * *'
+    - cron: '0 4 * * *'
+    - cron: '0 5 * * *'
     - cron: '0 6 * * *'
 
 # A rerun keys on its run ID, so a rerun of an older commit does not cancel the newest PR run.
@@ -22,10 +33,11 @@ permissions:
   contents: read
 
 env:
-  # The extension-ci-tools ref of the build phases. The `uses:` line of cpp-checks repeats it.
+  # The extension-ci-tools ref of the build phases. The `uses:` lines of cpp-checks and registry-parity repeat it.
   CI_TOOLS_VERSION: v2.0-cyanoptera
-  # Only `main` saves caches. PR caches would evict them from the repository cache budget.
-  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
+  LANE: ${{ fromJSON('{"0 1 * * *":"duckdb-head","0 2 * * *":"duckdb-patch","0 3 * * *":"opendal-main","0 4 * * *":"latest-deps","0 5 * * *":"registry-parity"}')[github.event.schedule] || (inputs.lane != 'none' && inputs.lane || '') }}
+  # Only non-lane `main` runs save caches. PR and lane caches would evict them from the repository cache budget.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && (inputs.lane == '' || inputs.lane == 'none') }}
   ATTEMPT_JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
   ARTIFACT_NAME_RE: '^opendal-(?<version>v[0-9]+\.[0-9]+\.[0-9]+)-extension-(?<arch>[a-z0-9_]+)$'
   # DuckDB reads the extension name up to the first `.`, so release assets start with `opendal.`.
@@ -33,38 +45,74 @@ env:
 
 jobs:
   plan:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !startsWith(github.ref, 'refs/tags/')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !startsWith(github.ref, 'refs/tags/') && !(github.event_name == 'schedule' && github.event.schedule == '0 6 * * *')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
-      duckdb_version: ${{ github.event_name == 'schedule' && 'v2.0-cyanoptera' || steps.plan.outputs.version }}
-      duckdb_release: ${{ steps.plan.outputs.version }}
+      lane: ${{ steps.lane.outputs.lane }}
+      skip: ${{ steps.lane.outputs.skip }}
+      skip_reason: ${{ steps.lane.outputs.reason }}
+      lane_fingerprint: ${{ steps.lane.outputs.fingerprint }}
+      lane_input: ${{ steps.lane.outputs.input }}
+      cargo_artifact: ${{ steps.lane.outputs.cargo_artifact }}
+      duckdb_version: ${{ steps.lane.outputs.duckdb_version || steps.plan.outputs.version }}
+      duckdb_commit: ${{ steps.lane.outputs.duckdb_commit }}
+      duckdb_release: ${{ steps.lane.outputs.duckdb_release || steps.plan.outputs.version }}
       build_matrix: ${{ steps.plan.outputs.build_matrix }}
-      vcpkg_url: ${{ steps.plan.outputs.vcpkg_url }}
-      vcpkg_commit: ${{ steps.plan.outputs.vcpkg_commit }}
+      vcpkg_url: ${{ steps.lane.outputs.vcpkg_url || steps.plan.outputs.vcpkg_url }}
+      vcpkg_commit: ${{ steps.lane.outputs.vcpkg_commit || steps.plan.outputs.vcpkg_commit }}
+      ci_tools_version: ${{ steps.lane.outputs.ci_tools_version }}
+      exclude_archs: ${{ steps.lane.outputs.exclude_archs }}
+      opt_in_archs: ${{ steps.lane.outputs.opt_in_archs }}
+      extra_toolchains: ${{ steps.lane.outputs.extra_toolchains }}
       rust_inputs: ${{ steps.plan.outputs.rust_inputs }}
       tier_backends: ${{ steps.tailnet.outputs.tier_backends }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - uses: actions/checkout@v7
+      - if: env.LANE == 'opendal-main' || env.LANE == 'latest-deps'
+        uses: dtolnay/rust-toolchain@stable
+      - id: lane
+        if: env.LANE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+        run: bash scripts/ci/canary.sh plan_lane
+      - if: steps.lane.outputs.cargo_artifact != ''
+        uses: actions/upload-artifact@v7
+        with:
+          if-no-files-found: error
+          name: ${{ steps.lane.outputs.cargo_artifact }}
+          path: |
+            opendal/Cargo.toml
+            opendal/Cargo.lock
+          retention-days: 1
+          overwrite: true
+      - if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
+        uses: actions/checkout@v7
         with:
           repository: duckdb/extension-ci-tools
           ref: ${{ env.CI_TOOLS_VERSION }}
           path: extension-ci-tools
       # Fork PRs get no secrets.
       - id: tailnet
+        if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
         env:
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
         run: bash scripts/ci/pipeline.sh plan_tailnet
-      - uses: actions/setup-go@v7
+      - if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
+        uses: actions/setup-go@v7
         with:
           go-version-file: extension-ci-tools/scripts/extbuild/go.mod
           cache: false
       # The targets, runners and vcpkg checkout of extension-ci-tools' distribution workflow, which the registry uses.
       - id: plan
+        if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
         env:
           EVENT: ${{ github.event_name }}
           BUILD_INPUTS: '\.cargo/.*|\.github/workflows/.*|scripts/ci/.*|opendal/(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)|CMakeLists\.txt|test/unittest/.*|test/release_cli_load\.py|test/services/[^/]*\.py|extension_config\.cmake|vcpkg\.json|Makefile|\.gitmodules|duckdb|extension-ci-tools'
@@ -74,6 +122,7 @@ jobs:
   cpp-checks:
     name: C++ checks (format, tidy)
     needs: plan
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity'
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_code_quality.yml@v2.0-cyanoptera
     with:
       ci_tools_version: v2.0-cyanoptera
@@ -83,11 +132,17 @@ jobs:
   rust-checks:
     name: Rust checks (fmt, clippy)
     needs: plan
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      - if: needs.plan.outputs.cargo_artifact != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.plan.outputs.cargo_artifact }}
+          path: opendal
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -102,6 +157,7 @@ jobs:
             ~/.cargo/git/db/
             opendal/target/
           key: rust-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ needs.plan.outputs.rust_inputs }}
+          restore-keys: ${{ env.LANE != '' && format('rust-checks-{0}-{1}-{2}-release-', runner.os, runner.arch, steps.rust.outputs.version) || '' }}
       - name: Rust format check
         run: make rust-fmt-check
       - name: Clippy
@@ -117,11 +173,17 @@ jobs:
   rust-tests:
     name: Rust tests
     needs: [plan, cpp-checks, rust-checks]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity' && (needs.plan.outputs.lane != '' || (needs.cpp-checks.result == 'success' && needs.rust-checks.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      - if: needs.plan.outputs.cargo_artifact != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.plan.outputs.cargo_artifact }}
+          path: opendal
       - uses: dtolnay/rust-toolchain@stable
       - id: rust
         run: echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
@@ -134,6 +196,7 @@ jobs:
             ~/.cargo/git/db/
             opendal/target/
           key: rust-tests-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ needs.plan.outputs.rust_inputs }}
+          restore-keys: ${{ env.LANE != '' && format('rust-tests-{0}-{1}-{2}-release-', runner.os, runner.arch, steps.rust.outputs.version) || '' }}
       - name: Rust tests
         run: make rust-test
       - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
@@ -145,11 +208,17 @@ jobs:
   notices:
     name: Third-party notices
     needs: plan
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      - if: needs.plan.outputs.cargo_artifact != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.plan.outputs.cargo_artifact }}
+          path: opendal
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -159,6 +228,7 @@ jobs:
           DUCKDB_VERSION: ${{ needs.plan.outputs.duckdb_release }}
         run: make notices PYTHON=python3
       - name: Upload third-party notices
+        if: env.LANE == ''
         uses: actions/upload-artifact@v7
         with:
           if-no-files-found: error
@@ -169,6 +239,7 @@ jobs:
   build:
     name: ${{ matrix.duckdb_arch }}
     needs: [plan, cpp-checks, rust-checks]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity' && (needs.plan.outputs.lane != '' || (needs.cpp-checks.result == 'success' && needs.rust-checks.result == 'success'))
     runs-on: ${{ startsWith(matrix.runner, '[') && fromJSON(matrix.runner) || matrix.runner }}
     permissions:
       contents: read
@@ -176,7 +247,7 @@ jobs:
       id-token: write
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.build_matrix || '{"include":[]}') }}
     env:
       CI_BUILD_DIRECTORY: .
       CI_TOOLS_PATH: ${{ github.workspace }}/extension-ci-tools
@@ -199,6 +270,7 @@ jobs:
       CI_VCPKG_OVERLAY_PORTS: extension-ci-tools/vcpkg_ports
       CI_VCPKG_OVERLAY_TRIPLETS: extension-ci-tools/toolchains
       DUCKDB_VERSION: ${{ needs.plan.outputs.duckdb_version }}
+      DUCKDB_COMMIT: ${{ needs.plan.outputs.duckdb_commit }}
       DUCKDB_PLATFORM: ${{ matrix.duckdb_arch }}
       OSX_BUILD_ARCH: ${{ matrix.osx_build_arch }}
       GEN: ninja
@@ -230,6 +302,13 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
+
+      - name: Checkout / Lane Cargo files
+        if: needs.plan.outputs.cargo_artifact != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.plan.outputs.cargo_artifact }}
+          path: opendal
 
       # "Re-run job" on a target job does not run its tier backend again. "Re-run failed jobs" does.
       - name: Check that the tier backend runs
@@ -325,6 +404,7 @@ jobs:
         with:
           path: build/${{ env.CI_BUILD_TYPE }}/cargo
           key: ${{ steps.rust.outputs.key }}
+          restore-keys: ${{ env.LANE != '' && format('rust-build-{0}-{1}-{2}-', matrix.duckdb_arch, steps.rust.outputs.version, env.CI_BUILD_TYPE) || '' }}
 
       - name: Build
         run: python3 "${{ env.CI_TOOLS_PATH }}/scripts/ci_phase.py" build
@@ -424,6 +504,7 @@ jobs:
         run: bash scripts/ci/pipeline.sh load_release_cli
 
       - name: Upload
+        if: env.LANE == ''
         uses: actions/upload-artifact@v7
         with:
           if-no-files-found: error
@@ -435,7 +516,7 @@ jobs:
   tier-backend:
     name: ${{ matrix.duckdb_arch }} tier backend
     needs: [plan, cpp-checks, rust-checks]
-    if: needs.plan.outputs.tier_backends == 'true'
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity' && needs.plan.outputs.tier_backends == 'true' && (needs.plan.outputs.lane != '' || (needs.cpp-checks.result == 'success' && needs.rust-checks.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -444,7 +525,7 @@ jobs:
       id-token: write
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.build_matrix || '{"include":[]}') }}
     env:
       TIER_BACKEND: *tier-backend
     steps:
@@ -472,6 +553,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET_JOB: ${{ matrix.duckdb_arch }}
         run: exec bash scripts/ci/pipeline.sh tier_backend_serve
+
+  registry-parity:
+    name: Registry parity
+    needs: plan
+    if: needs.plan.outputs.lane == 'registry-parity' && needs.plan.outputs.skip != 'true'
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
+    with:
+      extension_name: opendal
+      duckdb_version: ${{ needs.plan.outputs.duckdb_version }}
+      duckdb_tag: ${{ needs.plan.outputs.duckdb_commit != '' && needs.plan.outputs.duckdb_version || '' }}
+      duckdb_commit: ${{ needs.plan.outputs.duckdb_commit }}
+      ci_tools_version: ${{ needs.plan.outputs.ci_tools_version }}
+      exclude_archs: ${{ needs.plan.outputs.exclude_archs }}
+      opt_in_archs: ${{ needs.plan.outputs.opt_in_archs }}
+      extra_toolchains: ${{ needs.plan.outputs.extra_toolchains }}
+      vcpkg_url: ${{ needs.plan.outputs.vcpkg_url }}
+      vcpkg_commit: ${{ needs.plan.outputs.vcpkg_commit }}
+      reduced_ci_mode: disabled
+      skip_tests: false
+      save_cache: false
 
   create-release-draft:
     name: Create draft release from main build
@@ -529,7 +630,7 @@ jobs:
 
   publish-nightly:
     name: Update nightly pre-release
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' && github.event.schedule == '0 6 * * *'
     runs-on: ubuntu-latest
     concurrency: {group: publish-nightly, cancel-in-progress: false}
     permissions:
@@ -583,7 +684,7 @@ jobs:
   # A skipped job passes a required check.
   result:
     if: always()
-    needs: [plan, cpp-checks, rust-checks, rust-tests, notices, build, tier-backend, create-release-draft, publish-nightly]
+    needs: [plan, cpp-checks, rust-checks, rust-tests, notices, build, tier-backend, registry-parity, create-release-draft, publish-nightly]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -595,12 +696,16 @@ jobs:
         run: |
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
+      - if: needs.plan.result == 'success' && needs.plan.outputs.skip == 'true'
+        env:
+          REASON: ${{ needs.plan.outputs.skip_reason }}
+        run: printf '### Canary lane %s skipped\n\n%s\n' "\`$LANE\`" "$REASON" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             scripts/ci
             test/services
-      - if: needs.plan.result == 'success'
+      - if: needs.plan.result == 'success' && needs.plan.outputs.build_matrix != ''
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -608,7 +713,7 @@ jobs:
           path: build/tier-results
           merge-multiple: true
       - name: Table of the tier results
-        if: needs.plan.result == 'success'
+        if: needs.plan.result == 'success' && needs.plan.outputs.build_matrix != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -622,3 +727,78 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: bash scripts/ci/pipeline.sh result_gate
+      - if: env.LANE != '' && needs.plan.outputs.lane_fingerprint != '' && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true'
+        env:
+          FINGERPRINT: ${{ needs.plan.outputs.lane_fingerprint }}
+        run: printf '%s\n' "$FINGERPRINT" > fingerprint.txt
+      - if: env.LANE != '' && needs.plan.outputs.lane_fingerprint != '' && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          if-no-files-found: error
+          name: canary-input-${{ env.LANE }}
+          path: fingerprint.txt
+          overwrite: true
+
+  canary-issue:
+    name: Canary issue
+    needs: [plan, result]
+    if: >-
+      always() && !cancelled() && needs.plan.outputs.skip != 'true' &&
+      ((github.event_name == 'schedule' && github.event.schedule != '0 6 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.lane != '' && inputs.lane != 'none'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/ci
+            test/services
+      - if: needs.result.result != 'success' && needs.plan.result == 'success' && needs.plan.outputs.build_matrix != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tier-results-*
+          path: build/tier-results
+          merge-multiple: true
+      - if: needs.result.result != 'success' && needs.plan.result == 'success' && needs.plan.outputs.build_matrix != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix || '{"include":[]}').include.*.duckdb_arch, ' ') }}
+          SUMMARY_OUT: tier-summary.md
+        run: bash scripts/ci/pipeline.sh result_summary
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ needs.result.result }}
+          LANE_INPUT: ${{ needs.plan.outputs.lane_input }}
+        run: bash scripts/ci/canary.sh canary_issue
+
+  duckdb-patch-pr:
+    name: DuckDB patch PR
+    needs: [plan, result]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.lane == 'duckdb-patch' && needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.ref_name }}
+          DUCKDB_VERSION: ${{ needs.plan.outputs.duckdb_version }}
+          DUCKDB_COMMIT: ${{ needs.plan.outputs.duckdb_commit }}
+          RESULT: ${{ needs.result.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/ci/canary.sh duckdb_patch_pr
