@@ -102,12 +102,12 @@ jobs:
             ~/.cargo/git/db/
             opendal/target/
           key: rust-checks-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-release-${{ needs.plan.outputs.rust_inputs }}
-      - name: Shellcheck CI scripts
-        run: shellcheck scripts/ci/*.sh
       - name: Rust format check
         run: make rust-fmt-check
       - name: Clippy
         run: make rust-lint
+      - name: Shellcheck CI scripts
+        run: shellcheck scripts/ci/*.sh
       - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
@@ -471,7 +471,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_JOB: ${{ matrix.duckdb_arch }}
-        run: bash scripts/ci/pipeline.sh tier_backend_serve
+        run: exec bash scripts/ci/pipeline.sh tier_backend_serve
 
   create-release-draft:
     name: Create draft release from main build
