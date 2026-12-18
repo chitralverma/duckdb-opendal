@@ -1169,3 +1169,134 @@ fn a_stalled_read_download_gets_a_hedge() {
     assert_eq!(read(&[]), (4, 2));
     assert_eq!(read(&[("hedge.operations", "stat")]), (-1, 1));
 }
+
+fn names(
+    op: *mut OdOperator,
+    path: &str,
+    start_after: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let options = opendal::options::ListOptions {
+        start_after: start_after.map(str::to_owned),
+        ..Default::default()
+    };
+    let stat = opendal::options::StatOptions::default();
+    match crate::table::named(unsafe { &*op }, path, stat, &options) {
+        Ok(crate::table::Named::Files(files)) => {
+            Ok(files.into_iter().map(|(path, _)| path).collect())
+        }
+        Ok(crate::table::Named::Directory(directory)) => Ok(vec![directory]),
+        Err((_, message)) => Err(message),
+    }
+}
+
+fn copy_error(op: *mut OdOperator, source: &str, pattern: &str) -> String {
+    let source = CString::new(source).unwrap();
+    let pattern = CString::new(pattern).unwrap();
+    let destination = CString::new("copy/").unwrap();
+    let options: OdCopyOptions = unsafe { std::mem::zeroed() };
+    let mut err = OdError::ok();
+    let cursor = unsafe {
+        od_table_copy_open(
+            op,
+            source.as_ptr(),
+            if pattern.is_empty() {
+                std::ptr::null()
+            } else {
+                pattern.as_ptr()
+            },
+            op,
+            destination.as_ptr(),
+            options,
+            &mut err,
+        )
+    };
+    assert!(cursor.is_null());
+    last_error(&err).1
+}
+
+#[test]
+fn a_path_names_the_file_else_the_directory() {
+    let op = build_operator("memory://", &[], &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
+    for path in ["x", "x/a", "d/b", "m.csv"] {
+        crate::runtime::block_on(unsafe { &(*op).op }.write(path, "1")).unwrap();
+    }
+    assert_eq!(names(op, "x", None), Ok(vec!["x".to_owned()]));
+    assert_eq!(names(op, "x", Some("x")), Ok(vec![]));
+    assert_eq!(names(op, "x/", None), Ok(vec!["x/".to_owned()]));
+    assert_eq!(names(op, "d", None), Ok(vec!["d/".to_owned()]));
+    assert_eq!(names(op, "m/", None), Ok(vec!["m/".to_owned()]));
+    let versions = opendal::options::ListOptions {
+        versions: true,
+        ..Default::default()
+    };
+    let stat = opendal::options::StatOptions::default();
+    let root = crate::table::named(unsafe { &*op }, "", stat, &versions);
+    assert!(matches!(root, Ok(crate::table::Named::Directory(_))));
+    let missing = names(op, "m", None).unwrap_err();
+    assert!(
+        missing.starts_with("NotFound") && missing.contains("path: m }"),
+        "{missing}"
+    );
+    unsafe { od_operator_free(op) };
+}
+
+#[test]
+fn a_file_needs_no_list_access() {
+    let op = build_operator("memory://", &[], &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
+    crate::runtime::block_on(unsafe { &(*op).op }.write("d/f", "1")).unwrap();
+    unsafe { (*op).cap = (*op).cap.with_list(false) };
+    assert_eq!(names(op, "d/f", None), Ok(vec!["d/f".to_owned()]));
+    let directory = names(op, "d", None).unwrap_err();
+    assert!(directory.contains("does not support list"), "{directory}");
+    let glob = copy_error(op, "", "*");
+    assert!(glob.contains("does not support list"), "{glob}");
+    unsafe { od_operator_free(op) };
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_is_an_entry_and_a_broken_link_names_nothing_on_fs() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("d")).unwrap();
+    std::fs::write(root.path().join("d/f.csv"), b"123").unwrap();
+    let fifo = std::process::Command::new("mkfifo")
+        .arg(root.path().join("d/p"))
+        .status()
+        .unwrap();
+    assert!(fifo.success());
+    std::os::unix::fs::symlink("nowhere", root.path().join("broken")).unwrap();
+    std::os::unix::fs::symlink("d", root.path().join("link")).unwrap();
+    let root_option = [("root", root.path().to_str().unwrap())];
+    let op = build_operator("fs://", &root_option, &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
+
+    assert_eq!(names(op, "d/p", None), Ok(vec!["d/p".to_owned()]));
+    assert_eq!(names(op, "link", None), Ok(vec!["link/".to_owned()]));
+    let broken = names(op, "broken", None).unwrap_err();
+    assert!(broken.starts_with("NotFound"), "{broken}");
+
+    let target = CString::new("d").unwrap();
+    let no_options = OdListOptions {
+        start_after: std::ptr::null(),
+        recursive: 0,
+        versions: 0,
+        deleted: 0,
+    };
+    let mut err = OdError::ok();
+    let cursor =
+        unsafe { od_table_du_open(op, target.as_ptr(), std::ptr::null(), no_options, &mut err) };
+    assert!(!cursor.is_null(), "{:?}", last_error(&err));
+    let mut row: OdDuRow = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { od_du_cursor_next(cursor, &mut row, &mut err) }, 1);
+    assert_eq!((row.file_count, row.total_size), (2, 3));
+    unsafe { od_du_cursor_free(cursor) };
+
+    let fifo = copy_error(op, "d/p", "");
+    assert!(fifo.contains("d/p is not a file"), "{fifo}");
+    unsafe { od_operator_free(op) };
+}

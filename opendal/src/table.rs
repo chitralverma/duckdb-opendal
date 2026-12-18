@@ -17,6 +17,7 @@ use crate::ffi::{cstr, ffi_guard, free_handle};
 use crate::glob::split_glob;
 use crate::operator::OdOperator;
 use crate::runtime::block_on;
+use crate::stat::stat_file_or_dir;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -157,7 +158,7 @@ struct OwnedRow {
 }
 
 enum CursorSource {
-    One(Box<Option<(String, Metadata)>>),
+    Entries(std::vec::IntoIter<(String, Metadata)>),
     List(Lister),
 }
 
@@ -165,6 +166,73 @@ pub struct OdTableCursor {
     source: CursorSource,
     self_path: Option<String>,
     current: Option<OwnedRow>,
+}
+
+/// What a path without a wildcard names: the file at the path, else the directory
+/// `path/`. A path that ends with `/` names a directory.
+pub(crate) enum Named {
+    /// The file, or its versions with `versions` or `deleted`.
+    Files(Vec<(String, Metadata)>),
+    Directory(String),
+}
+
+fn from_opendal(error: opendal::Error) -> (OdErrorCode, String) {
+    (opendal_error_code(&error), error.to_string())
+}
+
+pub(crate) fn named(
+    odop: &OdOperator,
+    path: &str,
+    stat: StatOptions,
+    options: &ListOptions,
+) -> Result<Named, (OdErrorCode, String)> {
+    let require_list = || require(&odop.scheme, odop.cap.list(), "list");
+    if normalize_path(path).ends_with('/') {
+        require_list()?;
+        return Ok(Named::Directory(path.to_owned()));
+    }
+    let file = normalize_path(path);
+    let files = if options.versions || options.deleted {
+        require_list()?;
+        let directory = format!("{file}/");
+        let versions = ListOptions {
+            versions: options.versions,
+            deleted: options.deleted,
+            ..Default::default()
+        };
+        let (files, others): (Vec<_>, Vec<_>) = block_on(odop.op.list_options(&file, versions))
+            .map_err(from_opendal)?
+            .into_iter()
+            .map(Entry::into_parts)
+            .filter(|(path, _)| *path == file || *path == directory)
+            .partition(|(path, _)| *path == file);
+        match (files.is_empty(), others.is_empty()) {
+            (true, false) => return Ok(Named::Directory(directory)),
+            (true, true) => {
+                let error =
+                    opendal::Error::new(opendal::ErrorKind::NotFound, "no file or directory")
+                        .with_operation("list")
+                        .with_context("path", &file);
+                return Err(from_opendal(error));
+            }
+            (false, _) => files,
+        }
+    } else {
+        match stat_file_or_dir(&odop.op, path, stat).map_err(from_opendal)? {
+            (directory, metadata) if metadata.is_dir() => {
+                require_list()?;
+                return Ok(Named::Directory(directory));
+            }
+            (_, metadata) => vec![(file, metadata)],
+        }
+    };
+    let after = options.start_after.as_deref().map(normalize_path);
+    Ok(Named::Files(
+        files
+            .into_iter()
+            .filter(|(path, _)| after.as_ref().is_none_or(|after| path > after))
+            .collect(),
+    ))
 }
 
 fn optional_cstr(value: *const c_char, name: &str) -> Result<Option<String>, String> {
@@ -348,11 +416,11 @@ pub unsafe extern "C" fn od_table_stat_open(
                 return std::ptr::null_mut();
             }
         };
-        match block_on(odop.op.stat_options(path, options)) {
-            Ok(metadata) => {
+        match stat_file_or_dir(&odop.op, path, options) {
+            Ok(entry) => {
                 set_ok(err);
                 Box::into_raw(Box::new(OdTableCursor {
-                    source: CursorSource::One(Box::new(Some((path.to_owned(), metadata)))),
+                    source: CursorSource::Entries(vec![entry].into_iter()),
                     self_path: None,
                     current: None,
                 }))
@@ -400,11 +468,6 @@ pub unsafe extern "C" fn od_table_list_open(
                 return std::ptr::null_mut();
             }
         };
-        let odop = &*op;
-        if let Err((code, message)) = require(&odop.scheme, odop.cap.list(), "list") {
-            set_error(err, code, message);
-            return std::ptr::null_mut();
-        }
         let options = match list_options(raw_options) {
             Ok(options) => ListOptions { glob, ..options },
             Err(message) => {
@@ -412,20 +475,45 @@ pub unsafe extern "C" fn od_table_list_open(
                 return std::ptr::null_mut();
             }
         };
-        match block_on(odop.op.lister_options(path, options)) {
-            Ok(lister) => {
+        match list_cursor(&*op, path, options) {
+            Ok(cursor) => {
                 set_ok(err);
-                Box::into_raw(Box::new(OdTableCursor {
-                    source: CursorSource::List(lister),
-                    self_path: Some(normalize_path(path).trim_matches('/').to_owned()),
-                    current: None,
-                }))
+                Box::into_raw(Box::new(cursor))
             }
-            Err(error) => {
-                set_opendal_error(err, &error);
+            Err((code, message)) => {
+                set_error(err, code, message);
                 std::ptr::null_mut()
             }
         }
+    })
+}
+
+fn list_cursor(
+    odop: &OdOperator,
+    path: &str,
+    options: ListOptions,
+) -> Result<OdTableCursor, (OdErrorCode, String)> {
+    let directory = match options.glob {
+        Some(_) => {
+            require(&odop.scheme, odop.cap.list(), "list")?;
+            path.to_owned()
+        }
+        None => match named(odop, path, StatOptions::default(), &options)? {
+            Named::Files(files) => {
+                return Ok(OdTableCursor {
+                    source: CursorSource::Entries(files.into_iter()),
+                    self_path: None,
+                    current: None,
+                })
+            }
+            Named::Directory(directory) => directory,
+        },
+    };
+    let lister = block_on(odop.op.lister_options(&directory, options)).map_err(from_opendal)?;
+    Ok(OdTableCursor {
+        source: CursorSource::List(lister),
+        self_path: Some(normalize_path(&directory).trim_matches('/').to_owned()),
+        current: None,
     })
 }
 
@@ -497,8 +585,8 @@ pub unsafe extern "C" fn od_table_cursor_next(
         let cursor = &mut *cursor;
         loop {
             let row = match &mut cursor.source {
-                CursorSource::One(entry) => entry
-                    .take()
+                CursorSource::Entries(entries) => entries
+                    .next()
                     .map(|(path, metadata)| OwnedRow::from_parts(path, metadata)),
                 CursorSource::List(lister) => match block_on(lister.try_next()) {
                     Ok(entry) => entry.map(OwnedRow::new),
@@ -612,7 +700,6 @@ pub unsafe extern "C" fn od_table_du_open(
                 return std::ptr::null_mut();
             }
         };
-        let from_opendal = |error: opendal::Error| (opendal_error_code(&error), error.to_string());
         let list = |path: &str, options: ListOptions| {
             require(&odop.scheme, odop.cap.list(), "list")?;
             block_on(odop.op.list_options(path, options))
@@ -628,23 +715,16 @@ pub unsafe extern "C" fn od_table_du_open(
                 },
             )
         } else {
-            match block_on(odop.op.stat(target)) {
-                Ok(metadata) if metadata.is_file() => Ok(vec![(target.to_owned(), metadata)]),
-                Ok(_) => {
-                    let directory = if target.ends_with('/') {
-                        target.to_owned()
-                    } else {
-                        format!("{target}/")
-                    };
-                    list(
-                        &directory,
-                        ListOptions {
-                            recursive: true,
-                            ..options
-                        },
-                    )
-                }
-                Err(error) => Err(from_opendal(error)),
+            match named(odop, target, StatOptions::default(), &options) {
+                Ok(Named::Files(files)) => Ok(files),
+                Ok(Named::Directory(directory)) => list(
+                    &directory,
+                    ListOptions {
+                        recursive: true,
+                        ..options
+                    },
+                ),
+                Err(error) => Err(error),
             }
         };
         let entries = match entries {
@@ -656,7 +736,7 @@ pub unsafe extern "C" fn od_table_du_open(
         };
         let mut groups: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
         for (path, metadata) in entries {
-            if !metadata.is_file() {
+            if metadata.is_dir() {
                 continue;
             }
             let group = groups.entry(parent(&path).to_owned()).or_default();
@@ -1011,7 +1091,60 @@ pub unsafe extern "C" fn od_table_copy_open(
                 return std::ptr::null_mut();
             }
         };
-        if let Some((base, glob)) = source_split {
+        let listing = match source_split {
+            Some((base, glob)) => Some((
+                base,
+                ListOptions {
+                    glob: Some(glob.to_owned()),
+                    ..Default::default()
+                },
+            )),
+            None => {
+                let source_stat = StatOptions {
+                    version: options.source_version.clone(),
+                    ..Default::default()
+                };
+                match named(source_op, source, source_stat, &ListOptions::default()) {
+                    Ok(Named::Directory(base)) => Some((
+                        base,
+                        ListOptions {
+                            recursive: true,
+                            ..Default::default()
+                        },
+                    )),
+                    Ok(Named::Files(files)) => {
+                        for (path, metadata) in files {
+                            if !metadata.is_file() {
+                                set_error(
+                                    err,
+                                    OdErrorCode::InvalidInput,
+                                    format!("{path} is not a file"),
+                                );
+                                return std::ptr::null_mut();
+                            }
+                            let source_size = metadata.content_length();
+                            if let Some(hint) = options.source_content_length_hint {
+                                if hint != source_size {
+                                    set_error(
+                                        err,
+                                        OdErrorCode::InvalidInput,
+                                        format!("source_content_length_hint={hint} does not match source size {source_size}"),
+                                    );
+                                    return std::ptr::null_mut();
+                                }
+                            }
+                            pairs.push((path, destination.to_owned(), source_size));
+                        }
+                        None
+                    }
+                    Err((code, message)) => {
+                        set_error(err, code, message);
+                        return std::ptr::null_mut();
+                    }
+                }
+            }
+        };
+        if let Some((base, list_options)) = listing {
             if options.source_content_length_hint.is_some() || options.source_version.is_some() {
                 set_error(
                     err,
@@ -1020,13 +1153,11 @@ pub unsafe extern "C" fn od_table_copy_open(
                 );
                 return std::ptr::null_mut();
             }
-            let entries = match block_on(source_op.op.list_options(
-                &base,
-                ListOptions {
-                    glob: Some(glob.to_owned()),
-                    ..Default::default()
-                },
-            )) {
+            if let Err((code, message)) = require(&source_op.scheme, source_op.cap.list(), "list") {
+                set_error(err, code, message);
+                return std::ptr::null_mut();
+            }
+            let entries = match block_on(source_op.op.list_options(&base, list_options)) {
                 Ok(entries) => entries,
                 Err(error) => {
                     set_opendal_error(err, &error);
@@ -1040,72 +1171,6 @@ pub unsafe extern "C" fn od_table_copy_open(
                 }
                 let dest = join_dest(destination, strip_base(&base, &path));
                 pairs.push((path, dest, metadata.content_length()));
-            }
-        } else {
-            let source_metadata = match block_on(source_op.op.stat_options(
-                source,
-                StatOptions {
-                    version: options.source_version.clone(),
-                    ..Default::default()
-                },
-            )) {
-                Ok(metadata) => metadata,
-                Err(error) => {
-                    set_opendal_error(err, &error);
-                    return std::ptr::null_mut();
-                }
-            };
-            if source_metadata.is_file() {
-                let source_size = source_metadata.content_length();
-                if let Some(hint) = options.source_content_length_hint {
-                    if hint != source_size {
-                        set_error(
-                            err,
-                            OdErrorCode::InvalidInput,
-                            format!(
-                                "source_content_length_hint={hint} does not match source size {source_size}"
-                            ),
-                        );
-                        return std::ptr::null_mut();
-                    }
-                }
-                pairs.push((source.to_owned(), destination.to_owned(), source_size));
-            } else {
-                if options.source_content_length_hint.is_some() || options.source_version.is_some()
-                {
-                    set_error(
-                        err,
-                        OdErrorCode::InvalidInput,
-                        "source_content_length_hint and source_version are only valid for single-file copy",
-                    );
-                    return std::ptr::null_mut();
-                }
-                let base = if source.ends_with('/') {
-                    source.to_owned()
-                } else {
-                    format!("{source}/")
-                };
-                let entries = match block_on(source_op.op.list_options(
-                    &base,
-                    ListOptions {
-                        recursive: true,
-                        ..Default::default()
-                    },
-                )) {
-                    Ok(entries) => entries,
-                    Err(error) => {
-                        set_opendal_error(err, &error);
-                        return std::ptr::null_mut();
-                    }
-                };
-                for entry in entries {
-                    let (path, metadata) = entry.into_parts();
-                    if !metadata.is_file() {
-                        continue;
-                    }
-                    let dest = join_dest(destination, strip_base(&base, &path));
-                    pairs.push((path, dest, metadata.content_length()));
-                }
             }
         }
 

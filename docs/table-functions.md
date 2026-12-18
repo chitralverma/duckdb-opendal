@@ -14,6 +14,32 @@ Inspect and manage storage from SQL. Every function takes URLs in the usual
 | [`opendal_metrics`](observability.md#opendal_metrics) | Count operations, requests and retries             |
 | `opendal_version()`                                   | Extension and OpenDAL versions (a scalar function) |
 
+## Paths
+
+`opendal_ls`, `opendal_stat`, `opendal_du` and `opendal_copy` read a path the
+same way, as `ls`, `stat`, `du` and `cp` do on Linux:
+
+| Path                       | Names                                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ends with `/`, or the root | The directory. A missing directory gives no rows: on an object store, a directory exists only while it holds entries. `opendal_stat` fails with `NotFound`.  |
+| Contains a wildcard        | The matches of the [glob](#glob-patterns). No match gives no rows. `opendal_stat` takes no glob.                                                             |
+| Any other path             | The file at the path, else the directory `path/`. If both exist, the file: add `/` for the directory. If neither exists, the function fails with `NotFound`. |
+
+- A path does not match the paths that start with it: `…/data` does not name
+  `data.csv`. Use `…/data*` for a prefix match.
+- A file needs `stat` access only. A directory or a glob also needs `list`
+  access, which `http` does not have.
+- `start_after`, `versions` and `deleted` apply to what the path names. A file
+  is listed only if its path sorts after `start_after`. With `versions` or
+  `deleted`, a deleted file or directory also counts: a file path lists the
+  versions of that file.
+- On `fs`, a symbolic link names its target, and a broken link names nothing.
+  A fifo is an entry with size 0, which `opendal_copy` does not copy.
+- A directory without a trailing `/` costs one or two `stat` requests before
+  the listing. With `versions` or `deleted`, one listing of the paths that
+  start with the path replaces them. With an option, `opendal_stat` does not
+  look for `path/`.
+
 ## `opendal_ls`
 
 ```sql
@@ -27,7 +53,8 @@ SELECT * FROM opendal_ls('s3://warehouse/data/', recursive := true);
 SELECT * FROM opendal_ls('s3://warehouse/data/**/part-[0-9].parquet');
 ```
 
-A path that contains a wildcard switches to glob mode: see
+A file gives one row and a directory gives its entries: see [Paths](#paths). A
+path that contains a wildcard switches to glob mode: see
 [Glob patterns](#glob-patterns). In glob mode, the pattern sets the depth and
 `recursive` has no effect.
 
@@ -58,8 +85,8 @@ SELECT * FROM opendal_stat(
 SELECT directory, file_count, total_size FROM opendal_du('s3://warehouse/data/');
 ```
 
-Rolls sizes up per parent directory. Accepts a file, a directory or a
-[glob](#glob-patterns); files and glob matches are grouped by their parent.
+Counts the entries that `opendal_ls` lists for the same [path](#paths) with
+`recursive`, except directories, and rolls their sizes up per parent directory.
 Also takes `start_after`, `versions` and `deleted`.
 
 ## `opendal_copy`
@@ -78,9 +105,10 @@ SELECT * FROM opendal_copy('s3://warehouse/data/', 'azblob://backup/data/');
 SELECT * FROM opendal_copy('s3://warehouse/data/**/*.parquet', 'azblob://backup/');
 ```
 
-Returns one row per copied object — `source`, `destination`, `bytes_copied`,
-`metadata` — as each copy commits. For a directory or [glob](#glob-patterns)
-source, each file keeps its path relative to the fixed part of the source.
+Copies the files that the source [path](#paths) names. Returns one row per
+copied object — `source`, `destination`, `bytes_copied`, `metadata` — as each
+copy commits. For a directory or [glob](#glob-patterns) source, each file keeps
+its path relative to the fixed part of the source.
 
 Options: `if_not_exists`, `if_match`, `if_none_match`, `if_version_match`,
 `if_version_not_match` (conditions on the destination), `concurrent`,
