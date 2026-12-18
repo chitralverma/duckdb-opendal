@@ -7,7 +7,6 @@ Environment: `DUCKDB_VERSION`, `GH_TOKEN`, and the `CI_DUCKDB_CLI_*` of `ci_phas
 
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
@@ -62,17 +61,7 @@ def run_cli(cli, sql):
 
 def main():
     folder, asset_name = sys.argv[1:]
-    if (
-        not asset_name.endswith(".duckdb_extension")
-        or pathlib.Path(asset_name).name != asset_name
-        or "/" in asset_name
-        or "\\" in asset_name
-    ):
-        sys.exit(f"invalid release asset name: {asset_name!r}")
     version = os.environ["DUCKDB_VERSION"]
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", version):
-        print(f"::notice::DuckDB {version} is not a release, so no release CLI loads the extension.")
-        return 0
     (extension,) = pathlib.Path(folder).glob("*.duckdb_extension")
     extension = extension.resolve()
     cli = release_cli(version)

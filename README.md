@@ -140,6 +140,8 @@ INSTALL 'opendal.<duckdb_version>.<arch>.duckdb_extension';
 LOAD opendal;
 ```
 
+Use `FORCE INSTALL` to replace an existing `opendal` install.
+
 ---
 
 User guides live in [docs/](docs/README.md):
