@@ -562,7 +562,6 @@ jobs:
     with:
       extension_name: opendal
       duckdb_version: ${{ needs.plan.outputs.duckdb_version }}
-      duckdb_tag: ${{ needs.plan.outputs.duckdb_commit != '' && needs.plan.outputs.duckdb_version || '' }}
       duckdb_commit: ${{ needs.plan.outputs.duckdb_commit }}
       ci_tools_version: ${{ needs.plan.outputs.ci_tools_version }}
       exclude_archs: ${{ needs.plan.outputs.exclude_archs }}
