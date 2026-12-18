@@ -1,0 +1,124 @@
+# Single Rust licence allow-list and `cargo-about` config for third-party notices.
+
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+]
+
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+ignore-transitive-dependencies = false
+
+# Exclude the workspace crate itself (`duckdb-opendal`, MIT).
+private = { ignore = true }
+
+# Release targets built by `MainDistributionPipeline.yml` and `CMakeLists.txt`.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
+# Git checkout root contains 100+ subcrate `LICENSE` files; pin the root `LICENSE`.
+[opendal.clarify]
+license = "Apache-2.0"
+
+[[opendal.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "132aa705aeb94a1386cb18af8dbd954d1f6b4d3a177611ccb7ab24d20b070d4d"
+
+# Combined Apache-2.0 + ISC `LICENSE` file with Amazon copyright notice.
+[aws-lc-rs.clarify]
+license = "ISC AND (Apache-2.0 OR ISC)"
+
+[[aws-lc-rs.clarify.files]]
+path = "LICENSE"
+license = "ISC AND Apache-2.0"
+checksum = "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7"
+
+# Bundles AWS-LC, BoringSSL, OpenSSL, mlkem-native, mldsa-native, fiat-crypto, s2n-bignum and jitterentropy.
+[aws-lc-sys.clarify]
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "ISC AND Apache-2.0 AND MIT AND BSD-3-Clause"
+checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
+
+[[aws-lc-sys.clarify.files]]
+path = "aws-lc/third_party/fiat/LICENSE"
+license = "MIT"
+checksum = "43e358d7b6eb109d0f51f7b3a090fd82607965767c25fadee39e922475de2061"
+
+# Crate metadata says MIT, but the packaged `LICENSE` and `src/lib.rs` header are Apache-2.0 (TiKV).
+[fastant.clarify]
+license = "Apache-2.0"
+
+[[fastant.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+
+[[fastant.clarify.files]]
+path = "src/lib.rs"
+license = "Apache-2.0"
+start = "// Copyright 2021 TiKV Project Authors."
+end = "Licensed under Apache-2.0."
+checksum = "1f9eeae6b119d6949a6b2647311b0f3fadaf37a17c444fa4666b67ce1bf201ea"
+
+# Crate metadata says MIT only, but `build.rs` compiles bundled `liblz4/lib/*.c` (BSD-2-Clause).
+[lz4-sys.clarify]
+license = "MIT AND BSD-2-Clause"
+
+[[lz4-sys.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+checksum = "77633124ac69bf094e06cf9f3157c54d6e51d6b58a38d4f28141947815ecadfa"
+
+[[lz4-sys.clarify.files]]
+path = "liblz4/lib/LICENSE"
+license = "BSD-2-Clause"
+checksum = "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c"
+
+# Pin bindings (BSD-3-Clause), Zstandard (BSD-3-Clause), legacy decoders (BSD-2-Clause), threading (BSD-3-Clause), and `divsufsort.c` (MIT).
+[zstd-sys.clarify]
+license = "BSD-3-Clause AND BSD-2-Clause AND MIT"
+
+[[zstd-sys.clarify.files]]
+path = "LICENSE"
+license = "BSD-3-Clause"
+checksum = "ce4868c8e4ebe47a7d4b3c93dbf6b802033e5ae2fa7638098173f80836daac60"
+
+[[zstd-sys.clarify.files]]
+path = "zstd/LICENSE"
+license = "BSD-3-Clause"
+checksum = "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
+
+[[zstd-sys.clarify.files]]
+path = "LICENSE.BSD-2-Clause"
+license = "BSD-2-Clause"
+checksum = "982cd76c8a6b5c597aa999be672c4f16b953eb6d074fe29c0a931d7aae2c8fc2"
+
+[[zstd-sys.clarify.files]]
+path = "zstd/lib/common/threading.c"
+license = "BSD-3-Clause"
+start = "/**"
+end = "*/"
+checksum = "71f50cb1c6cd3bf6a7af685583f10034aa161ad776a98eaa2e3aa5210332e224"
+
+[[zstd-sys.clarify.files]]
+path = "zstd/lib/dictBuilder/divsufsort.c"
+license = "MIT"
+start = "/*"
+end = "*/"
+checksum = "ac2eeb74eb9433f1be1d19e7da49b7c0778ead3d760d5aa7aba980647316e9c5"

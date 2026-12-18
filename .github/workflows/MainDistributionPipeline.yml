@@ -186,6 +186,30 @@ jobs:
           path: *rust-tests-cache
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  notices:
+    name: Third-party notices
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-about@0.9.3
+      - name: Generate third-party notices
+        env:
+          DUCKDB_VERSION: ${{ needs.plan.outputs.duckdb_release }}
+        run: make notices PYTHON=python3
+      - name: Upload third-party notices
+        uses: actions/upload-artifact@v7
+        with:
+          if-no-files-found: error
+          name: THIRD_PARTY_NOTICES
+          path: build/THIRD_PARTY_NOTICES.txt
+          overwrite: true
+
   build:
     name: ${{ matrix.duckdb_arch }}
     needs: [plan, cpp-checks, rust-checks]
@@ -624,15 +648,19 @@ jobs:
           RUN_ID: ${{ steps.resolve.outputs.run_id }}
         run: &verify-artifacts |
           artifacts=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" --paginate \
-            --jq '.artifacts[] | select(.name | test("^opendal-v[0-9]+\\.[0-9]+\\.[0-9]+-extension-"))')
+            --jq '.artifacts[] | select((.name | test("^opendal-v[0-9]+\\.[0-9]+\\.[0-9]+-extension-")) or .name == "THIRD_PARTY_NOTICES")')
           expired=$(jq -rs '[.[] | select(.expired) | .name] | unique | join(", ")' <<<"$artifacts")
           if [ -n "$expired" ]; then
             echo "::error::Artifacts of main push run $RUN_ID expired: $expired."
             exit 1
           fi
+          if ! jq -se 'any(.[]; .name == "THIRD_PARTY_NOTICES" and (.expired | not))' <<<"$artifacts" >/dev/null; then
+            echo "::error::Missing THIRD_PARTY_NOTICES artifact in main push run $RUN_ID."
+            exit 1
+          fi
           targets=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
             --jq '.jobs[] | select(.name | test("^(linux|osx|windows)_[a-z0-9_]+$")) | .name')
-          present=$(jq -rs '[.[] | select(.expired | not) | .name | sub("^opendal-v[0-9]+\\.[0-9]+\\.[0-9]+-extension-"; "")] | unique' <<<"$artifacts")
+          present=$(jq -rs '[.[] | select((.expired | not) and (.name | test("^opendal-v[0-9]+\\.[0-9]+\\.[0-9]+-extension-"))) | .name | sub("^opendal-v[0-9]+\\.[0-9]+\\.[0-9]+-extension-"; "")] | unique' <<<"$artifacts")
           missing=$(jq -rRn --argjson present "$present" '[inputs | select(length > 0 and (. as $t | $present | index($t) | not))] | join(", ")' <<<"$targets")
           if [ -z "$targets" ] || [ -n "$missing" ]; then
             echo "::error::Missing extension artifacts in main push run $RUN_ID for targets: ${missing:-all}."
@@ -645,6 +673,13 @@ jobs:
           run-id: ${{ steps.resolve.outputs.run_id }}
           pattern: 'opendal-*-extension-*'
           path: raw-dist
+      - name: Download third-party notices from main run
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          name: THIRD_PARTY_NOTICES
+          path: dist
       - name: Rename and flatten artifacts
         run: &flatten-artifacts |
           shopt -s nullglob
@@ -659,7 +694,11 @@ jobs:
             mv "${files[0]}" "dist/${dir_name}.duckdb_extension"
           done
           shopt -u nullglob
-          sha256sum dist/*.duckdb_extension
+          if [ ! -s dist/THIRD_PARTY_NOTICES.txt ]; then
+            echo "::error::Expected non-empty dist/THIRD_PARTY_NOTICES.txt."
+            exit 1
+          fi
+          sha256sum dist/*.duckdb_extension dist/THIRD_PARTY_NOTICES.txt
       - name: Create draft release and upload assets
         uses: softprops/action-gh-release@v3
         with:
@@ -723,6 +762,14 @@ jobs:
           run-id: ${{ steps.resolve.outputs.run_id }}
           pattern: 'opendal-*-extension-*'
           path: raw-dist
+      - name: Download third-party notices from main run
+        if: steps.resolve.outputs.should_publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          name: THIRD_PARTY_NOTICES
+          path: dist
       - name: Rename and flatten artifacts
         if: steps.resolve.outputs.should_publish == 'true'
         run: *flatten-artifacts
@@ -740,7 +787,7 @@ jobs:
           if gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"
           fi
-          gh release create nightly dist/*.duckdb_extension \
+          gh release create nightly dist/*.duckdb_extension dist/THIRD_PARTY_NOTICES.txt \
             --prerelease \
             --latest=false \
             --target "$COMMIT" \
@@ -750,7 +797,7 @@ jobs:
   # A skipped job passes a required check.
   result:
     if: always()
-    needs: [plan, cpp-checks, rust-checks, rust-tests, build, tier-backend, create-release-draft, publish-nightly]
+    needs: [plan, cpp-checks, rust-checks, rust-tests, notices, build, tier-backend, create-release-draft, publish-nightly]
     runs-on: ubuntu-latest
     permissions:
       contents: read

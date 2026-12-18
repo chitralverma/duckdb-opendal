@@ -72,8 +72,11 @@ test-tiers: ## Run every tier like CI does (needs Docker), then print results
 	rm -f build/test-configs/$*.json
 
 # ── Rust convenience targets (crate lives in opendal/core) ───────────────────
-.PHONY: rust-build rust-test rust-fmt rust-fmt-check cpp-fmt format-all rust-lint rust-clean cargo-clean clean-all help
+.PHONY: rust-build rust-test rust-fmt rust-fmt-check cpp-fmt format-all rust-lint rust-clean cargo-clean notices clean-all help
 CARGO_MANIFEST := opendal/Cargo.toml
+CARGO_ABOUT ?= cargo-about
+NOTICES_OUT ?= build/THIRD_PARTY_NOTICES.txt
+PYTHON ?= $(if $(shell command -v uv 2>/dev/null),uv run --no-dev python,python3)
 
 rust-build: ## Build the Rust core (release)
 	cargo build --release --manifest-path $(CARGO_MANIFEST)
@@ -94,6 +97,9 @@ rust-lint: ## Lint the Rust sources (clippy, warnings as errors)
 
 rust-clean cargo-clean: ## Clean the Rust build artifacts (target/)
 	cargo clean --manifest-path $(CARGO_MANIFEST)
+
+notices: ## Generate third-party licence notices (build/THIRD_PARTY_NOTICES.txt)
+	$(PYTHON) scripts/generate_notices.py --output "$(NOTICES_OUT)" --cargo-about "$(CARGO_ABOUT)"
 
 # Make the extension-ci-tools `clean` also clean the Rust artifacts, so a single
 # `make clean` is consistent. `clean-all` is a friendly alias.
