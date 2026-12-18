@@ -9,10 +9,14 @@ retry() {
   local d; for d in 10 30 0; do "$@" && return 0; [ "$d" -gt 0 ] || return 1; sleep "$d"; done
 }
 
+job_state() {
+  JOB="$1" gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.JOB) | "\(.status) \(.conclusion)"' | tr -d '\r'
+}
+
 poll_job() {
   local job=$1 state='' d
   for d in 5 15 0; do
-    state=$(JOB="$job" gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.JOB) | "\(.status) \(.conclusion)"' | tr -d '\r') || state=
+    state=$(job_state "$job") || state=
     [ -n "$state" ] && { printf '%s\n' "$state"; return 0; }
     [ "$d" -gt 0 ] || return 1
     sleep "$d"
@@ -20,10 +24,12 @@ poll_job() {
 }
 
 plan() {
-  local sub_sha tags version all=true changed exclude='wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw' opt_in='osx_amd64;windows_arm64' matrices build_matrix dist
+  # WASM: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
+  # MinGW: the Rtools toolchain lacks libgcc_eh.a, which rustc needs for the gnu target. MSVC builds Windows.
+  local sub_sha tags version all=true changed exclude='wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw' opt_in='osx_amd64;windows_arm64' build_matrix dist
   sub_sha=$(git rev-parse HEAD:duckdb)
   tags=$(retry git ls-remote --tags https://github.com/duckdb/duckdb)
-  version=$(awk -v c="$sub_sha" '$1 == c { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+  version=$(awk -v c="$sub_sha" '$1 == c { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
   [ -n "$version" ] || die "The duckdb submodule is at $sub_sha, which has no DuckDB release tag."
   if [ "$EVENT" = pull_request ]; then
     # HEAD is the merge commit, so HEAD^1 is the base branch.
@@ -35,12 +41,12 @@ plan() {
     opt_in=
   fi
   make -C extension-ci-tools/scripts/extbuild build -s
-  matrices=$(mktemp); trap 'rm -f "$matrices"' EXIT
+  TMP_FILE=$(mktemp); trap 'rm -f "$TMP_FILE"' EXIT
   extension-ci-tools/scripts/extbuild/build/extbuild matrix --input extension-ci-tools/config/distribution_matrix.json \
-    --exclude "$exclude" --opt-in "$opt_in" --reduced-ci-mode disabled --out "$matrices"
+    --exclude "$exclude" --opt-in "$opt_in" --reduced-ci-mode disabled --out "$TMP_FILE"
   build_matrix=$(jq -cRn '{include: [inputs | capture("^(?<os>linux|osx|windows)_matrix=(?<m>.+)$") | .os as $os
     | (.m | fromjson | .include // [])[] | . + {ci_platform: {linux: "linux", osx: "macos", windows: "windows"}[$os],
-    tier_backend: ("opendal-" + (.duckdb_arch | gsub("_"; "-")))}]}' "$matrices")
+    tier_backend: ("opendal-" + (.duckdb_arch | gsub("_"; "-")))}]}' "$TMP_FILE")
   echo "build_matrix=$build_matrix"
   dist=extension-ci-tools/.github/workflows/_extension_distribution.yml
   out "version=$version" "rust_inputs=$RUST_INPUTS" "build_matrix=$build_matrix" \
@@ -112,11 +118,10 @@ load_release_cli() {
 }
 
 tier_backend_cli() {
-  local d; mkdir -p build/release
-  for d in 10 30 0; do
-    gh release download "$DUCKDB_RELEASE" -R duckdb/duckdb -p duckdb-cli-linux-amd64.tar.gz -O - | tar -xz -C build/release duckdb && return 0
-    [ "$d" -gt 0 ] || return 1; sleep "$d"
-  done
+  mkdir -p build/release
+  TMP_FILE=$(mktemp); trap 'rm -f "$TMP_FILE"' EXIT
+  retry gh release download "$DUCKDB_RELEASE" -R duckdb/duckdb -p duckdb-cli-linux-amd64.tar.gz -O "$TMP_FILE" --clobber
+  tar -xzf "$TMP_FILE" -C build/release duckdb
 }
 
 tier_backend_serve() {
@@ -128,7 +133,7 @@ tier_backend_serve() {
   trap 'kill -- -"$server" 2>/dev/null || true' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
   while kill -0 "$server" 2>/dev/null; do
     for _ in $(seq 1 24); do kill -0 "$server" 2>/dev/null || break 2; sleep 5; done
-    if ! state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"'); then
+    if ! state=$(job_state "$TARGET_JOB"); then
       echo "::warning::Could not read the status of $TARGET_JOB; retrying."; continue
     fi
     case "$state" in
@@ -143,9 +148,9 @@ tier_backend_serve() {
 resolve_release() {
   local row rid status conclusion url prev
   row=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --commit "$COMMIT" \
-    --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty | [.databaseId, .status, .conclusion, .url] | @tsv')
+    --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty | [(.databaseId | tostring), .status, (.conclusion // ""), .url] | join("|")')
   [ -n "$row" ] || die "No push run of MainDistributionPipeline.yml on main exists for commit $COMMIT."
-  IFS=$'\t' read -r rid status conclusion url <<<"$row"
+  IFS='|' read -r rid status conclusion url <<<"$row"
   [ "$status" = completed ] || die "Main push run $rid ($url) for commit $COMMIT is still running ($status)."
   [ "$conclusion" = success ] || die "Main push run $rid ($url) for commit $COMMIT did not succeed ($conclusion)."
   prev=$(gh release list --exclude-pre-releases --exclude-drafts --limit 2 --json tagName --jq '[.[] | select(.tagName != env.TAG)][0].tagName // ""')
@@ -155,9 +160,9 @@ resolve_release() {
 resolve_nightly() {
   local row rid sha url current
   row=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --status success \
-    --limit 1 --json databaseId,headSha,url --jq '.[0] // empty | [.databaseId, .headSha, .url] | @tsv')
+    --limit 1 --json databaseId,headSha,url --jq '.[0] // empty | [(.databaseId | tostring), .headSha, .url] | join("|")')
   [ -n "$row" ] || die "No successful push run of MainDistributionPipeline.yml on main exists."
-  IFS=$'\t' read -r rid sha url <<<"$row"
+  IFS='|' read -r rid sha url <<<"$row"
   current=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq '.object.sha' 2>/dev/null || true)
   if [ "$current" = "$sha" ] && gh release view nightly >/dev/null 2>&1; then
     echo "Nightly pre-release is already at $sha (main push run $rid); nothing to publish."
@@ -176,7 +181,9 @@ verify_artifacts() {
   job_targets=$(latest_jobs --jq '.jobs[] | select(.name | test("^(linux|osx|windows)_[a-z0-9_]+$")) | .name')
   present=$(jq -rs '[.[] | select((.expired | not) and (.name | test(env.ARTIFACT_NAME_RE))) | .name | capture(env.ARTIFACT_NAME_RE).arch] | unique' <<<"$artifacts")
   missing=$(jq -rRn --argjson present "$present" '[inputs | select(length > 0 and (. as $t | $present | index($t) | not))] | join(", ")' <<<"$job_targets")
-  [ -n "$job_targets" ] && [ -z "$missing" ] || die "Missing extension artifacts in main push run $RUN_ID for targets: ${missing:-all}."
+  if [ -z "$job_targets" ] || [ -n "$missing" ]; then
+    die "Missing extension artifacts in main push run $RUN_ID for targets: ${missing:-all}."
+  fi
 }
 
 flatten_artifacts() {
@@ -184,7 +191,9 @@ flatten_artifacts() {
   shopt -s nullglob; mkdir -p dist
   for dir in raw-dist/*/; do
     dir_name=$(basename "$dir"); files=("$dir"*.duckdb_extension)
-    [ "${#files[@]}" -eq 1 ] && [ -s "${files[0]}" ] || die "Expected one non-empty .duckdb_extension file in $dir_name."
+    if [ "${#files[@]}" -ne 1 ] || [ ! -s "${files[0]}" ]; then
+      die "Expected one non-empty .duckdb_extension file in $dir_name."
+    fi
     asset=$(jq -Rre "$RELEASE_ASSET_FILTER" <<<"$dir_name") || die "Unexpected artifact name: $dir_name."
     [ ! -e "dist/$asset" ] || die "Duplicate release asset name '$asset' for $dir_name."
     mv "${files[0]}" "dist/$asset"
@@ -210,7 +219,7 @@ result_summary() {
     if grep -qxF "$target" <<<"$not_started"; then rm -f "build/tier-results/$target.json"; fi
   done
   # shellcheck disable=SC2086
-  python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "${SUMMARY_OUT:-$GITHUB_STEP_SUMMARY}"
+  python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "$GITHUB_STEP_SUMMARY"
 }
 
 result_gate() {
