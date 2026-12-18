@@ -129,9 +129,21 @@ Each release pins a DuckDB version and an Apache OpenDAL release or revision:
 `v2.0.x` = any patch on the DuckDB v2.0 line. The row lists what that release
 shipped; for the services in *your* build run `FROM opendal_schemes();`.
 
-See the [releases](https://github.com/chitralverma/duckdb-opendal/releases) for
-per-version notes, and [MAINTAINING.md](MAINTAINING.md) for how these versions
-are upgraded.
+See [GitHub Releases](https://github.com/chitralverma/duckdb-opendal/releases)
+for per-version notes and unsigned per-platform binaries, and
+[MAINTAINING.md](MAINTAINING.md) for how these versions are upgraded.
+
+To install a downloaded release asset, start `duckdb -unsigned` and run:
+
+```sql
+INSTALL 'opendal.<duckdb_version>.<arch>.duckdb_extension';
+LOAD opendal;
+```
+
+Match `<duckdb_version>` to `SELECT version();` and `<arch>` to
+`PRAGMA platform;`. Start later sessions that load `opendal` with
+`duckdb -unsigned`. Use `FORCE INSTALL` to replace an existing `opendal`
+install.
 
 ---
 

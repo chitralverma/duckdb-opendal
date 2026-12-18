@@ -80,8 +80,8 @@ Complete only when:
   and the `extension-ci-tools` submodule is at the new branch head.
 - The static and loadable `opendal` targets link.
 - `make rust-test`, `make test-cpp` and `make test-tiers` pass.
-- Every target job of the PR run passes. Each job loads its uploaded file in the
-  DuckDB release CLI of the tag.
+- Every target job of the PR run passes, including the release CLI check (see
+  [CI](../../../CONTRIBUTING.md#ci)).
 
 ## Then
 
