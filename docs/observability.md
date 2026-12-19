@@ -217,8 +217,9 @@ Each retry, each [hedge](configuration.md#hedge_config) and each request that a
 [timeout](configuration.md#timeout_config) stops writes its own `HTTP` entry.
 The requests of a query include the work that it starts in the background. That
 work includes the parts of a multipart write, the directory listings of a glob,
-concurrent reads and deletes, and cache fills. A cache fill that finishes after
-a timed-out read drops its post-return entry.
+concurrent reads and deletes, and cache fills. A cache fill can end after the
+read that started it returns, for example when a query stops early. Such a
+fill writes no entry.
 
 An `HTTP` entry has these values:
 
@@ -250,7 +251,9 @@ a relation in a client API, writes entries without a `query_id`. DuckDB writes
 its own log file without logging, so the writes of a log file on an `opendal`
 URL write no entries.
 
-Entries flush on the calling thread when each extension call returns.
+The extension writes the entries of a call when the call returns. So the
+`timestamp` of an entry in `duckdb_logs` is when it was written. Use
+`request.start_time` for when the request started.
 
 ## Examples
 
