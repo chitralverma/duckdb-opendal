@@ -6,8 +6,8 @@ use std::future::IntoFuture;
 use crate::capability::require;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::cstr;
+use crate::logging::{block_on, OdLogSink, Sink};
 use crate::operator::OdOperator;
-use crate::runtime::block_on;
 
 /// Adapt a capability `require` check into a `MutErr::Unsupported`.
 fn guard(scheme: &str, supported: bool, op_name: &str) -> Result<(), MutErr> {
@@ -24,8 +24,10 @@ fn guard(scheme: &str, supported: bool, op_name: &str) -> Result<(), MutErr> {
 pub unsafe extern "C" fn od_create_dir(
     op: *const OdOperator,
     path: *const c_char,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i32 {
+    let sink = Sink::take(sink);
     run(op, err, |o| {
         let p = match cstr(path) {
             Some(s) => s,
@@ -38,7 +40,7 @@ pub unsafe extern "C" fn od_create_dir(
         } else {
             format!("{p}/")
         };
-        block_on(o.op.create_dir(&p)).map_err(MutErr::Opendal)
+        block_on(sink.as_ref(), o.op.create_dir(&p)).map_err(MutErr::Opendal)
     })
 }
 
@@ -53,8 +55,10 @@ pub unsafe extern "C" fn od_remove(
     op: *const OdOperator,
     path: *const c_char,
     recursive: u8,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i32 {
+    let sink = Sink::take(sink);
     run(op, err, |o| {
         let p = match cstr(path) {
             Some(s) => s,
@@ -62,9 +66,13 @@ pub unsafe extern "C" fn od_remove(
         };
         guard(&o.scheme, o.cap.delete(), "delete")?;
         if recursive != 0 {
-            block_on(o.op.delete_with(p).recursive(true).into_future()).map_err(MutErr::Opendal)
+            block_on(
+                sink.as_ref(),
+                o.op.delete_with(p).recursive(true).into_future(),
+            )
+            .map_err(MutErr::Opendal)
         } else {
-            block_on(o.op.delete(p)).map_err(MutErr::Opendal)
+            block_on(sink.as_ref(), o.op.delete(p)).map_err(MutErr::Opendal)
         }
     })
 }
@@ -83,8 +91,10 @@ pub unsafe extern "C" fn od_remove_many(
     op: *const OdOperator,
     paths: *const *const c_char,
     len: usize,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i32 {
+    let sink = Sink::take(sink);
     run(op, err, |o| {
         guard(&o.scheme, o.cap.delete(), "delete")?;
         if len == 0 {
@@ -100,7 +110,7 @@ pub unsafe extern "C" fn od_remove_many(
                 None => return Err(MutErr::Invalid(format!("path #{i} is null or not UTF-8"))),
             }
         }
-        block_on(o.op.delete_iter(owned)).map_err(MutErr::Opendal)
+        block_on(sink.as_ref(), o.op.delete_iter(owned)).map_err(MutErr::Opendal)
     })
 }
 
@@ -115,8 +125,10 @@ pub unsafe extern "C" fn od_rename(
     op: *const OdOperator,
     from: *const c_char,
     to: *const c_char,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i32 {
+    let sink = Sink::take(sink);
     run(op, err, |o| {
         let f = match cstr(from) {
             Some(s) => s,
@@ -127,7 +139,7 @@ pub unsafe extern "C" fn od_rename(
             None => return Err(MutErr::Invalid("to is null or not UTF-8".into())),
         };
         guard(&o.scheme, o.cap.rename(), "rename")?;
-        block_on(o.op.rename(f, t)).map_err(MutErr::Opendal)
+        block_on(sink.as_ref(), o.op.rename(f, t)).map_err(MutErr::Opendal)
     })
 }
 
@@ -143,8 +155,10 @@ pub unsafe extern "C" fn od_copy(
     op: *const OdOperator,
     from: *const c_char,
     to: *const c_char,
+    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i32 {
+    let sink = Sink::take(sink);
     run(op, err, |o| {
         let f = match cstr(from) {
             Some(s) => s,
@@ -155,7 +169,7 @@ pub unsafe extern "C" fn od_copy(
             None => return Err(MutErr::Invalid("to is null or not UTF-8".into())),
         };
         guard(&o.scheme, o.cap.copy(), "copy")?;
-        block_on(o.op.copy(f, t))
+        block_on(sink.as_ref(), o.op.copy(f, t))
             .map(|_meta| ())
             .map_err(MutErr::Opendal)
     })

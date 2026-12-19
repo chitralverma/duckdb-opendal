@@ -4,6 +4,7 @@ use std::fmt::Display;
 
 use opendal::Operator;
 
+use crate::logging::HttpLogLayer;
 use crate::metrics::{Metrics, MetricsLayer};
 
 mod cache;
@@ -195,6 +196,8 @@ impl OperatorConfig {
             })
         };
         let metrics = self.metrics.active(true).map(|_| metrics());
+        // Innermost: an entry times the request without its wait for a slot.
+        op = op.layer(HttpLogLayer);
         // Hedge inside timeout: the deadline of an attempt covers its hedges.
         if let Some(config) = self.hedge.active(false) {
             let mut options = Options::default();

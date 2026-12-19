@@ -20,6 +20,7 @@ pub(crate) use opendal_layer_observe_metrics_common::MetricsLayer;
 
 use crate::error::{set_error, set_ok, OdError, OdErrorCode};
 use crate::ffi::{c_string, ffi_guard, free_handle};
+use crate::logging::Sink;
 
 const NAME_PREFIX: &str = "opendal_";
 const RETRIES: &str = "operation_retries_total";
@@ -237,9 +238,11 @@ fn retry_operation(op: RetryOperation) -> &'static str {
 }
 
 /// A retry section takes one interceptor. This one replaces OpenDAL's default,
-/// which logs each retry at warn level.
+/// which logs each retry at warn level. It counts each retry and writes it to
+/// the DuckDB log, each independently of the other.
 pub(crate) struct RetryEvents {
     pub(crate) metrics: Option<Metrics>,
+    pub(crate) scheme: &'static str,
 }
 
 impl RetryInterceptor for RetryEvents {
@@ -247,6 +250,7 @@ impl RetryInterceptor for RetryEvents {
         if let Some(metrics) = &self.metrics {
             metrics.retried(event.op, event.err.kind());
         }
+        Sink::retry(&event, self.scheme, retry_operation(event.op));
     }
 }
 
