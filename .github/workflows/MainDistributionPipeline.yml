@@ -37,12 +37,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       # The scheduled build uses the release-line branch head to find a build break in the next DuckDB patch early.
-      duckdb_version: ${{ github.event_name == 'schedule' && 'v2.0-cyanoptera' || steps.duckdb.outputs.version }}
-      duckdb_release: ${{ steps.duckdb.outputs.version }}
-      build_matrix: ${{ steps.matrix.outputs.build_matrix }}
-      vcpkg_url: ${{ steps.matrix.outputs.vcpkg_url }}
-      vcpkg_commit: ${{ steps.matrix.outputs.vcpkg_commit }}
-      rust_inputs: ${{ steps.scope.outputs.rust_inputs }}
+      duckdb_version: ${{ github.event_name == 'schedule' && 'v2.0-cyanoptera' || steps.plan.outputs.version }}
+      duckdb_release: ${{ steps.plan.outputs.version }}
+      build_matrix: ${{ steps.plan.outputs.build_matrix }}
+      vcpkg_url: ${{ steps.plan.outputs.vcpkg_url }}
+      vcpkg_commit: ${{ steps.plan.outputs.vcpkg_commit }}
+      rust_inputs: ${{ steps.plan.outputs.rust_inputs }}
       tier_backends: ${{ steps.tailnet.outputs.tier_backends }}
     steps:
       - uses: actions/checkout@v7
@@ -53,72 +53,23 @@ jobs:
           repository: duckdb/extension-ci-tools
           ref: ${{ env.CI_TOOLS_VERSION }}
           path: extension-ci-tools
-      - id: duckdb
-        run: |
-          commit=$(git rev-parse HEAD:duckdb)
-          for delay in 10 30 0; do
-            tags=$(git ls-remote --tags https://github.com/duckdb/duckdb) && break
-            [ "$delay" -gt 0 ] || exit 1
-            sleep "$delay"
-          done
-          version=$(awk -v commit="$commit" '$1 == commit { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
-          if [ -z "$version" ]; then
-            echo "::error::The duckdb submodule is at $commit, which has no DuckDB release tag."
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-          BUILD_INPUTS: '\.cargo/.*|\.github/workflows/.*|opendal/(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)|CMakeLists\.txt|test/unittest/.*|test/release_cli_load\.py|test/services/[^/]*\.py|extension_config\.cmake|vcpkg\.json|Makefile|\.gitmodules|duckdb|extension-ci-tools'
-        run: |
-          all_targets=true
-          if [ "$EVENT" = pull_request ]; then
-            # HEAD is the merge commit, so HEAD^1 is the base branch.
-            changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
-            grep -qxE "$BUILD_INPUTS" <<<"$changed" || all_targets=false
-          fi
-          echo "all_targets=$all_targets" >> "$GITHUB_OUTPUT"
-          echo "rust_inputs=${{ hashFiles('opendal/Cargo.lock', 'opendal/Cargo.toml', '.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
       # Fork PRs get no secrets.
       - id: tailnet
         env:
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
-        run: |
-          if [ -n "$TS_OAUTH_CLIENT_ID" ] && [ -n "$TS_AUDIENCE" ]; then
-            echo "tier_backends=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::TS_OAUTH_CLIENT_ID or TS_AUDIENCE is not set, so no tier backend runs."
-          fi
+        run: bash scripts/ci/pipeline.sh plan_tailnet
       - uses: actions/setup-go@v7
         with:
           go-version-file: extension-ci-tools/scripts/extbuild/go.mod
           cache: false
       # The targets, runners and vcpkg checkout of extension-ci-tools' distribution workflow, which the registry uses.
-      - id: matrix
+      - id: plan
         env:
-          ALL_TARGETS: ${{ steps.scope.outputs.all_targets }}
-        run: |
-          # WASM: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
-          # MinGW: the Rtools toolchain lacks libgcc_eh.a, which rustc needs for the gnu target. MSVC builds Windows.
-          exclude='wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw'
-          opt_in='osx_amd64;windows_arm64'
-          if [ "$ALL_TARGETS" != true ]; then
-            exclude="$exclude;linux_arm64"
-            opt_in=
-          fi
-          make -C extension-ci-tools/scripts/extbuild build -s
-          matrices=$(mktemp)
-          extension-ci-tools/scripts/extbuild/build/extbuild matrix --input extension-ci-tools/config/distribution_matrix.json \
-            --exclude "$exclude" --opt-in "$opt_in" --reduced-ci-mode disabled --out "$matrices"
-          build_matrix=$(jq -cRn '{include: [inputs | capture("^(?<os>linux|osx|windows)_matrix=(?<m>.+)$") | .os as $os
-            | (.m | fromjson | .include // [])[] | . + {ci_platform: {linux: "linux", osx: "macos", windows: "windows"}[$os],
-            tier_backend: ("opendal-" + (.duckdb_arch | gsub("_"; "-")))}]}' "$matrices")
-          echo "build_matrix=$build_matrix" | tee -a "$GITHUB_OUTPUT"
-          distribution=extension-ci-tools/.github/workflows/_extension_distribution.yml
-          echo "vcpkg_url=$(yq '.on.workflow_call.inputs.vcpkg_url.default' "$distribution")" >> "$GITHUB_OUTPUT"
-          echo "vcpkg_commit=$(yq '.on.workflow_call.inputs.vcpkg_commit.default' "$distribution")" >> "$GITHUB_OUTPUT"
+          EVENT: ${{ github.event_name }}
+          BUILD_INPUTS: '\.cargo/.*|\.github/workflows/.*|scripts/ci/.*|opendal/(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)|CMakeLists\.txt|test/unittest/.*|test/release_cli_load\.py|test/services/[^/]*\.py|extension_config\.cmake|vcpkg\.json|Makefile|\.gitmodules|duckdb|extension-ci-tools'
+          RUST_INPUTS: ${{ hashFiles('opendal/Cargo.lock', 'opendal/Cargo.toml', '.cargo/config.toml') }}
+        run: bash scripts/ci/pipeline.sh plan
 
   cpp-checks:
     name: C++ checks (format, tidy)
@@ -155,6 +106,8 @@ jobs:
         run: make rust-fmt-check
       - name: Clippy
         run: make rust-lint
+      - name: Shellcheck CI scripts
+        run: shellcheck scripts/ci/*.sh
       - if: env.SAVE_CACHE == 'true' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
@@ -265,27 +218,6 @@ jobs:
       # every such service's credentials (see CONTRIBUTING.md).
       OPENDAL_REQUIRE_CLOUD_TIERS: ${{ (vars.OPENDAL_REQUIRE_CLOUD_TIERS == '1' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))) && '1' || '0' }}
     steps:
-      # "Re-run job" on a target job does not run its tier backend again. "Re-run failed jobs" does.
-      - name: Check that the tier backend runs
-        if: env.TIER_BACKEND
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BACKEND_JOB: ${{ matrix.duckdb_arch }} tier backend
-        run: &check-tier-backend |
-          state=
-          for delay in 5 15 0; do
-            state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.BACKEND_JOB) | "\(.status) \(.conclusion)"' | tr -d '\r') || state=
-            [ -n "$state" ] && break
-            [ "$delay" -gt 0 ] || { echo "::error::The tier backend job $BACKEND_JOB was not found in this run attempt."; exit 1; }
-            sleep "$delay"
-          done
-          case "$state" in
-            completed*)
-              echo "::error::The tier backend job $BACKEND_JOB ended (${state#completed }). Use \"Re-run failed jobs\" to run both again."
-              exit 1 ;;
-          esac
-
       - name: Checkout / Configure line endings
         if: runner.os == 'Windows'
         shell: bash
@@ -299,14 +231,19 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
+      # "Re-run job" on a target job does not run its tier backend again. "Re-run failed jobs" does.
+      - name: Check that the tier backend runs
+        if: env.TIER_BACKEND
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKEND_JOB: ${{ matrix.duckdb_arch }} tier backend
+        run: bash scripts/ci/pipeline.sh check_tier_backend
+
       # Keep CI builds independent of tags pushed later, so reruns embed the same commit hash.
       - name: Checkout / Drop extension tags on HEAD
         shell: bash
-        run: |
-          while IFS= read -r tag; do
-            tag=${tag%$'\r'}
-            [ -n "$tag" ] && git tag -d "$tag"
-          done < <(git tag --points-at HEAD)
+        run: bash scripts/ci/pipeline.sh drop_tags
 
       - name: Checkout / Extension CI tools
         uses: actions/checkout@v7
@@ -360,14 +297,8 @@ jobs:
 
       - name: Setup / MSVC compilers and short vcpkg path
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          echo "CC=cl" >> $env:GITHUB_ENV
-          echo "CXX=cl" >> $env:GITHUB_ENV
-          $basePath = Split-Path -Path (Split-Path -Path $env:GITHUB_WORKSPACE -Parent) -Parent
-          $vcpkgRoot = "$basePath/vcpkg"
-          echo "VCPKG_WINDOWS_ROOT=$vcpkgRoot" >> $env:GITHUB_ENV
-          echo "VCPKG_TOOLCHAIN_PATH=$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
+        shell: bash
+        run: bash scripts/ci/pipeline.sh setup_msvc
 
       - name: Setup / Vcpkg
         if: runner.os == 'Windows'
@@ -384,16 +315,9 @@ jobs:
       - name: Setup / Rust cache key
         id: rust
         shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            manifest=$(curl -fsS --retry 3 https://static.rust-lang.org/dist/channel-rust-stable.toml) || manifest=
-            version=$(sed -n '/^\[pkg\.rustc\]/{n;s/^version = "\([^ ]*\) .*/\1/p;}' <<<"$manifest")
-          else
-            version=$(rustc --version | cut -d ' ' -f 2)
-          fi
-          version=${version:-unknown}
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "key=rust-build-$DUCKDB_PLATFORM-$version-$CI_BUILD_TYPE-${{ needs.plan.outputs.rust_inputs }}" >> "$GITHUB_OUTPUT"
+        env:
+          RUST_INPUTS: ${{ needs.plan.outputs.rust_inputs }}
+        run: bash scripts/ci/pipeline.sh rust_cache_key
 
       - name: Setup / Rust cache
         id: rust_cache
@@ -411,12 +335,7 @@ jobs:
         shell: bash
         env:
           KEY_VERSION: ${{ steps.rust.outputs.version }}
-        run: |
-          version=$(jq -rs '[.[].outputs[].stdout | capture("^rustc (?<v>[^ ]+) ").v] | unique | join(" ")' build/"$CI_BUILD_TYPE"/cargo/*/.rustc_info.json | tr -d '\r')
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "$version" != "$KEY_VERSION" ]; then
-            echo "::warning::The build used rustc $version, not $KEY_VERSION of the cache key, so the Rust cache is not saved."
-          fi
+        run: bash scripts/ci/pipeline.sh rust_built_version
 
       # A different rustc than the key says would store a mix of two toolchains' artifacts.
       - name: Build / Save Rust cache
@@ -441,7 +360,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BACKEND_JOB: ${{ matrix.duckdb_arch }} tier backend
-        run: *check-tier-backend
+        run: bash scripts/ci/pipeline.sh check_tier_backend
 
       - name: Test / Join the tailnet of the tier backend
         id: tailnet
@@ -467,16 +386,8 @@ jobs:
         shell: bash
         env:
           OPENDAL_TEST_ENV: ${{ secrets.OPENDAL_TEST_ENV }}
-        run: |
-          while IFS= read -r line; do
-            line=${line%$'\r'}
-            case "$line" in ''|'#'*) continue ;; esac
-            echo "::add-mask::${line#*=}"
-            export "${line?}"
-          done <<<"$OPENDAL_TEST_ENV"
-          unset OPENDAL_TEST_ENV
-          python3 test/services/run_tiers.py --have-secrets "$HAVE_SECRETS" --have-containers ${{ runner.os == 'Linux' }} \
-            ${TIER_BACKEND:+--tier-backend "$TIER_BACKEND"} --results "build/tier-results/$DUCKDB_PLATFORM.json"
+          HAVE_CONTAINERS: ${{ runner.os == 'Linux' }}
+        run: bash scripts/ci/pipeline.sh run_tiers
 
       # On a rerun that fails before tests, overwrite any results artifact from an earlier attempt.
       - name: Upload / Clear stale tier results
@@ -510,12 +421,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_NAME: ${{ steps.artifacts.outputs.artifact_name }}
           ARTIFACT_PATH: ${{ steps.artifacts.outputs.artifact_path }}
-        run: |
-          if ! asset_name=$(jq -Rre "$RELEASE_ASSET_FILTER" <<<"$ARTIFACT_NAME"); then
-            echo "::error::Unexpected artifact name: $ARTIFACT_NAME."
-            exit 1
-          fi
-          python3 test/release_cli_load.py "$ARTIFACT_PATH" "${asset_name%$'\r'}"
+        run: bash scripts/ci/pipeline.sh load_release_cli
 
       - name: Upload
         uses: actions/upload-artifact@v7
@@ -553,13 +459,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DUCKDB_RELEASE: ${{ needs.plan.outputs.duckdb_release }}
-        run: |
-          mkdir -p build/release
-          for delay in 10 30 0; do
-            gh release download "$DUCKDB_RELEASE" -R duckdb/duckdb -p duckdb-cli-linux-amd64.tar.gz -O - | tar -xz -C build/release duckdb && break
-            [ "$delay" -gt 0 ] || exit 1
-            sleep "$delay"
-          done
+        run: bash scripts/ci/pipeline.sh tier_backend_cli
       - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -571,48 +471,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_JOB: ${{ matrix.duckdb_arch }}
-        run: |
-          state=
-          for delay in 5 15 0; do
-            state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"') || state=
-            [ -n "$state" ] && break
-            [ "$delay" -gt 0 ] || { echo "::error::The target job $TARGET_JOB was not found in this run attempt."; exit 1; }
-            sleep "$delay"
-          done
-          case "$state" in
-            "completed success") exit 0 ;;
-            completed*)
-              echo "::error::The target job $TARGET_JOB ended with ${state#completed }."
-              exit 1 ;;
-          esac
-          ip=$(tailscale ip -4)
-          [ -n "$ip" ] || { echo "::error::No Tailscale IPv4 address."; exit 1; }
-          setsid python3 test/services/run_tiers.py --serve "$ip" &
-          server=$!
-          trap 'kill -- -"$server" 2>/dev/null || true' EXIT
-          trap 'exit 143' TERM
-          trap 'exit 130' INT
-          while kill -0 "$server" 2> /dev/null; do
-            for _ in $(seq 1 24); do
-              kill -0 "$server" 2> /dev/null || break 2
-              sleep 5
-            done
-            if ! state=$(gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.TARGET_JOB) | "\(.status) \(.conclusion)"'); then
-              echo "::warning::Could not read the status of $TARGET_JOB; retrying."
-              continue
-            fi
-            case "$state" in
-              "completed success") exit 0 ;;
-              completed*)
-                echo "::error::The target job $TARGET_JOB ended with ${state#completed }."
-                exit 1 ;;
-              "")
-                echo "::error::The target job $TARGET_JOB was not found in this run attempt."
-                exit 1 ;;
-            esac
-          done
-          echo "::error::The tier backend stopped before the target job $TARGET_JOB ended."
-          exit 1
+        run: exec bash scripts/ci/pipeline.sh tier_backend_serve
 
   create-release-draft:
     name: Create draft release from main build
@@ -622,6 +481,9 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
       - id: resolve
         name: Resolve main push run
         env:
@@ -629,55 +491,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
           TAG: ${{ github.ref_name }}
-        run: |
-          run=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --commit "$COMMIT" \
-            --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty')
-          if [ -z "$run" ]; then
-            echo "::error::No push run of MainDistributionPipeline.yml on main exists for commit $COMMIT."
-            exit 1
-          fi
-          run_id=$(jq -r '.databaseId' <<<"$run")
-          status=$(jq -r '.status' <<<"$run")
-          conclusion=$(jq -r '.conclusion' <<<"$run")
-          url=$(jq -r '.url' <<<"$run")
-          if [ "$status" != completed ]; then
-            echo "::error::Main push run $run_id ($url) for commit $COMMIT is still running ($status)."
-            exit 1
-          fi
-          if [ "$conclusion" != success ]; then
-            echo "::error::Main push run $run_id ($url) for commit $COMMIT did not succeed ($conclusion)."
-            exit 1
-          fi
-          previous_tag=$(gh release list --exclude-pre-releases --exclude-drafts --limit 2 --json tagName --jq '[.[] | select(.tagName != env.TAG)][0].tagName // ""')
-          {
-            echo "run_id=$run_id"
-            echo "previous_tag=$previous_tag"
-          } >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/pipeline.sh resolve_release
       - name: Verify main run artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ steps.resolve.outputs.run_id }}
-        run: &verify-artifacts |
-          artifacts=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" --paginate \
-            --jq '.artifacts[] | select((.name | test(env.ARTIFACT_NAME_RE)) or .name == "THIRD_PARTY_NOTICES")')
-          expired=$(jq -rs '[.[] | select(.expired) | .name] | unique | join(", ")' <<<"$artifacts")
-          if [ -n "$expired" ]; then
-            echo "::error::Artifacts of main push run $RUN_ID expired: $expired."
-            exit 1
-          fi
-          if ! jq -se 'any(.[]; .name == "THIRD_PARTY_NOTICES" and (.expired | not))' <<<"$artifacts" >/dev/null; then
-            echo "::error::Missing THIRD_PARTY_NOTICES artifact in main push run $RUN_ID."
-            exit 1
-          fi
-          targets=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
-            --jq '.jobs[] | select(.name | test("^(linux|osx|windows)_[a-z0-9_]+$")) | .name')
-          present=$(jq -rs '[.[] | select((.expired | not) and (.name | test(env.ARTIFACT_NAME_RE))) | .name | capture(env.ARTIFACT_NAME_RE).arch] | unique' <<<"$artifacts")
-          missing=$(jq -rRn --argjson present "$present" '[inputs | select(length > 0 and (. as $t | $present | index($t) | not))] | join(", ")' <<<"$targets")
-          if [ -z "$targets" ] || [ -n "$missing" ]; then
-            echo "::error::Missing extension artifacts in main push run $RUN_ID for targets: ${missing:-all}."
-            exit 1
-          fi
+        run: bash scripts/ci/pipeline.sh verify_artifacts
       - name: Download artifacts from main run
         uses: actions/download-artifact@v8
         with:
@@ -693,32 +513,7 @@ jobs:
           name: THIRD_PARTY_NOTICES
           path: dist
       - name: Rename and flatten artifacts
-        run: &flatten-artifacts |
-          shopt -s nullglob
-          mkdir -p dist
-          for dir in raw-dist/*/; do
-            dir_name=$(basename "$dir")
-            files=("$dir"*.duckdb_extension)
-            if [ "${#files[@]}" -ne 1 ] || [ ! -s "${files[0]}" ]; then
-              echo "::error::Expected one non-empty .duckdb_extension file in $dir_name."
-              exit 1
-            fi
-            if ! asset_name=$(jq -Rre "$RELEASE_ASSET_FILTER" <<<"$dir_name"); then
-              echo "::error::Unexpected artifact name: $dir_name."
-              exit 1
-            fi
-            if [ -e "dist/$asset_name" ]; then
-              echo "::error::Duplicate release asset name '$asset_name' for $dir_name."
-              exit 1
-            fi
-            mv "${files[0]}" "dist/$asset_name"
-          done
-          shopt -u nullglob
-          if [ ! -s dist/THIRD_PARTY_NOTICES.txt ]; then
-            echo "::error::Expected non-empty dist/THIRD_PARTY_NOTICES.txt."
-            exit 1
-          fi
-          sha256sum dist/*.duckdb_extension dist/THIRD_PARTY_NOTICES.txt
+        run: bash scripts/ci/pipeline.sh flatten_artifacts
       - name: Create draft release and upload assets
         uses: softprops/action-gh-release@v3
         with:
@@ -741,39 +536,22 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
       - id: resolve
         name: Resolve newest green main push run
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          run=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --status success \
-            --limit 1 --json databaseId,headSha,url --jq '.[0] // empty')
-          if [ -z "$run" ]; then
-            echo "::error::No successful push run of MainDistributionPipeline.yml on main exists."
-            exit 1
-          fi
-          run_id=$(jq -r '.databaseId' <<<"$run")
-          commit=$(jq -r '.headSha' <<<"$run")
-          url=$(jq -r '.url' <<<"$run")
-          current=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq '.object.sha' 2>/dev/null || true)
-          if [ "$current" = "$commit" ] && gh release view nightly >/dev/null 2>&1; then
-            echo "Nightly pre-release is already at $commit (main push run $run_id); nothing to publish."
-            exit 0
-          fi
-          {
-            echo "run_id=$run_id"
-            echo "commit=$commit"
-            echo "url=$url"
-            echo "should_publish=true"
-          } >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/pipeline.sh resolve_nightly
       - name: Verify main run artifacts
         if: steps.resolve.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ steps.resolve.outputs.run_id }}
-        run: *verify-artifacts
+        run: bash scripts/ci/pipeline.sh verify_artifacts
       - name: Download artifacts from main run
         if: steps.resolve.outputs.should_publish == 'true'
         uses: actions/download-artifact@v8
@@ -792,7 +570,7 @@ jobs:
           path: dist
       - name: Rename and flatten artifacts
         if: steps.resolve.outputs.should_publish == 'true'
-        run: *flatten-artifacts
+        run: bash scripts/ci/pipeline.sh flatten_artifacts
       - name: Publish nightly pre-release
         if: steps.resolve.outputs.should_publish == 'true'
         env:
@@ -800,19 +578,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ steps.resolve.outputs.commit }}
           RUN_URL: ${{ steps.resolve.outputs.url }}
-        run: |
-          if gh release view nightly >/dev/null 2>&1; then
-            gh release delete nightly --yes
-          fi
-          if gh api "repos/$GH_REPO/git/ref/tags/nightly" >/dev/null 2>&1; then
-            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"
-          fi
-          gh release create nightly dist/*.duckdb_extension dist/THIRD_PARTY_NOTICES.txt \
-            --prerelease \
-            --latest=false \
-            --target "$COMMIT" \
-            --title "duckdb-opendal nightly" \
-            --notes "Built and tested on \`main\` at \`${COMMIT:0:10}\` (\`$COMMIT\`). Source run: $RUN_URL"
+        run: bash scripts/ci/pipeline.sh publish_nightly
 
   # A skipped job passes a required check.
   result:
@@ -829,11 +595,11 @@ jobs:
         run: |
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
-      - if: needs.plan.result == 'success'
-        continue-on-error: true
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          sparse-checkout: test/services
+          sparse-checkout: |
+            scripts/ci
+            test/services
       - if: needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -849,26 +615,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix || '{"include":[]}').include.*.duckdb_arch, ' ') }}
-        run: |
-          # Drop stale results for targets whose latest attempt never started (e.g. not acquired).
-          not_started=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
-            --jq '.jobs[] | select((.steps | length) == 0) | .name') || not_started=
-          for target in $TARGETS; do
-            if grep -qxF "$target" <<<"$not_started"; then
-              rm -f "build/tier-results/$target.json"
-            fi
-          done
-          # shellcheck disable=SC2086
-          python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/ci/pipeline.sh result_summary
       # `needs.cpp-checks.result` can be `success` when a job of the called workflow was cancelled.
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-        run: |
-          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate \
-            --jq '.jobs[] | select(.name != "result" and (.conclusion | IN("success", "skipped", "neutral") | not)) | "\(.name): \(.conclusion)"')
-          if [ -n "$failed" ]; then
-            echo "::error::These jobs did not succeed: $(paste -sd, - <<<"$failed")"
-            exit 1
-          fi
+        run: bash scripts/ci/pipeline.sh result_gate
