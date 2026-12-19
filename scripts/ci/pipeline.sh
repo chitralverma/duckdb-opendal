@@ -9,6 +9,21 @@ retry() {
   local d; for d in 10 30 0; do "$@" && return 0; [ "$d" -gt 0 ] || return 1; sleep "$d"; done
 }
 
+capture_retry() {
+  local d val
+  for d in 10 30 0; do
+    val=$("$@") && { printf '%s\n' "$val"; return 0; }
+    [ "$d" -gt 0 ] || return 1
+    sleep "$d"
+  done
+}
+
+duckdb_release_tag() {
+  local sha=$1 tags=$2
+  awk -v c="$sha" '$1 == c { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" \
+    | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
+}
+
 job_state() {
   JOB="$1" gh api "$ATTEMPT_JOBS" --paginate --jq '.jobs[] | select(.name == env.JOB) | "\(.status) \(.conclusion)"' | tr -d '\r'
 }
@@ -28,8 +43,8 @@ plan() {
   # MinGW: the Rtools toolchain lacks libgcc_eh.a, which rustc needs for the gnu target. MSVC builds Windows.
   local sub_sha tags version all=true changed exclude='wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw' opt_in='osx_amd64;windows_arm64' build_matrix dist
   sub_sha=$(git rev-parse HEAD:duckdb)
-  tags=$(retry git ls-remote --tags https://github.com/duckdb/duckdb)
-  version=$(awk -v c="$sub_sha" '$1 == c { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+  tags=$(capture_retry git ls-remote --tags https://github.com/duckdb/duckdb) || die "Could not list tags from duckdb/duckdb."
+  version=$(duckdb_release_tag "$sub_sha" "$tags")
   [ -n "$version" ] || die "The duckdb submodule is at $sub_sha, which has no DuckDB release tag."
   if [ "$EVENT" = pull_request ]; then
     # HEAD is the merge commit, so HEAD^1 is the base branch.
@@ -219,16 +234,18 @@ result_summary() {
     if grep -qxF "$target" <<<"$not_started"; then rm -f "build/tier-results/$target.json"; fi
   done
   # shellcheck disable=SC2086
-  python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "$GITHUB_STEP_SUMMARY"
+  python3 test/services/run_tiers.py --summary build/tier-results $TARGETS >> "${SUMMARY_OUT:-$GITHUB_STEP_SUMMARY}"
 }
 
 result_gate() {
   local failed
-  failed=$(latest_jobs --jq '.jobs[] | select(.name != "result" and (.conclusion | IN("success", "skipped", "neutral") | not)) | "\(.name): \(.conclusion)"')
+  failed=$(latest_jobs --jq '.jobs[] | select((.name | IN("result", "Canary issue", "DuckDB patch PR") | not) and (.conclusion | IN("success", "skipped", "neutral") | not)) | "\(.name): \(.conclusion)"')
   [ -z "$failed" ] || die "These jobs did not succeed: $(paste -sd, - <<<"$failed")"
 }
 
-case "${1:-}" in
-  plan|plan_tailnet|check_tier_backend|drop_tags|setup_msvc|rust_cache_key|rust_built_version|run_tiers|load_release_cli|tier_backend_cli|tier_backend_serve|resolve_release|resolve_nightly|verify_artifacts|flatten_artifacts|publish_nightly|result_summary|result_gate) "$1" ;;
-  *) die "Unknown command: ${1:-}." ;;
-esac
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  case "${1:-}" in
+    plan|plan_tailnet|check_tier_backend|drop_tags|setup_msvc|rust_cache_key|rust_built_version|run_tiers|load_release_cli|tier_backend_cli|tier_backend_serve|resolve_release|resolve_nightly|verify_artifacts|flatten_artifacts|publish_nightly|result_summary|result_gate) "$1" ;;
+    *) die "Unknown command: ${1:-}." ;;
+  esac
+fi

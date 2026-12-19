@@ -326,7 +326,8 @@ The event selects the targets:
 | Draft PR | None. Only `result` runs, and it fails. |
 | PR that is ready for review | `linux_amd64`, `osx_arm64`, `windows_amd64` |
 | PR that is ready for review and changes a build input | Every target |
-| Push to `main`, daily schedule, manual run on a branch | Every target |
+| Push to `main`, manual non-lane run | Every target |
+| Daily schedule (canary lanes and `nightly`) | See [MAINTAINING.md](MAINTAINING.md#canary-lanes) and [`publish-nightly`](MAINTAINING.md#the-publish-nightly-job). |
 | Tag (except `nightly`) | None. See [MAINTAINING.md](MAINTAINING.md#the-create-release-draft-job). |
 
 `BUILD_INPUTS` in the workflow lists the build inputs.
@@ -335,7 +336,7 @@ The event selects the targets:
   rerun. Other runs never cancel each other.
 - `result` is the required check. It fails when a job fails or is cancelled, and
   on a draft PR.
-- Only `main` runs save caches. Other runs restore the `main` caches.
+- Only non-lane `main` runs save caches. Other runs restore the `main` caches.
 - When GitHub cancels a job because no runner is free,
   [`retry.yml`](.github/workflows/retry.yml) reruns the failed jobs, at most
   twice. It does not rerun a run when another job failed, when the PR has a newer

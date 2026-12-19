@@ -1,7 +1,7 @@
 name: Retry jobs without a runner
 on:
   workflow_run:
-    workflows: [Main Extension Distribution Pipeline]
+    workflows: [Pipeline]
     types: [completed]
 
 permissions: {}
