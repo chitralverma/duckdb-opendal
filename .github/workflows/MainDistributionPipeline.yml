@@ -1,5 +1,5 @@
-name: Main Extension Distribution Pipeline
-run-name: Pipeline — ${{ github.head_ref || github.ref_name }} (${{ fromJSON('{"0 1 * * *":"duckdb-head","0 2 * * *":"duckdb-patch","0 3 * * *":"opendal-main","0 4 * * *":"latest-deps","0 5 * * *":"registry-parity","0 6 * * *":"nightly"}')[github.event.schedule] || (inputs.lane != 'none' && inputs.lane) || github.event_name }})
+name: Pipeline
+run-name: Pipeline — ${{ github.head_ref || github.ref_name }} (${{ (inputs.lane != 'none' && inputs.lane) || github.event.schedule || github.event_name }})
 on:
   push:
     branches: [main]
