@@ -318,7 +318,7 @@ jobs:
 
       - name: Setup / Free disk space
         if: runner.os == 'Linux'
-        uses: endersonmenezes/free-disk-space@7901478139cff6e9d44df5972fd8ab8fcade4db1 # v3.2.2
+        uses: endersonmenezes/free-disk-space@4516616667e257a13e9a7738695253958f4bb4c6 # v4.1.1
         continue-on-error: true
         with:
           remove_haskell: true
