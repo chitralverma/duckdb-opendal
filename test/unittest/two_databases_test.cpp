@@ -79,10 +79,32 @@ TEST_CASE("The functions work after the last loaded database closes", "[opendal]
 	REQUIRE(first.Count("SELECT 1 WHERE NOT opendal_is_manually_set('s3://bucket/a.parquet')") == 1);
 }
 
+TEST_CASE("Each database logs only its own HTTP entries", "[opendal]") {
+	const string http_entries = "FROM duckdb_logs WHERE type = 'HTTP'";
+	OpenDalDatabase first;
+	OpenDalDatabase second;
+	for (auto *db : {&first, &second}) {
+		db->Run("SET logging_sink = 'memory'");
+		db->Run("SET logging_mode = 'enable_selected'");
+		db->Run("SET logging_level = 'debug'");
+		db->Run("SET enabled_log_types = 'HTTP'");
+		db->Run("SET enable_logging = true");
+	}
+	// Nothing listens on port 9, so each request fails at once and still writes its entry.
+	REQUIRE_FAIL(first.GetConnection().Query("FROM opendal_stat('http://127.0.0.1:9/a.csv')"));
+	auto first_entries = first.Count(http_entries);
+	REQUIRE(first_entries > 0);
+	REQUIRE(second.Count(http_entries) == 0);
+
+	REQUIRE_FAIL(second.GetConnection().Query("FROM opendal_stat('http://127.0.0.1:9/a.csv')"));
+	REQUIRE(second.Count(http_entries) > 0);
+	REQUIRE(first.Count(http_entries) == first_entries);
+}
+
 TEST_CASE("Log scopes respect log-type and file-flag filters", "[opendal]") {
 	OpenDalDatabase db;
 	auto &context = *db.GetConnection().context;
-	db.Run("SET logging_storage = 'memory'");
+	db.Run("SET logging_sink = 'memory'");
 	db.Run("SET logging_mode = 'enable_selected'");
 	db.Run("SET logging_level = 'debug'");
 
