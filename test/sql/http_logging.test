@@ -92,13 +92,23 @@ SELECT count(*) FROM duckdb_logs WHERE type = 'HTTP' AND query_id IS NULL;
 ----
 0
 
-# An entry keeps no header value: a header value can hold a credential.
-query I
-SELECT count(*) FROM duckdb_logs_parsed('HTTP')
-WHERE list_filter(map_values(request.headers), lambda value: value <> 'redacted') <> []
-   OR list_filter(map_values(response.headers), lambda value: value <> 'redacted') <> [];
+# A ranged read keeps its byte range, and its response keeps its size, as DuckDB's own `HTTP` log does.
+query II
+SELECT bool_and(regexp_full_match(request.headers['range'], 'bytes=\d+-\d+')),
+       bool_and(TRY_CAST(response.headers['content-length'] AS UBIGINT) IS NOT NULL)
+FROM duckdb_logs_parsed('HTTP')
+WHERE query_id = (SELECT min(query_id) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, '-- read'))
+  AND request.type = 'GET';
 ----
-0
+true	true
+
+# `authorization` is not on DuckDB's allow list, so it stays redacted. The `gcs` tier signs no request.
+query II
+SELECT count(*) FILTER (WHERE request.headers['authorization'] <> 'redacted'),
+       count(request.headers['authorization']) > 0 OR '{OPENDAL_SERVICE}' = 'gcs'
+FROM duckdb_logs_parsed('HTTP');
+----
+0	true
 
 statement ok
 CALL disable_logging();

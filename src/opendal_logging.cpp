@@ -8,6 +8,7 @@
 #include "duckdb/logging/logger.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
+#include "duckdb/main/http/http_util.hpp"
 
 #include <cstring>
 
@@ -80,21 +81,45 @@ Value OptionalString(const string &value) {
 	return value.empty() ? Value() : Value(value);
 }
 
-Value HeaderNames(const OdStr &names) {
-	vector<Value> keys;
-	vector<Value> values;
-	auto list = ToString(names);
+HTTPHeaders ParseHeaders(const OdStr &lines) {
+	HTTPHeaders headers;
+	auto text = ToString(lines);
 	idx_t start = 0;
-	while (start < list.size()) {
-		auto end = list.find('\n', start);
-		if (end == string::npos) {
-			end = list.size();
-		}
-		keys.emplace_back(list.substr(start, end - start));
-		values.emplace_back(HTTPLogType::REDACTED_VALUE);
-		start = end + 1;
+	while (start < text.size()) {
+		auto name_end = text.find('\n', start);
+		auto value_end = text.find('\n', name_end + 1);
+		headers.Insert(text.substr(start, name_end - start), text.substr(name_end + 1, value_end - name_end - 1));
+		start = value_end + 1;
 	}
-	return Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, keys, values);
+	return headers;
+}
+
+Value Child(const Value &value, const string &name) {
+	auto &types = StructType::GetChildTypes(value.type());
+	for (idx_t i = 0; i < types.size(); i++) {
+		if (types[i].first == name) {
+			return StructValue::GetChildren(value)[i];
+		}
+	}
+	throw InternalException("HTTP log message has no field '%s'", name);
+}
+
+struct LoggedHeaders {
+	Value request;
+	Value response;
+};
+
+//! The header maps of DuckDB's own `HTTP` log, which keeps the values on its allow lists.
+LoggedHeaders RedactHeaders(const OdHttpLogEntry &entry) {
+	static HTTPUtil http_util;
+	HTTPParams params(http_util);
+	BaseRequest request(RequestType::GET_REQUEST, "http://localhost/", ParseHeaders(entry.request_headers), params);
+	HTTPResponse response(HTTPStatusCode::OK_200);
+	response.headers = ParseHeaders(entry.response_headers);
+	const bool redact_http_logs = true;
+	auto message = Value(HTTPLogType::ConstructLogMessage(request, &response, redact_http_logs))
+	                   .DefaultCastAs(HTTPLogType::GetLogType());
+	return {Child(Child(message, "request"), "headers"), Child(Child(message, "response"), "headers")};
 }
 
 string StatusName(uint16_t status) {
@@ -107,10 +132,11 @@ string StatusName(uint16_t status) {
 
 // DuckDB's RequestType has no PATCH, so write the HTTP method as sent.
 string HttpMessage(const OdHttpLogEntry &entry) {
+	auto headers = RedactHeaders(entry);
 	child_list_t<Value> request = {
 	    {"type", Value(ToString(entry.method))},
 	    {"url", Value(ToString(entry.url))},
-	    {"headers", HeaderNames(entry.request_headers)},
+	    {"headers", headers.request},
 	    {"start_time", Value::TIMESTAMP(timestamp_t(entry.start_us))},
 	    {"duration_ms", Value::BIGINT(entry.duration_us / 1000)},
 	    {"duration_us", Value::BIGINT(entry.duration_us)},
@@ -119,7 +145,7 @@ string HttpMessage(const OdHttpLogEntry &entry) {
 	child_list_t<Value> response = {
 	    {"status", entry.status ? Value(StatusName(entry.status)) : Value()},
 	    {"reason", OptionalString(ToString(entry.reason))},
-	    {"headers", HeaderNames(entry.response_headers)},
+	    {"headers", headers.response},
 	};
 	child_list_t<Value> message = {{"request", Value::STRUCT(request)}, {"response", Value::STRUCT(response)}};
 	return Value::STRUCT(message).ToString();

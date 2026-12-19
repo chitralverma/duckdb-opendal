@@ -329,7 +329,7 @@ impl HttpTransport for HttpLog {
             Ok(response) => {
                 attempt.entry.status = response.status().as_u16();
                 attempt.entry.reason = response.status().canonical_reason().unwrap_or_default();
-                attempt.entry.response_headers = header_names(response.headers());
+                attempt.entry.response_headers = header_lines(response.headers());
                 let (parts, body) = response.into_parts();
                 let body = body.map_inner(|stream| {
                     Box::new(LoggedBody {
@@ -367,7 +367,7 @@ impl Attempt {
             entry: HttpEntry {
                 method: request.method().clone(),
                 url,
-                request_headers: header_names(request.headers()),
+                request_headers: header_lines(request.headers()),
                 request_body_length: request.body().len() as u64,
                 start_us,
                 reason: CANCELLED,
@@ -448,9 +448,16 @@ fn redacted_url(uri: &Uri, redacted: &str) -> String {
     url
 }
 
-fn header_names(headers: &HeaderMap) -> String {
-    let names: Vec<&str> = headers.keys().map(|name| name.as_str()).collect();
-    names.join("\n")
+/// Each header as two lines: its name, then its value. Neither can contain `\n`.
+fn header_lines(headers: &HeaderMap) -> String {
+    let mut lines = String::new();
+    for (name, value) in headers {
+        lines.push_str(name.as_str());
+        lines.push('\n');
+        lines.push_str(&String::from_utf8_lossy(value.as_bytes()));
+        lines.push('\n');
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -481,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn urls_and_headers_redact_secrets() {
+    fn urls_redact_secrets() {
         assert_eq!(
             redacted_url(
                 &uri("https://bucket.s3.amazonaws.com:8443/a/b.parquet"),
@@ -500,10 +507,17 @@ mod tests {
             ),
             "https://acct.blob.core.windows.net/c/a?redacted"
         );
+    }
+
+    #[test]
+    fn headers_go_to_duckdb_as_name_and_value_lines() {
         let mut headers = HeaderMap::new();
         headers.insert("authorization", "AWS4-HMAC-SHA256 secret".parse().unwrap());
         headers.insert("range", "bytes=0-9".parse().unwrap());
-        assert_eq!(header_names(&headers), "authorization\nrange");
+        assert_eq!(
+            header_lines(&headers),
+            "authorization\nAWS4-HMAC-SHA256 secret\nrange\nbytes=0-9\n"
+        );
     }
 
     struct Fixed {
