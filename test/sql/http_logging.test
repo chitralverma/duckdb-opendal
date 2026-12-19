@@ -110,5 +110,25 @@ FROM duckdb_logs_parsed('HTTP');
 ----
 0	true
 
+# With `redact_http_logs` off, an entry keeps the query string of a listing and every header value.
+statement ok
+SET redact_http_logs = false;
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/http_logging/glob/*/x.parquet') -- unredacted;
+----
+2
+
+query II
+SELECT bool_or(regexp_matches(request.url, '\?.*=') AND NOT contains(request.url, '?redacted')),
+       bool_or(request.headers['authorization'] <> 'redacted') OR '{OPENDAL_SERVICE}' = 'gcs'
+FROM duckdb_logs_parsed('HTTP')
+WHERE query_id = (SELECT min(query_id) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, '-- unredacted'));
+----
+true	true
+
+statement ok
+RESET redact_http_logs;
+
 statement ok
 CALL disable_logging();

@@ -29,6 +29,8 @@ public:
 
 struct OpenDalLogBuffer {
 	shared_ptr<Logger> logger;
+	//! Read for `redact_http_logs` when an entry is written, as DuckDB reads it for each request.
+	weak_ptr<DatabaseInstance> db;
 	std::string path;
 	std::unique_ptr<OdLogScope, void (*)(OdLogScope *)> scope {nullptr, od_log_scope_free};
 

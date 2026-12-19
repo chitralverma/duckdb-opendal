@@ -9,6 +9,7 @@
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
 #include "duckdb/main/http/http_util.hpp"
+#include "duckdb/main/settings.hpp"
 
 #include <cstring>
 
@@ -53,7 +54,7 @@ OpenDalLogBuffer OpenDalLogBuffer::For(ClientContext &context, const std::string
 	if (!scope) {
 		return {};
 	}
-	return {context.logger, path, {scope, od_log_scope_free}};
+	return {context.logger, context.db, path, {scope, od_log_scope_free}};
 }
 
 OpenDalLogBuffer OpenDalLogBuffer::For(optional_ptr<FileOpener> opener, const std::string &path) {
@@ -109,16 +110,21 @@ struct LoggedHeaders {
 	Value response;
 };
 
-//! The header maps of DuckDB's own `HTTP` log, which keeps the values on its allow lists.
-LoggedHeaders RedactHeaders(const OdHttpLogEntry &entry) {
+//! The rule of `HTTPParams::ShouldRedactLogs`, which is private.
+bool ShouldRedact(const OpenDalLogBuffer &buffer) {
+	auto db = buffer.db.lock();
+	return !db || Settings::Get<RedactHttpLogsSetting>(*db);
+}
+
+//! The header maps of DuckDB's own `HTTP` log. With redaction, it keeps the values on its allow lists.
+LoggedHeaders RedactHeaders(const OdHttpLogEntry &entry, bool redact) {
 	static HTTPUtil http_util;
 	HTTPParams params(http_util);
 	BaseRequest request(RequestType::GET_REQUEST, "http://localhost/", ParseHeaders(entry.request_headers), params);
 	HTTPResponse response(HTTPStatusCode::OK_200);
 	response.headers = ParseHeaders(entry.response_headers);
-	const bool redact_http_logs = true;
-	auto message = Value(HTTPLogType::ConstructLogMessage(request, &response, redact_http_logs))
-	                   .DefaultCastAs(HTTPLogType::GetLogType());
+	auto message =
+	    Value(HTTPLogType::ConstructLogMessage(request, &response, redact)).DefaultCastAs(HTTPLogType::GetLogType());
 	return {Child(Child(message, "request"), "headers"), Child(Child(message, "response"), "headers")};
 }
 
@@ -131,11 +137,12 @@ string StatusName(uint16_t status) {
 }
 
 // DuckDB's RequestType has no PATCH, so write the HTTP method as sent.
-string HttpMessage(const OdHttpLogEntry &entry) {
-	auto headers = RedactHeaders(entry);
+string HttpMessage(const OpenDalLogBuffer &buffer, const OdHttpLogEntry &entry) {
+	auto redact = ShouldRedact(buffer);
+	auto headers = RedactHeaders(entry, redact);
 	child_list_t<Value> request = {
 	    {"type", Value(ToString(entry.method))},
-	    {"url", Value(ToString(entry.url))},
+	    {"url", Value(ToString(redact ? entry.url : entry.full_url))},
 	    {"headers", headers.request},
 	    {"start_time", Value::TIMESTAMP(timestamp_t(entry.start_us))},
 	    {"duration_ms", Value::BIGINT(entry.duration_us / 1000)},
@@ -164,7 +171,7 @@ string EventMessage(const OpenDalLogBuffer &buffer, const OdLogEvent &event) {
 void WriteHttp(void *context, const OdHttpLogEntry *entry) {
 	try {
 		auto &buffer = *static_cast<OpenDalLogBuffer *>(context);
-		buffer.logger->WriteLog(HTTPLogType::NAME, HTTPLogType::LEVEL, HttpMessage(*entry));
+		buffer.logger->WriteLog(HTTPLogType::NAME, HTTPLogType::LEVEL, HttpMessage(buffer, *entry));
 	} catch (...) {
 	}
 }

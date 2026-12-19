@@ -223,22 +223,25 @@ fill writes no entry.
 
 An `HTTP` entry has these values:
 
-| Field                                        | Value                                                                                                                                                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `request.type`                               | The HTTP method, such as `GET` or `PUT`                                                                                                                                                          |
-| `request.url`                                | The URL that the extension sent. User information becomes `redacted@`, and a query string becomes `?redacted`                                                                                    |
-| `request.headers`, `response.headers`        | The headers. A value stays when DuckDB's own `HTTP` log keeps it, such as `range`, `content-length` and `content-range`. Every other value, such as `authorization`, is `redacted`               |
-| `request.duration_ms`, `request.duration_us` | From the start of the request until the last byte of its response, or until it fails or stops                                                                                                    |
-| `response.status`                            | The status code, or `NULL` when no response arrived                                                                                                                                              |
-| `response.reason`                            | The status phrase, such as `OK`, or `NULL` for a status without one; `cancelled` when the extension stops the request before its response ends; else the kind of the error, such as `Unexpected` |
+| Field                                        | Value                                                                                                                                                                                                   |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `request.type`                               | The HTTP method, such as `GET` or `PUT`                                                                                                                                                                 |
+| `request.url`                                | The URL that the extension sent. With redaction, user information becomes `redacted@`, and a query string becomes `?redacted`                                                                           |
+| `request.headers`, `response.headers`        | The headers. With redaction, a value stays only when DuckDB's own `HTTP` log keeps it, such as `range`, `content-length` and `content-range`. Every other value, such as `authorization`, is `redacted` |
+| `request.duration_ms`, `request.duration_us` | From the start of the request until the last byte of its response, or until it fails or stops                                                                                                           |
+| `response.status`                            | The status code, or `NULL` when no response arrived                                                                                                                                                     |
+| `response.reason`                            | The status phrase, such as `OK`, or `NULL` for a status without one; `cancelled` when the extension stops the request before its response ends; else the kind of the error, such as `Unexpected`        |
 
 The duration of an entry does not include the wait for a
 [`concurrent_limit`](configuration.md#io_config) slot. It ends with the last
 byte of the response. `http_request_duration_seconds` includes the wait and
 ends when the response starts.
 
-The extension redacts as DuckDB does when `redact_http_logs` is `true`, whatever
-the value of the setting.
+Entries follow the `redact_http_logs` setting, as the `HTTP` entries of
+`httpfs` do. Redaction is on by default. With `SET redact_http_logs = false`, an
+entry has the full URL and every header value, so it contains credentials such
+as signatures and session tokens. The extension reads the setting when it writes
+each entry.
 `response.reason` never contains the text of an error, because that text can
 contain a URL or a header.
 

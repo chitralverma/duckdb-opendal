@@ -35,6 +35,8 @@ impl From<&str> for OdStr {
 pub struct OdHttpLogEntry {
     pub method: OdStr,
     pub url: OdStr,
+    /// The URL as sent, for `redact_http_logs = false`.
+    pub full_url: OdStr,
     pub request_headers: OdStr,
     pub request_body_length: u64,
     pub start_us: i64,
@@ -63,6 +65,7 @@ const CANCELLED: &str = "cancelled";
 pub(crate) struct HttpEntry {
     pub(crate) method: Method,
     pub(crate) url: String,
+    pub(crate) full_url: String,
     pub(crate) request_headers: String,
     pub(crate) request_body_length: u64,
     pub(crate) start_us: i64,
@@ -181,6 +184,7 @@ fn write_record(
             let raw = OdHttpLogEntry {
                 method: entry.method.as_str().into(),
                 url: entry.url.as_str().into(),
+                full_url: entry.full_url.as_str().into(),
                 request_headers: entry.request_headers.as_str().into(),
                 request_body_length: entry.request_body_length,
                 start_us: entry.start_us,
@@ -367,6 +371,7 @@ impl Attempt {
             entry: HttpEntry {
                 method: request.method().clone(),
                 url,
+                full_url: request.uri().to_string(),
                 request_headers: header_lines(request.headers()),
                 request_body_length: request.body().len() as u64,
                 start_us,
