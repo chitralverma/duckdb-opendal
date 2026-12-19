@@ -44,5 +44,5 @@ pub(crate) fn runtime() -> &'static Runtime {
 
 /// Run an async block to completion on the shared runtime.
 pub(crate) fn block_on<F: std::future::Future>(fut: F) -> F::Output {
-    runtime().block_on(fut)
+    crate::logging::block_on(fut)
 }

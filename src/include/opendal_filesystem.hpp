@@ -202,8 +202,7 @@ public:
 	// Physical locality is unavailable from OperatorRegistry; currently false.
 	bool on_disk = false;
 
-	// The log of the query that opened the file.
-	OpenDalLogTarget log;
+	OpenDalLogBuffer log;
 
 private:
 	void CloseInternal(bool throw_on_error);

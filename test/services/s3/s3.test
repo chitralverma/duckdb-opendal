@@ -190,7 +190,7 @@ statement ok
 PRAGMA opendal_reset_metrics;
 
 statement ok
-CALL enable_logging(['OpenDAL', 'QueryLog'], storage='memory');
+CALL enable_logging(['HTTP', 'OpenDAL', 'QueryLog'], storage='memory');
 
 statement error
 COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(15000))
@@ -207,6 +207,14 @@ ORDER BY attempt;
 retry	s3://warehouse/svc/fault/multipart.csv	s3	write	1	Unexpected
 retry	s3://warehouse/svc/fault/multipart.csv	s3	write	2	Unexpected
 retry	s3://warehouse/svc/fault/multipart.csv	s3	write	3	Unexpected
+
+# Aborting the failed multipart upload writes its `DELETE` `HTTP` entry.
+query I
+SELECT count(*) FROM duckdb_logs_parsed('HTTP')
+WHERE query_id = (SELECT min(query_id) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, 'fault/multipart.csv'))
+  AND request.type = 'DELETE';
+----
+1
 
 statement ok
 CALL disable_logging();

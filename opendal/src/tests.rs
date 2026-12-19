@@ -116,30 +116,21 @@ fn memory_operator_write_stat_read() {
         etag: std::ptr::null_mut(),
     };
     let mut serr = OdError::ok();
-    unsafe { od_stat(op, path.as_ptr(), &mut meta, std::ptr::null(), &mut serr) };
+    unsafe { od_stat(op, path.as_ptr(), &mut meta, &mut serr) };
     assert_eq!(serr.code as i32, OdErrorCode::Ok as i32);
     assert_eq!(meta.content_length, payload.len() as u64);
     assert_eq!(meta.is_dir, 0);
 
     // reader: positioned read of the middle slice
     let mut rerr = OdError::ok();
-    let reader = unsafe { od_reader_open(op, path.as_ptr(), std::ptr::null(), &mut rerr) };
+    let reader = unsafe { od_reader_open(op, path.as_ptr(), &mut rerr) };
     assert!(!reader.is_null());
     let mut buf = vec![0u8; 6];
-    let n = unsafe { od_reader_read(reader, 6, 6, buf.as_mut_ptr(), std::ptr::null(), &mut rerr) };
+    let n = unsafe { od_reader_read(reader, 6, 6, buf.as_mut_ptr(), &mut rerr) };
     assert_eq!(n, 6);
     assert_eq!(&buf, b"openda");
 
-    let n = unsafe {
-        od_reader_read(
-            reader,
-            u64::MAX,
-            2,
-            buf.as_mut_ptr(),
-            std::ptr::null(),
-            &mut rerr,
-        )
-    };
+    let n = unsafe { od_reader_read(reader, u64::MAX, 2, buf.as_mut_ptr(), &mut rerr) };
     assert_eq!(n, -1);
     assert_eq!(rerr.code as i32, OdErrorCode::InvalidInput as i32);
     let message = unsafe { CStr::from_ptr(rerr.message) }.to_str().unwrap();
@@ -165,14 +156,8 @@ fn memory_exists_and_dir_exists() {
     let p_one = CString::new("a/one.txt").unwrap();
     let p_missing = CString::new("a/nope.txt").unwrap();
     let mut e = OdError::ok();
-    assert_eq!(
-        unsafe { od_exists(op, p_one.as_ptr(), std::ptr::null(), &mut e) },
-        1
-    );
-    assert_eq!(
-        unsafe { od_exists(op, p_missing.as_ptr(), std::ptr::null(), &mut e) },
-        0
-    );
+    assert_eq!(unsafe { od_exists(op, p_one.as_ptr(), &mut e) }, 1);
+    assert_eq!(unsafe { od_exists(op, p_missing.as_ptr(), &mut e) }, 0);
 
     let cases = [
         ("", 1),
@@ -205,7 +190,7 @@ fn assert_dir_exists(op: *mut OdOperator, cases: &[(&str, i8)]) {
     for &(path, expected) in cases {
         let c_path = CString::new(path).unwrap();
         let mut err = OdError::ok();
-        let actual = unsafe { od_dir_exists(op, c_path.as_ptr(), std::ptr::null(), &mut err) };
+        let actual = unsafe { od_dir_exists(op, c_path.as_ptr(), &mut err) };
         assert_eq!(err.code as i32, OdErrorCode::Ok as i32, "{path:?}");
         assert_eq!(actual, expected, "{path:?}");
     }
@@ -234,47 +219,38 @@ fn memory_writer_and_mutations() {
     // Write "hello world" in two chunks through the streaming writer.
     let path = CString::new("out/greeting.txt").unwrap();
     let mut werr = OdError::ok();
-    let w = unsafe { od_writer_open(op, path.as_ptr(), 0, std::ptr::null(), &mut werr) };
+    let w = unsafe { od_writer_open(op, path.as_ptr(), 0, &mut werr) };
     assert!(!w.is_null(), "writer_open failed: {}", werr.code as i32);
     let p1 = b"hello ";
     let p2 = b"world";
     assert_eq!(
-        unsafe { od_writer_write(w, p1.as_ptr(), u64::MAX, std::ptr::null(), &mut werr) },
+        unsafe { od_writer_write(w, p1.as_ptr(), u64::MAX, &mut werr) },
         -1
     );
     assert_eq!(werr.code as i32, OdErrorCode::InvalidInput as i32);
     unsafe { od_string_free(werr.message) };
     werr = OdError::ok();
     assert_eq!(
-        unsafe { od_writer_write(w, p1.as_ptr(), p1.len() as u64, std::ptr::null(), &mut werr) },
+        unsafe { od_writer_write(w, p1.as_ptr(), p1.len() as u64, &mut werr) },
         0
     );
     assert_eq!(
-        unsafe { od_writer_write(w, p2.as_ptr(), p2.len() as u64, std::ptr::null(), &mut werr) },
+        unsafe { od_writer_write(w, p2.as_ptr(), p2.len() as u64, &mut werr) },
         0
     );
+    assert_eq!(unsafe { od_writer_close(w, &mut werr) }, 0);
     assert_eq!(
-        unsafe { od_writer_close(w, std::ptr::null(), &mut werr) },
-        0
-    );
-    assert_eq!(
-        unsafe { od_writer_write(w, p2.as_ptr(), p2.len() as u64, std::ptr::null(), &mut werr) },
+        unsafe { od_writer_write(w, p2.as_ptr(), p2.len() as u64, &mut werr) },
         -1
     );
     assert_eq!(werr.code as i32, OdErrorCode::InvalidInput as i32);
     unsafe { od_string_free(werr.message) };
     werr = OdError::ok();
-    assert_eq!(
-        unsafe { od_writer_close(w, std::ptr::null(), &mut werr) },
-        -1
-    );
+    assert_eq!(unsafe { od_writer_close(w, &mut werr) }, -1);
     assert_eq!(werr.code as i32, OdErrorCode::InvalidInput as i32);
     unsafe { od_string_free(werr.message) };
     werr = OdError::ok();
-    assert_eq!(
-        unsafe { od_writer_abort(w, std::ptr::null(), &mut werr) },
-        -1
-    );
+    assert_eq!(unsafe { od_writer_abort(w, &mut werr) }, -1);
     assert_eq!(werr.code as i32, OdErrorCode::InvalidInput as i32);
     unsafe { od_string_free(werr.message) };
     unsafe { od_writer_free(w) };
@@ -287,31 +263,23 @@ fn memory_writer_and_mutations() {
         etag: std::ptr::null_mut(),
     };
     let mut serr = OdError::ok();
-    unsafe { od_stat(op, path.as_ptr(), &mut meta, std::ptr::null(), &mut serr) };
+    unsafe { od_stat(op, path.as_ptr(), &mut meta, &mut serr) };
     assert_eq!(serr.code as i32, OdErrorCode::Ok as i32);
     assert_eq!(meta.content_length, 11);
 
-    let r = unsafe { od_reader_open(op, path.as_ptr(), std::ptr::null(), &mut serr) };
+    let r = unsafe { od_reader_open(op, path.as_ptr(), &mut serr) };
     assert!(!r.is_null());
     assert_eq!(
-        unsafe { od_reader_read(r, 0, 0, std::ptr::null_mut(), std::ptr::null(), &mut serr) },
+        unsafe { od_reader_read(r, 0, 0, std::ptr::null_mut(), &mut serr) },
         0
     );
     let mut buf = vec![0u8; 11];
-    let n = unsafe { od_reader_read(r, 0, 11, buf.as_mut_ptr(), std::ptr::null(), &mut serr) };
+    let n = unsafe { od_reader_read(r, 0, 11, buf.as_mut_ptr(), &mut serr) };
     assert_eq!(n, 11);
     assert_eq!(&buf, b"hello world");
     unsafe { od_reader_free(r) };
 
-    unsafe {
-        od_stat(
-            op,
-            path.as_ptr(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            &mut serr,
-        )
-    };
+    unsafe { od_stat(op, path.as_ptr(), std::ptr::null_mut(), &mut serr) };
     assert_eq!(serr.code as i32, OdErrorCode::InvalidInput as i32);
     unsafe { od_string_free(serr.message) };
 
@@ -320,38 +288,20 @@ fn memory_writer_and_mutations() {
     // tolerate Unsupported here (the C++ layer falls back to copy+delete).
     let dst = CString::new("out/renamed.txt").unwrap();
     let mut merr = OdError::ok();
-    let rc = unsafe { od_rename(op, path.as_ptr(), dst.as_ptr(), std::ptr::null(), &mut merr) };
+    let rc = unsafe { od_rename(op, path.as_ptr(), dst.as_ptr(), &mut merr) };
     if rc == 0 {
-        assert_eq!(
-            unsafe { od_exists(op, path.as_ptr(), std::ptr::null(), &mut merr) },
-            0
-        );
-        assert_eq!(
-            unsafe { od_exists(op, dst.as_ptr(), std::ptr::null(), &mut merr) },
-            1
-        );
+        assert_eq!(unsafe { od_exists(op, path.as_ptr(), &mut merr) }, 0);
+        assert_eq!(unsafe { od_exists(op, dst.as_ptr(), &mut merr) }, 1);
         // remove the renamed file.
-        assert_eq!(
-            unsafe { od_remove(op, dst.as_ptr(), 0, std::ptr::null(), &mut merr) },
-            0
-        );
-        assert_eq!(
-            unsafe { od_exists(op, dst.as_ptr(), std::ptr::null(), &mut merr) },
-            0
-        );
+        assert_eq!(unsafe { od_remove(op, dst.as_ptr(), 0, &mut merr) }, 0);
+        assert_eq!(unsafe { od_exists(op, dst.as_ptr(), &mut merr) }, 0);
     } else {
         assert_eq!(merr.code as i32, OdErrorCode::Unsupported as i32);
         unsafe { od_string_free(merr.message) };
         // remove the original file instead.
         let mut rerr = OdError::ok();
-        assert_eq!(
-            unsafe { od_remove(op, path.as_ptr(), 0, std::ptr::null(), &mut rerr) },
-            0
-        );
-        assert_eq!(
-            unsafe { od_exists(op, path.as_ptr(), std::ptr::null(), &mut rerr) },
-            0
-        );
+        assert_eq!(unsafe { od_remove(op, path.as_ptr(), 0, &mut rerr) }, 0);
+        assert_eq!(unsafe { od_exists(op, path.as_ptr(), &mut rerr) }, 0);
     }
 
     unsafe { od_operator_free(op) };
@@ -376,14 +326,8 @@ fn recursive_remove_requires_delete_with_recursive() {
     let mut err = OdError::ok();
 
     crate::runtime::block_on(operator.op.write("dir/a.txt", "a")).unwrap();
-    assert_eq!(
-        unsafe { od_remove(op, dir.as_ptr(), 1, std::ptr::null(), &mut err) },
-        0
-    );
-    assert_eq!(
-        unsafe { od_exists(op, file.as_ptr(), std::ptr::null(), &mut err) },
-        0
-    );
+    assert_eq!(unsafe { od_remove(op, dir.as_ptr(), 1, &mut err) }, 0);
+    assert_eq!(unsafe { od_exists(op, file.as_ptr(), &mut err) }, 0);
 
     crate::runtime::block_on(operator.op.write("dir/a.txt", "a")).unwrap();
     operator.op = operator.op.clone().layer(
@@ -391,10 +335,7 @@ fn recursive_remove_requires_delete_with_recursive() {
             .unwrap(),
     );
     operator.cap = operator.op.info().capability();
-    assert_eq!(
-        unsafe { od_remove(op, dir.as_ptr(), 1, std::ptr::null(), &mut err) },
-        -1
-    );
+    assert_eq!(unsafe { od_remove(op, dir.as_ptr(), 1, &mut err) }, -1);
     let (code, message) = last_error(&err);
     assert_eq!(code, OdErrorCode::Unsupported as i32);
     assert!(
@@ -402,10 +343,7 @@ fn recursive_remove_requires_delete_with_recursive() {
         "{message}"
     );
     let mut err = OdError::ok();
-    assert_eq!(
-        unsafe { od_exists(op, file.as_ptr(), std::ptr::null(), &mut err) },
-        1
-    );
+    assert_eq!(unsafe { od_exists(op, file.as_ptr(), &mut err) }, 1);
 
     unsafe { od_operator_free(op) };
 }
@@ -424,7 +362,7 @@ fn exclusive_writer_requires_write_with_if_not_exists() {
     let path = CString::new("a.txt").unwrap();
     let mut err = OdError::ok();
 
-    assert!(unsafe { od_writer_open(op, path.as_ptr(), 1, std::ptr::null(), &mut err) }.is_null());
+    assert!(unsafe { od_writer_open(op, path.as_ptr(), 1, &mut err) }.is_null());
     let (code, message) = last_error(&err);
     assert_eq!(code, OdErrorCode::Unsupported as i32);
     assert!(
@@ -460,7 +398,7 @@ fn memory_operator_with_config_sections() {
         etag: std::ptr::null_mut(),
     };
     let mut serr = OdError::ok();
-    unsafe { od_stat(op, path.as_ptr(), &mut meta, std::ptr::null(), &mut serr) };
+    unsafe { od_stat(op, path.as_ptr(), &mut meta, &mut serr) };
     assert_eq!(serr.code as i32, OdErrorCode::Ok as i32);
     assert_eq!(meta.content_length, 2);
 
@@ -704,19 +642,10 @@ fn cached_operator(
 fn read_range(op: *mut OdOperator, path: &str, offset: usize, len: usize) -> Vec<u8> {
     let path = CString::new(path).unwrap();
     let mut err = OdError::ok();
-    let r = unsafe { od_reader_open(op, path.as_ptr(), std::ptr::null(), &mut err) };
+    let r = unsafe { od_reader_open(op, path.as_ptr(), &mut err) };
     assert!(!r.is_null());
     let mut buf = vec![0u8; len];
-    let n = unsafe {
-        od_reader_read(
-            r,
-            offset as u64,
-            len as u64,
-            buf.as_mut_ptr(),
-            std::ptr::null(),
-            &mut err,
-        )
-    };
+    let n = unsafe { od_reader_read(r, offset as u64, len as u64, buf.as_mut_ptr(), &mut err) };
     assert!(n >= 0, "read failed: {:?}", unsafe {
         CStr::from_ptr(err.message)
     });
@@ -891,7 +820,7 @@ fn capability_list_and_rename_guard() {
     let from = CString::new("a.txt").unwrap();
     let to = CString::new("b.txt").unwrap();
     let mut merr = OdError::ok();
-    let rc = unsafe { od_rename(op, from.as_ptr(), to.as_ptr(), std::ptr::null(), &mut merr) };
+    let rc = unsafe { od_rename(op, from.as_ptr(), to.as_ptr(), &mut merr) };
     assert_eq!(rc, -1);
     assert_eq!(merr.code as i32, OdErrorCode::Unsupported as i32);
     let msg = unsafe { CStr::from_ptr(merr.message) }.to_str().unwrap();
@@ -903,7 +832,7 @@ fn capability_list_and_rename_guard() {
 
     // copy likewise fail-fasts on memory (no copy capability).
     let mut cerr = OdError::ok();
-    let rc = unsafe { od_copy(op, from.as_ptr(), to.as_ptr(), std::ptr::null(), &mut cerr) };
+    let rc = unsafe { od_copy(op, from.as_ptr(), to.as_ptr(), &mut cerr) };
     assert_eq!(rc, -1);
     assert_eq!(cerr.code as i32, OdErrorCode::Unsupported as i32);
     unsafe { od_string_free(cerr.message) };
@@ -931,19 +860,13 @@ fn fs_copy_succeeds() {
     let to = CString::new("dst.txt").unwrap();
     let mut cerr = OdError::ok();
     assert_eq!(
-        unsafe { od_copy(op, from.as_ptr(), to.as_ptr(), std::ptr::null(), &mut cerr) },
+        unsafe { od_copy(op, from.as_ptr(), to.as_ptr(), &mut cerr) },
         0
     );
 
     let mut e = OdError::ok();
-    assert_eq!(
-        unsafe { od_exists(op, from.as_ptr(), std::ptr::null(), &mut e) },
-        1
-    );
-    assert_eq!(
-        unsafe { od_exists(op, to.as_ptr(), std::ptr::null(), &mut e) },
-        1
-    );
+    assert_eq!(unsafe { od_exists(op, from.as_ptr(), &mut e) }, 1);
+    assert_eq!(unsafe { od_exists(op, to.as_ptr(), &mut e) }, 1);
 
     unsafe { od_operator_free(op) };
 }
@@ -972,41 +895,21 @@ fn memory_operator_with_io_options() {
     // Round-trip a write + read through the tuned writer/reader.
     let path = CString::new("tuned.txt").unwrap();
     let mut werr = OdError::ok();
-    let w = unsafe { od_writer_open(op, path.as_ptr(), 0, std::ptr::null(), &mut werr) };
+    let w = unsafe { od_writer_open(op, path.as_ptr(), 0, &mut werr) };
     assert!(!w.is_null());
     let payload = b"tuned io";
     assert_eq!(
-        unsafe {
-            od_writer_write(
-                w,
-                payload.as_ptr(),
-                payload.len() as u64,
-                std::ptr::null(),
-                &mut werr,
-            )
-        },
+        unsafe { od_writer_write(w, payload.as_ptr(), payload.len() as u64, &mut werr) },
         0
     );
-    assert_eq!(
-        unsafe { od_writer_close(w, std::ptr::null(), &mut werr) },
-        0
-    );
+    assert_eq!(unsafe { od_writer_close(w, &mut werr) }, 0);
     unsafe { od_writer_free(w) };
 
     let mut rerr = OdError::ok();
-    let r = unsafe { od_reader_open(op, path.as_ptr(), std::ptr::null(), &mut rerr) };
+    let r = unsafe { od_reader_open(op, path.as_ptr(), &mut rerr) };
     assert!(!r.is_null());
     let mut buf = vec![0u8; payload.len()];
-    let n = unsafe {
-        od_reader_read(
-            r,
-            0,
-            payload.len() as u64,
-            buf.as_mut_ptr(),
-            std::ptr::null(),
-            &mut rerr,
-        )
-    };
+    let n = unsafe { od_reader_read(r, 0, payload.len() as u64, buf.as_mut_ptr(), &mut rerr) };
     assert_eq!(n as usize, payload.len());
     assert_eq!(&buf, payload);
     unsafe { od_reader_free(r) };
@@ -1252,11 +1155,10 @@ fn a_stalled_read_download_gets_a_hedge() {
         unsafe { (*op).op = (*op).op.clone().with_context(context) };
         let path = CString::new("data").unwrap();
         let mut err = OdError::ok();
-        let reader = unsafe { od_reader_open(op, path.as_ptr(), std::ptr::null(), &mut err) };
+        let reader = unsafe { od_reader_open(op, path.as_ptr(), &mut err) };
         assert!(!reader.is_null());
         let mut buf = [0u8; 4];
-        let read =
-            unsafe { od_reader_read(reader, 0, 4, buf.as_mut_ptr(), std::ptr::null(), &mut err) };
+        let read = unsafe { od_reader_read(reader, 0, 4, buf.as_mut_ptr(), &mut err) };
         unsafe {
             od_string_free(err.message);
             od_reader_free(reader);
@@ -1278,7 +1180,7 @@ fn names(
         ..Default::default()
     };
     let stat = opendal::options::StatOptions::default();
-    match crate::table::named(unsafe { &*op }, path, stat, &options, None) {
+    match crate::table::named(unsafe { &*op }, path, stat, &options) {
         Ok(crate::table::Named::Files(files)) => {
             Ok(files.into_iter().map(|(path, _)| path).collect())
         }
@@ -1305,7 +1207,6 @@ fn copy_error(op: *mut OdOperator, source: &str, pattern: &str) -> String {
             op,
             destination.as_ptr(),
             options,
-            std::ptr::null(),
             &mut err,
         )
     };
@@ -1331,7 +1232,7 @@ fn a_path_names_the_file_else_the_directory() {
         ..Default::default()
     };
     let stat = opendal::options::StatOptions::default();
-    let root = crate::table::named(unsafe { &*op }, "", stat, &versions, None);
+    let root = crate::table::named(unsafe { &*op }, "", stat, &versions);
     assert!(matches!(root, Ok(crate::table::Named::Directory(_))));
     let missing = names(op, "m", None).unwrap_err();
     assert!(
@@ -1387,16 +1288,8 @@ fn a_fifo_is_an_entry_and_a_broken_link_names_nothing_on_fs() {
         deleted: 0,
     };
     let mut err = OdError::ok();
-    let cursor = unsafe {
-        od_table_du_open(
-            op,
-            target.as_ptr(),
-            std::ptr::null(),
-            no_options,
-            std::ptr::null(),
-            &mut err,
-        )
-    };
+    let cursor =
+        unsafe { od_table_du_open(op, target.as_ptr(), std::ptr::null(), no_options, &mut err) };
     assert!(!cursor.is_null(), "{:?}", last_error(&err));
     let mut row: OdDuRow = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { od_du_cursor_next(cursor, &mut row, &mut err) }, 1);

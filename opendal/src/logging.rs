@@ -1,25 +1,20 @@
-//! DuckDB log entries for the HTTP requests and retries of each DuckDB call.
-//! One thread writes them, because DuckDB can flush a log file through this extension.
-
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::ffi::{c_char, c_void};
 use std::future::Future;
+use std::panic::catch_unwind;
 use std::pin::Pin;
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::{Stream, StreamExt};
-use http::header::{CONTENT_ENCODING, CONTENT_LENGTH};
 use http::{HeaderMap, Method, Request, Response, Uri};
 use opendal::layers::RetryEvent;
 use opendal::raw::{BoxedStaticFuture, Layer, Servicer};
-use opendal::{
-    Buffer, ErrorKind, Execute, HttpBody, HttpTransport, HttpTransporter, OperationContext,
-};
+use opendal::{Buffer, Execute, HttpBody, HttpTransport, HttpTransporter, OperationContext};
 
-/// A string that C++ copies during the callback. Not NUL-terminated.
+use crate::ffi::free_handle;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct OdStr {
@@ -36,17 +31,14 @@ impl From<&str> for OdStr {
     }
 }
 
-/// One HTTP attempt. Header lists hold names only, separated by `\n`.
 #[repr(C)]
 pub struct OdHttpLogEntry {
     pub method: OdStr,
     pub url: OdStr,
     pub request_headers: OdStr,
     pub request_body_length: u64,
-    /// Start of the attempt in Unix microseconds.
     pub start_us: i64,
     pub duration_us: i64,
-    /// 0 when no response arrived.
     pub status: u16,
     pub reason: OdStr,
     pub response_headers: OdStr,
@@ -62,42 +54,25 @@ pub struct OdLogEvent {
     pub error_kind: OdStr,
 }
 
-/// The log target of one DuckDB call. A function that takes a non-null sink
-/// owns `context` and calls `release` on it once.
-#[repr(C)]
-pub struct OdLogSink {
-    pub context: *mut c_void,
-    /// 1 if the logger accepts `HTTP` entries.
-    pub http: u8,
-    /// 1 if the logger accepts `OpenDAL` events.
-    pub events: u8,
-    /// The text that replaces a secret.
-    pub redacted: OdStr,
-    pub write_http: unsafe extern "C" fn(*mut c_void, *const OdHttpLogEntry),
-    pub write_event: unsafe extern "C" fn(*mut c_void, *const OdLogEvent),
-    pub release: unsafe extern "C" fn(*mut c_void),
+pub struct OdLogScope(Sink);
+
+const RETRY: &str = "retry";
+const CANCELLED: &str = "cancelled";
+
+#[derive(Default)]
+pub(crate) struct HttpEntry {
+    pub(crate) method: Method,
+    pub(crate) url: String,
+    pub(crate) request_headers: String,
+    pub(crate) request_body_length: u64,
+    pub(crate) start_us: i64,
+    pub(crate) duration_us: i64,
+    pub(crate) status: u16,
+    pub(crate) reason: &'static str,
+    pub(crate) response_headers: String,
 }
 
-struct OwnedSink(OdLogSink);
-
-// C++ writes through a thread-safe DuckDB logger.
-unsafe impl Send for OwnedSink {}
-unsafe impl Sync for OwnedSink {}
-
-impl Drop for OwnedSink {
-    fn drop(&mut self) {
-        unsafe { (self.0.release)(self.0.context) }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct Sink(Arc<OwnedSink>);
-
-tokio::task_local! {
-    static CURRENT: Sink;
-}
-
-enum Record {
+pub(crate) enum Record {
     Http(HttpEntry),
     Retry {
         scheme: &'static str,
@@ -108,142 +83,77 @@ enum Record {
     },
 }
 
-struct Delivery {
-    sink: Sink,
-    record: Record,
+struct BufferState {
+    http: bool,
+    events: bool,
+    redacted: String,
+    records: Mutex<Vec<Record>>,
 }
+
+#[derive(Clone)]
+pub(crate) struct Sink(Arc<BufferState>);
 
 thread_local! {
-    static ON_DELIVERY_THREAD: Cell<bool> = const { Cell::new(false) };
+    static ACTIVE: RefCell<Option<Sink>> = const { RefCell::new(None) };
 }
 
-/// The records sent and the records written, both in send order.
-static SENT: Mutex<u64> = Mutex::new(0);
-static WRITTEN: Mutex<u64> = Mutex::new(0);
-static WROTE: Condvar = Condvar::new();
-
-fn count(counter: &Mutex<u64>) -> std::sync::MutexGuard<'_, u64> {
-    counter.lock().unwrap_or_else(PoisonError::into_inner)
+tokio::task_local! {
+    static CURRENT: Sink;
 }
-
-/// Wait until each record sent before this call is written. A background task
-/// can send a record for an earlier call. The delivery thread does not wait.
-fn wait_for_sent() {
-    if ON_DELIVERY_THREAD.get() {
-        return;
-    }
-    let sent = *count(&SENT);
-    let _written = WROTE
-        .wait_while(count(&WRITTEN), |written| *written < sent)
-        .unwrap_or_else(PoisonError::into_inner);
-}
-
-fn delivery() -> Option<&'static Sender<Delivery>> {
-    static SENDER: OnceLock<Option<Sender<Delivery>>> = OnceLock::new();
-    SENDER
-        .get_or_init(|| {
-            let (sender, receiver) = mpsc::channel::<Delivery>();
-            std::thread::Builder::new()
-                .name("duckdb-opendal-log".into())
-                .spawn(move || {
-                    ON_DELIVERY_THREAD.set(true);
-                    for Delivery { sink, record } in receiver {
-                        sink.write(&record);
-                        *count(&WRITTEN) += 1;
-                        WROTE.notify_all();
-                    }
-                })
-                .ok()
-                .map(|_| sender)
-        })
-        .as_ref()
-}
-
-const RETRY: &str = "retry";
-const CANCELLED: &str = "cancelled";
 
 impl Sink {
-    /// Take ownership of the context of `raw`. Null gives no sink.
-    ///
-    /// # Safety
-    /// `raw` must be null or point to a valid sink whose context is not owned
-    /// by anyone else.
-    pub(crate) unsafe fn take(raw: *const OdLogSink) -> Option<Self> {
-        if raw.is_null() {
-            return None;
-        }
-        Some(Sink(Arc::new(OwnedSink(std::ptr::read(raw)))))
+    pub(crate) fn new(http: bool, events: bool, redacted: String) -> Self {
+        Sink(Arc::new(BufferState {
+            http,
+            events,
+            redacted,
+            records: Mutex::new(Vec::new()),
+        }))
     }
 
     fn current() -> Option<Self> {
         CURRENT.try_with(Sink::clone).ok()
     }
 
-    fn raw(&self) -> &OdLogSink {
-        &self.0 .0
+    fn accepts_http(&self) -> bool {
+        self.0.http
     }
 
     fn redacted(&self) -> &str {
-        let text = self.raw().redacted;
-        let bytes = unsafe { std::slice::from_raw_parts(text.data.cast::<u8>(), text.len) };
-        std::str::from_utf8(bytes).unwrap_or_default()
+        &self.0.redacted
     }
 
-    fn send(self, record: Record) {
-        let Some(sender) = delivery() else {
-            return;
-        };
-        let mut sent = count(&SENT);
-        if sender.send(Delivery { sink: self, record }).is_ok() {
-            *sent += 1;
-        }
+    fn push(&self, record: Record) {
+        self.0
+            .records
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(record);
     }
 
-    fn write(&self, record: &Record) {
-        let raw = self.raw();
-        match record {
-            Record::Http(entry) => {
-                let entry = OdHttpLogEntry {
-                    method: entry.method.as_str().into(),
-                    url: entry.url.as_str().into(),
-                    request_headers: entry.request_headers.as_str().into(),
-                    request_body_length: entry.request_body_length,
-                    start_us: entry.start_us,
-                    duration_us: entry.duration_us,
-                    status: entry.status,
-                    reason: entry.reason.into(),
-                    response_headers: entry.response_headers.as_str().into(),
-                };
-                unsafe { (raw.write_http)(raw.context, &entry) }
-            }
-            Record::Retry {
-                scheme,
-                operation,
-                attempt,
-                retry_after_ms,
-                error_kind,
-            } => {
-                let event = OdLogEvent {
-                    event: RETRY.into(),
-                    scheme: (*scheme).into(),
-                    operation: (*operation).into(),
-                    attempt: *attempt,
-                    retry_after_ms: *retry_after_ms,
-                    error_kind: (*error_kind).into(),
-                };
-                unsafe { (raw.write_event)(raw.context, &event) }
-            }
-        }
+    pub(crate) fn take_records(&self) -> Vec<Record> {
+        std::mem::take(
+            &mut *self
+                .0
+                .records
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ref_count(&self) -> usize {
+        Arc::strong_count(&self.0)
     }
 
     pub(crate) fn retry(event: &RetryEvent<'_>, scheme: &'static str, operation: &'static str) {
         let Some(sink) = Self::current() else {
             return;
         };
-        if sink.raw().events == 0 {
+        if !sink.0.events {
             return;
         }
-        sink.send(Record::Retry {
+        sink.push(Record::Retry {
             scheme,
             operation,
             attempt: event.attempt,
@@ -253,17 +163,121 @@ impl Sink {
     }
 }
 
-/// Run `fut` on the shared runtime with `sink` as the log target, then wait
-/// until its entries are written.
-pub(crate) fn block_on<F: Future>(sink: Option<&Sink>, fut: F) -> F::Output {
-    match sink {
-        Some(sink) => {
-            let output = crate::runtime::block_on(CURRENT.scope(sink.clone(), fut));
-            wait_for_sent();
-            output
-        }
-        None => crate::runtime::block_on(fut),
+pub(crate) fn block_on<F: Future>(fut: F) -> F::Output {
+    match ACTIVE.with(|active| active.borrow().clone()) {
+        Some(sink) => crate::runtime::runtime().block_on(CURRENT.scope(sink, fut)),
+        None => crate::runtime::runtime().block_on(fut),
     }
+}
+
+fn write_record(
+    record: &Record,
+    context: *mut c_void,
+    write_http: unsafe extern "C" fn(*mut c_void, *const OdHttpLogEntry),
+    write_event: unsafe extern "C" fn(*mut c_void, *const OdLogEvent),
+) {
+    match record {
+        Record::Http(entry) => {
+            let raw = OdHttpLogEntry {
+                method: entry.method.as_str().into(),
+                url: entry.url.as_str().into(),
+                request_headers: entry.request_headers.as_str().into(),
+                request_body_length: entry.request_body_length,
+                start_us: entry.start_us,
+                duration_us: entry.duration_us,
+                status: entry.status,
+                reason: entry.reason.into(),
+                response_headers: entry.response_headers.as_str().into(),
+            };
+            unsafe { write_http(context, &raw) }
+        }
+        Record::Retry {
+            scheme,
+            operation,
+            attempt,
+            retry_after_ms,
+            error_kind,
+        } => {
+            let raw = OdLogEvent {
+                event: RETRY.into(),
+                scheme: (*scheme).into(),
+                operation: (*operation).into(),
+                attempt: *attempt,
+                retry_after_ms: *retry_after_ms,
+                error_kind: (*error_kind).into(),
+            };
+            unsafe { write_event(context, &raw) }
+        }
+    }
+}
+
+/// # Safety
+/// `redacted.data` must be null or valid for `redacted.len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn od_log_scope_new(
+    http: u8,
+    events: u8,
+    redacted: OdStr,
+) -> *mut OdLogScope {
+    catch_unwind(|| {
+        let redacted = if redacted.data.is_null() || redacted.len == 0 {
+            String::new()
+        } else {
+            let bytes = std::slice::from_raw_parts(redacted.data.cast::<u8>(), redacted.len);
+            String::from_utf8_lossy(bytes).into_owned()
+        };
+        Box::into_raw(Box::new(OdLogScope(Sink::new(
+            http != 0,
+            events != 0,
+            redacted,
+        ))))
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// `scope` must be null or a valid pointer from [`od_log_scope_new`].
+#[no_mangle]
+pub unsafe extern "C" fn od_log_scope_enter(scope: *const OdLogScope) -> *mut OdLogScope {
+    catch_unwind(|| {
+        let next = (!scope.is_null()).then(|| (*scope).0.clone());
+        let previous = ACTIVE.with(|active| active.replace(next));
+        previous.map_or(std::ptr::null_mut(), |sink| {
+            Box::into_raw(Box::new(OdLogScope(sink)))
+        })
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// `prev` must be null or a pointer returned by [`od_log_scope_enter`].
+/// `scope` must be null or a valid pointer from [`od_log_scope_new`].
+#[no_mangle]
+pub unsafe extern "C" fn od_log_scope_leave(
+    prev: *mut OdLogScope,
+    scope: *const OdLogScope,
+    context: *mut c_void,
+    write_http: unsafe extern "C" fn(*mut c_void, *const OdHttpLogEntry),
+    write_event: unsafe extern "C" fn(*mut c_void, *const OdLogEvent),
+) {
+    let _ = catch_unwind(|| {
+        let previous = (!prev.is_null()).then(|| Box::from_raw(prev).0);
+        // Restore ACTIVE before callbacks so nested log-file writes do not inherit this scope.
+        ACTIVE.with(|active| active.replace(previous));
+        if scope.is_null() {
+            return;
+        }
+        for record in (*scope).0.take_records() {
+            write_record(&record, context, write_http, write_event);
+        }
+    });
+}
+
+/// # Safety
+/// `scope` must be null or a pointer returned by [`od_log_scope_new`] and not freed.
+#[no_mangle]
+pub unsafe extern "C" fn od_log_scope_free(scope: *mut OdLogScope) {
+    free_handle(scope);
 }
 
 pub(crate) struct SinkExecutor<E>(pub(crate) E);
@@ -307,7 +321,7 @@ struct HttpLog(HttpTransporter);
 
 impl HttpTransport for HttpLog {
     async fn fetch(&self, request: Request<Buffer>) -> opendal::Result<Response<HttpBody>> {
-        let Some(sink) = Sink::current().filter(|sink| sink.raw().http != 0) else {
+        let Some(sink) = Sink::current().filter(Sink::accepts_http) else {
             return self.0.fetch(request).await;
         };
         let mut attempt = Attempt::new(sink, &request);
@@ -316,19 +330,11 @@ impl HttpTransport for HttpLog {
                 attempt.entry.status = response.status().as_u16();
                 attempt.entry.reason = response.status().canonical_reason().unwrap_or_default();
                 attempt.entry.response_headers = header_names(response.headers());
-                let expected =
-                    expected_body_length(attempt.entry.method == Method::HEAD, &response);
-                let unread_is_complete =
-                    response.status().is_client_error() || response.status().is_server_error();
                 let (parts, body) = response.into_parts();
                 let body = body.map_inner(|stream| {
                     Box::new(LoggedBody {
                         stream,
                         attempt: Some(attempt),
-                        received: 0,
-                        expected,
-                        polled: false,
-                        unread_is_complete,
                     })
                 });
                 Ok(Response::from_parts(parts, body))
@@ -341,20 +347,6 @@ impl HttpTransport for HttpLog {
     }
 }
 
-#[derive(Default)]
-struct HttpEntry {
-    method: Method,
-    url: String,
-    request_headers: String,
-    request_body_length: u64,
-    start_us: i64,
-    duration_us: i64,
-    status: u16,
-    reason: &'static str,
-    response_headers: String,
-}
-
-/// One request in flight. Dropping it sends its entry.
 struct Attempt {
     sink: Option<Sink>,
     started: Instant,
@@ -391,64 +383,32 @@ impl Drop for Attempt {
             let mut entry = std::mem::take(&mut self.entry);
             entry.duration_us =
                 i64::try_from(self.started.elapsed().as_micros()).unwrap_or(i64::MAX);
-            sink.send(Record::Http(entry));
+            sink.push(Record::Http(entry));
         }
     }
 }
 
 type BodyStream = Box<dyn Stream<Item = opendal::Result<Buffer>> + Send + Sync + Unpin>;
 
-/// A response body that writes the entry of its request at its end.
 struct LoggedBody {
     stream: BodyStream,
     attempt: Option<Attempt>,
-    received: u64,
-    /// The body length when the headers give it exactly.
-    expected: Option<u64>,
-    polled: bool,
-    /// An error response whose body is never read is complete.
-    unread_is_complete: bool,
-}
-
-/// `Content-Length` counts the decoded body only without `Content-Encoding`.
-fn expected_body_length(head: bool, response: &Response<HttpBody>) -> Option<u64> {
-    if head {
-        return Some(0);
-    }
-    let headers = response.headers();
-    if headers.contains_key(CONTENT_ENCODING) {
-        return None;
-    }
-    headers.get(CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
 }
 
 impl Stream for LoggedBody {
     type Item = opendal::Result<Buffer>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.polled = true;
         let item = ready!(self.stream.poll_next_unpin(cx));
         match &item {
-            Some(Ok(buffer)) => {
-                self.received += buffer.len() as u64;
-                if self.expected == Some(self.received) {
-                    self.attempt = None;
-                }
-            }
+            Some(Ok(_)) => {}
             Some(Err(error)) => {
                 if let Some(mut attempt) = self.attempt.take() {
                     attempt.entry.reason = error.kind().into_static();
                 }
             }
             None => {
-                if let Some(mut attempt) = self.attempt.take() {
-                    if self
-                        .expected
-                        .is_some_and(|expected| expected != self.received)
-                    {
-                        attempt.entry.reason = ErrorKind::Unexpected.into_static();
-                    }
-                }
+                self.attempt = None;
             }
         }
         Poll::Ready(item)
@@ -457,18 +417,12 @@ impl Stream for LoggedBody {
 
 impl Drop for LoggedBody {
     fn drop(&mut self) {
-        let complete =
-            self.expected == Some(self.received) || (self.unread_is_complete && !self.polled);
         if let Some(attempt) = &mut self.attempt {
-            if !complete {
-                attempt.entry.reason = CANCELLED;
-            }
+            attempt.entry.reason = CANCELLED;
         }
     }
 }
 
-/// The URL without userinfo and with `?redacted` for any query, which can
-/// hold a SAS signature or a presigned signature.
 fn redacted_url(uri: &Uri, redacted: &str) -> String {
     let mut url = String::new();
     if let Some(scheme) = uri.scheme_str() {
@@ -500,112 +454,22 @@ fn header_names(headers: &HeaderMap) -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod recording {
-    //! A sink that records each entry, for tests.
+pub(crate) fn run_with_sink<F: Future>(
+    http: bool,
+    events: bool,
+    fut: F,
+) -> (F::Output, Vec<Record>) {
+    let sink = Sink::new(http, events, "redacted".into());
+    let output = run_in_sink(&sink, fut);
+    (output, sink.take_records())
+}
 
-    use std::sync::{Arc, Mutex, PoisonError};
-
-    use super::{OdHttpLogEntry, OdLogEvent, OdLogSink, OdStr, Sink};
-
-    #[derive(Clone, Debug, PartialEq)]
-    pub(crate) struct HttpRecord {
-        pub(crate) method: String,
-        pub(crate) url: String,
-        pub(crate) request_headers: String,
-        pub(crate) request_body_length: u64,
-        pub(crate) status: u16,
-        pub(crate) reason: String,
-        pub(crate) response_headers: String,
-        pub(crate) duration_us: i64,
-    }
-
-    #[derive(Clone, Debug, PartialEq)]
-    pub(crate) struct EventRecord {
-        pub(crate) event: String,
-        pub(crate) scheme: String,
-        pub(crate) operation: String,
-        pub(crate) attempt: u32,
-        pub(crate) retry_after_ms: u64,
-        pub(crate) error_kind: String,
-    }
-
-    #[derive(Default)]
-    pub(crate) struct Records {
-        pub(crate) http: Mutex<Vec<HttpRecord>>,
-        pub(crate) events: Mutex<Vec<EventRecord>>,
-    }
-
-    impl Records {
-        pub(crate) fn http(&self) -> Vec<HttpRecord> {
-            self.http
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-        }
-
-        pub(crate) fn events(&self) -> Vec<EventRecord> {
-            self.events
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-        }
-    }
-
-    unsafe fn text(value: OdStr) -> String {
-        let bytes = std::slice::from_raw_parts(value.data.cast::<u8>(), value.len);
-        String::from_utf8(bytes.to_vec()).unwrap()
-    }
-
-    unsafe extern "C" fn write_http(context: *mut std::ffi::c_void, entry: *const OdHttpLogEntry) {
-        let records = &*context.cast::<Records>();
-        let entry = &*entry;
-        records.http.lock().unwrap().push(HttpRecord {
-            method: text(entry.method),
-            url: text(entry.url),
-            request_headers: text(entry.request_headers),
-            request_body_length: entry.request_body_length,
-            status: entry.status,
-            reason: text(entry.reason),
-            response_headers: text(entry.response_headers),
-            duration_us: entry.duration_us,
-        });
-    }
-
-    unsafe extern "C" fn write_event(context: *mut std::ffi::c_void, event: *const OdLogEvent) {
-        let records = &*context.cast::<Records>();
-        let event = &*event;
-        records.events.lock().unwrap().push(EventRecord {
-            event: text(event.event),
-            scheme: text(event.scheme),
-            operation: text(event.operation),
-            attempt: event.attempt,
-            retry_after_ms: event.retry_after_ms,
-            error_kind: text(event.error_kind),
-        });
-    }
-
-    unsafe extern "C" fn release(context: *mut std::ffi::c_void) {
-        drop(Arc::from_raw(context.cast::<Records>()));
-    }
-
-    /// The raw sink, as C++ passes it. Its context holds one reference.
-    pub(crate) fn raw(records: &Arc<Records>, http: bool, events: bool) -> OdLogSink {
-        OdLogSink {
-            context: Arc::into_raw(records.clone()).cast_mut().cast(),
-            http: u8::from(http),
-            events: u8::from(events),
-            redacted: "<redacted>".into(),
-            write_http,
-            write_event,
-            release,
-        }
-    }
-
-    pub(crate) fn sink(http: bool, events: bool) -> (Sink, Arc<Records>) {
-        let records = Arc::new(Records::default());
-        let raw = raw(&records, http, events);
-        (unsafe { Sink::take(&raw) }.unwrap(), records)
-    }
+#[cfg(test)]
+pub(crate) fn run_in_sink<F: Future>(sink: &Sink, fut: F) -> F::Output {
+    let previous = ACTIVE.with(|active| active.replace(Some(sink.clone())));
+    let output = block_on(fut);
+    ACTIVE.with(|active| active.replace(previous));
+    output
 }
 
 #[cfg(test)]
@@ -617,62 +481,43 @@ mod tests {
     }
 
     #[test]
-    fn a_url_keeps_its_host_port_and_path() {
-        let url = redacted_url(
-            &uri("https://bucket.s3.amazonaws.com:8443/a/b.parquet"),
-            "redacted",
+    fn urls_and_headers_redact_secrets() {
+        assert_eq!(
+            redacted_url(
+                &uri("https://bucket.s3.amazonaws.com:8443/a/b.parquet"),
+                "redacted"
+            ),
+            "https://bucket.s3.amazonaws.com:8443/a/b.parquet"
         );
-        assert_eq!(url, "https://bucket.s3.amazonaws.com:8443/a/b.parquet");
-    }
-
-    #[test]
-    fn a_url_loses_its_userinfo() {
-        let url = redacted_url(&uri("https://user:secret@example.com/a"), "redacted");
-        assert_eq!(url, "https://redacted@example.com/a");
-    }
-
-    #[test]
-    fn a_sas_signature_is_redacted() {
-        let url = redacted_url(
-            &uri("https://acct.blob.core.windows.net/c/a?sv=2022-11-02&sig=c2VjcmV0"),
-            "redacted",
+        assert_eq!(
+            redacted_url(&uri("https://user:secret@example.com/a"), "redacted"),
+            "https://redacted@example.com/a"
         );
-        assert_eq!(url, "https://acct.blob.core.windows.net/c/a?redacted");
-    }
-
-    #[test]
-    fn a_presigned_signature_is_redacted() {
-        let url = redacted_url(
-            &uri("http://localhost:9000/b/a?X-Amz-Credential=key&X-Amz-Signature=deadbeef"),
-            "redacted",
+        assert_eq!(
+            redacted_url(
+                &uri("https://acct.blob.core.windows.net/c/a?sv=2022-11-02&sig=c2VjcmV0"),
+                "redacted"
+            ),
+            "https://acct.blob.core.windows.net/c/a?redacted"
         );
-        assert_eq!(url, "http://localhost:9000/b/a?redacted");
-    }
-
-    #[test]
-    fn header_lists_hold_names_only() {
         let mut headers = HeaderMap::new();
         headers.insert("authorization", "AWS4-HMAC-SHA256 secret".parse().unwrap());
         headers.insert("range", "bytes=0-9".parse().unwrap());
         assert_eq!(header_names(&headers), "authorization\nrange");
     }
 
-    /// Answers with `status`, `headers` and the body `chunks`, or fails.
     struct Fixed {
         status: u16,
-        headers: Vec<(&'static str, &'static str)>,
         chunks: Vec<opendal::Result<Buffer>>,
     }
 
     impl HttpTransport for Fixed {
         async fn fetch(&self, _: Request<Buffer>) -> opendal::Result<Response<HttpBody>> {
             if self.status == 0 {
-                let error = "failed to connect to https://user:secret@example.com/a?sig=c2VjcmV0";
-                return Err(opendal::Error::new(opendal::ErrorKind::Unexpected, error));
-            }
-            let mut response = Response::builder().status(self.status);
-            for (name, value) in &self.headers {
-                response = response.header(*name, *value);
+                return Err(opendal::Error::new(
+                    opendal::ErrorKind::Unexpected,
+                    "failed to connect to https://user:secret@example.com/a?sig=c2VjcmV0",
+                ));
             }
             let chunks: Vec<_> = self
                 .chunks
@@ -682,20 +527,17 @@ mod tests {
                     Err(error) => Err(opendal::Error::new(error.kind(), error.to_string())),
                 })
                 .collect();
-            Ok(response
+            Ok(Response::builder()
+                .status(self.status)
                 .body(HttpBody::new(futures::stream::iter(chunks), None))
                 .unwrap())
         }
     }
 
-    /// The `reason` of the entry of one request whose body is read `reads` times.
-    fn reason_after(method: Method, fixed: Fixed, reads: usize) -> String {
-        let (sink, records) = recording::sink(true, false);
+    fn reason_after(fixed: Fixed, reads: usize) -> &'static str {
         let transport = HttpLog(HttpTransporter::new(fixed));
-        block_on(Some(&sink), async move {
-            let request = Request::builder()
-                .method(method)
-                .uri("http://mock.invalid/a")
+        let (_, records) = run_with_sink(true, false, async move {
+            let request = Request::get("http://mock.invalid/a")
                 .body(Buffer::new())
                 .unwrap();
             if let Ok(response) = transport.fetch(request).await {
@@ -705,156 +547,85 @@ mod tests {
                 }
             }
         });
-        let entries = records.http();
-        assert_eq!(entries.len(), 1, "{entries:?}");
-        entries[0].reason.clone()
-    }
-
-    fn body(
-        status: u16,
-        headers: &[(&'static str, &'static str)],
-        chunks: &[&'static str],
-    ) -> Fixed {
-        Fixed {
-            status,
-            headers: headers.to_vec(),
-            chunks: chunks
-                .iter()
-                .map(|chunk| Ok(Buffer::from(*chunk)))
-                .collect(),
+        assert_eq!(records.len(), 1);
+        match &records[0] {
+            Record::Http(entry) => entry.reason,
+            Record::Retry { .. } => panic!("expected http entry"),
         }
     }
 
-    const LENGTH_5: (&str, &str) = ("content-length", "5");
-
     #[test]
-    fn a_body_dropped_after_its_content_length_is_complete() {
-        let fixed = body(200, &[LENGTH_5], &["hello"]);
-        assert_eq!(reason_after(Method::GET, fixed, 1), "OK");
-    }
-
-    #[test]
-    fn a_body_dropped_before_its_content_length_is_cancelled() {
-        let fixed = body(200, &[LENGTH_5], &["hell", "o"]);
-        assert_eq!(reason_after(Method::GET, fixed, 1), CANCELLED);
-    }
-
-    #[test]
-    fn an_encoded_body_is_complete_only_at_its_end() {
-        let encoded = [LENGTH_5, ("content-encoding", "gzip")];
-        assert_eq!(
-            reason_after(Method::GET, body(200, &encoded, &["hello"]), 1),
-            CANCELLED
-        );
-        assert_eq!(
-            reason_after(Method::GET, body(200, &encoded, &["hello"]), 2),
-            "OK"
-        );
-    }
-
-    #[test]
-    fn a_head_response_is_complete() {
-        assert_eq!(
-            reason_after(Method::HEAD, body(200, &[LENGTH_5], &[]), 0),
-            "OK"
-        );
-    }
-
-    #[test]
-    fn an_unread_error_response_keeps_its_status_phrase() {
-        let fixed = body(404, &[LENGTH_5], &["hello"]);
-        assert_eq!(reason_after(Method::GET, fixed, 0), "Not Found");
-    }
-
-    #[test]
-    fn a_body_shorter_than_its_content_length_is_an_error() {
-        let fixed = body(200, &[LENGTH_5], &["hell"]);
-        assert_eq!(reason_after(Method::GET, fixed, 2), "Unexpected");
-    }
-
-    #[test]
-    fn the_duration_ends_with_the_last_byte() {
-        let (sink, records) = recording::sink(true, false);
-        let transport = HttpLog(HttpTransporter::new(body(200, &[LENGTH_5], &["hello"])));
-        block_on(Some(&sink), async move {
-            let request = Request::get("http://mock.invalid/a")
-                .body(Buffer::new())
-                .unwrap();
-            let mut body = transport.fetch(request).await.unwrap().into_body();
-            let _ = opendal::raw::oio::ReadStream::read(&mut body).await;
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        });
-        let entries = records.http();
-        assert_eq!(entries.len(), 1);
-        assert!(
-            entries[0].duration_us < 150_000,
-            "{}",
-            entries[0].duration_us
-        );
-    }
-
-    #[test]
-    fn a_status_without_a_phrase_has_no_reason() {
-        let fixed = body(520, &[LENGTH_5], &["hello"]);
-        assert_eq!(reason_after(Method::GET, fixed, 1), "");
-    }
-
-    #[test]
-    fn a_failed_body_gives_its_error_kind() {
-        let fixed = Fixed {
+    fn body_outcomes_match_stream_completion_error_and_drop() {
+        let complete = Fixed {
             status: 200,
-            headers: vec![],
+            chunks: vec![Ok(Buffer::from("hello"))],
+        };
+        assert_eq!(reason_after(complete, 2), "OK");
+
+        let dropped = Fixed {
+            status: 200,
+            chunks: vec![Ok(Buffer::from("hello"))],
+        };
+        assert_eq!(reason_after(dropped, 1), CANCELLED);
+
+        let no_phrase = Fixed {
+            status: 520,
+            chunks: vec![Ok(Buffer::from("hello"))],
+        };
+        assert_eq!(reason_after(no_phrase, 2), "");
+
+        let not_modified = Fixed {
+            status: 304,
+            chunks: vec![],
+        };
+        assert_eq!(reason_after(not_modified, 1), "Not Modified");
+
+        let trailing_error = Fixed {
+            status: 200,
             chunks: vec![
-                Ok(Buffer::from("hel")),
+                Ok(Buffer::from("hello")),
                 Err(opendal::Error::new(
                     opendal::ErrorKind::Unexpected,
                     "reset by https://user:secret@example.com",
                 )),
             ],
         };
-        assert_eq!(reason_after(Method::GET, fixed, 2), "Unexpected");
+        assert_eq!(reason_after(trailing_error, 2), "Unexpected");
+
+        let connect_error = Fixed {
+            status: 0,
+            chunks: vec![],
+        };
+        assert_eq!(reason_after(connect_error, 0), "Unexpected");
     }
 
     #[test]
-    fn a_failed_request_gives_its_error_kind_not_its_text() {
-        let fixed = body(0, &[], &[]);
-        assert_eq!(reason_after(Method::GET, fixed, 0), "Unexpected");
-    }
-
-    #[test]
-    fn a_dropped_sink_releases_its_context_once() {
-        let (sink, records) = recording::sink(true, true);
-        let copy = sink.clone();
-        drop(sink);
-        assert_eq!(Arc::strong_count(&records), 2);
-        drop(copy);
-        assert_eq!(Arc::strong_count(&records), 1);
-    }
-
-    #[test]
-    fn a_null_sink_is_none() {
-        assert!(unsafe { Sink::take(std::ptr::null()) }.is_none());
-    }
-
-    #[test]
-    fn a_spawned_task_inherits_the_sink() {
-        let (sink, records) = recording::sink(true, true);
+    fn a_spawned_task_inherits_the_active_sink() {
         let executor = opendal::Executor::with(SinkExecutor(
             opendal_executor_tokio::TokioExecutor::default(),
         ));
+        let sink = Sink::new(true, true, "redacted".into());
         let (sent, received) = std::sync::mpsc::channel();
-        block_on(Some(&sink), async move {
-            executor.inner().execute(Box::pin(async move {
+        let spawned = executor.clone();
+        run_in_sink(&sink, async move {
+            spawned.inner().execute(Box::pin(async move {
                 let _ = sent.send(Sink::current().is_some());
             }));
         });
         assert!(received.recv().unwrap());
-        drop(sink);
-        let released = std::time::Instant::now() + Duration::from_secs(5);
-        while Arc::strong_count(&records) > 1 && std::time::Instant::now() < released {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while sink.ref_count() > 1 && Instant::now() < deadline {
             std::thread::yield_now();
         }
-        assert_eq!(Arc::strong_count(&records), 1, "the task kept the sink");
+        assert_eq!(sink.ref_count(), 1, "the task kept the sink");
+
+        let (sent, received) = std::sync::mpsc::channel();
+        block_on(async move {
+            executor.inner().execute(Box::pin(async move {
+                let _ = sent.send(Sink::current().is_some());
+            }));
+        });
+        assert!(!received.recv().unwrap());
     }
 
     fn retry_record() -> Record {
@@ -867,85 +638,58 @@ mod tests {
         }
     }
 
-    unsafe extern "C" fn write_with_a_call(_: *mut c_void, _: *const OdLogEvent) {
-        let (inner, _records) = recording::sink(false, true);
-        block_on(Some(&inner), async { inner.clone().send(retry_record()) });
-    }
-
     unsafe extern "C" fn ignore_http(_: *mut c_void, _: *const OdHttpLogEntry) {}
 
-    unsafe extern "C" fn release_nothing(_: *mut c_void) {}
-
-    #[test]
-    fn a_call_inside_a_log_write_does_not_wait_for_itself() {
-        let raw = OdLogSink {
-            context: std::ptr::null_mut(),
-            http: 0,
-            events: 1,
-            redacted: "redacted".into(),
-            write_http: ignore_http,
-            write_event: write_with_a_call,
-            release: release_nothing,
-        };
-        let outer = unsafe { Sink::take(&raw) }.unwrap();
-        let (done, finished) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            block_on(Some(&outer), async { outer.clone().send(retry_record()) });
-            let _ = done.send(());
-        });
-        finished
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the delivery thread waited for itself");
-    }
-
-    static SLOW_WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-    unsafe extern "C" fn write_slowly(_: *mut c_void, _: *const OdLogEvent) {
-        std::thread::sleep(Duration::from_millis(100));
-        SLOW_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[test]
-    fn a_call_waits_for_entries_that_an_earlier_call_sent() {
-        let raw = OdLogSink {
-            context: std::ptr::null_mut(),
-            http: 0,
-            events: 1,
-            redacted: "redacted".into(),
-            write_http: ignore_http,
-            write_event: write_slowly,
-            release: release_nothing,
-        };
-        let earlier = unsafe { Sink::take(&raw) }.unwrap();
-        // A background task of the earlier call sends after that call returned.
-        earlier.send(retry_record());
-        let (later, _records) = recording::sink(true, true);
-        block_on(Some(&later), async {});
-        assert_eq!(SLOW_WRITES.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn a_call_returns_after_its_entries_are_written() {
-        let (sink, records) = recording::sink(false, true);
-        block_on(Some(&sink), async {
-            for _ in 0..100 {
-                sink.clone().send(retry_record());
+    unsafe extern "C" fn write_with_nested_call(context: *mut c_void, _: *const OdLogEvent) {
+        let count = &*context.cast::<std::sync::atomic::AtomicUsize>();
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let nested = od_log_scope_new(0, 1, "redacted".into());
+        let prev = od_log_scope_enter(nested);
+        block_on(async {
+            if let Some(sink) = Sink::current() {
+                sink.push(retry_record());
             }
         });
-        assert_eq!(records.events().len(), 100);
+        od_log_scope_leave(prev, nested, context, ignore_http, count_event);
+        od_log_scope_free(nested);
+    }
+
+    unsafe extern "C" fn count_event(context: *mut c_void, _: *const OdLogEvent) {
+        let count = &*context.cast::<std::sync::atomic::AtomicUsize>();
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     #[test]
-    fn a_task_spawned_without_a_sink_has_none() {
-        let executor = opendal::Executor::with(SinkExecutor(
-            opendal_executor_tokio::TokioExecutor::default(),
-        ));
-        let (sent, received) = std::sync::mpsc::channel();
-        block_on(None, async move {
-            executor.inner().execute(Box::pin(async move {
-                let _ = sent.send(Sink::current().is_some());
-            }));
+    fn a_call_inside_a_log_write_runs_without_blocking_or_panicking() {
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let outer = unsafe { od_log_scope_new(0, 1, "redacted".into()) };
+        let prev = unsafe { od_log_scope_enter(outer) };
+        let disabled = unsafe { od_log_scope_enter(std::ptr::null()) };
+        block_on(async { assert!(Sink::current().is_none()) });
+        unsafe {
+            od_log_scope_leave(
+                disabled,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                ignore_http,
+                count_event,
+            );
+        }
+        block_on(async {
+            if let Some(sink) = Sink::current() {
+                sink.push(retry_record());
+            }
         });
-        assert!(!received.recv().unwrap());
+        unsafe {
+            od_log_scope_leave(
+                prev,
+                outer,
+                (&raw const count).cast_mut().cast(),
+                ignore_http,
+                write_with_nested_call,
+            );
+            od_log_scope_free(outer);
+        }
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

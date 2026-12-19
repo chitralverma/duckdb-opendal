@@ -11,8 +11,8 @@ use opendal::{ErrorKind, Metadata, Operator};
 use crate::capability::require;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{cstr, ffi_guard};
-use crate::logging::{block_on, OdLogSink, Sink};
 use crate::operator::OdOperator;
+use crate::runtime::block_on;
 
 /// C-visible metadata for a path.
 #[repr(C)]
@@ -53,11 +53,9 @@ pub unsafe extern "C" fn od_stat(
     op: *const OdOperator,
     path: *const c_char,
     out_meta: *mut OdMetadata,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) {
     ffi_guard!(err, (), "od_stat", {
-        let sink = Sink::take(sink);
         if op.is_null() || path.is_null() || out_meta.is_null() {
             set_error(
                 err,
@@ -80,7 +78,7 @@ pub unsafe extern "C" fn od_stat(
             }
         };
 
-        match block_on(sink.as_ref(), odop.op.stat(path)) {
+        match block_on(odop.op.stat(path)) {
             Ok(meta) => {
                 let last_modified_ms = meta
                     .last_modified()
@@ -117,11 +115,9 @@ pub unsafe extern "C" fn od_stat(
 pub unsafe extern "C" fn od_dir_exists(
     op: *const OdOperator,
     path: *const c_char,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i8 {
     ffi_guard!(err, -1, "od_dir_exists", {
-        let sink = Sink::take(sink);
         if op.is_null() || path.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null operator or path");
             return -1;
@@ -140,7 +136,7 @@ pub unsafe extern "C" fn od_dir_exists(
         };
 
         let target = directory_path(&odop.op, path).unwrap_or_else(|| path.to_owned());
-        match block_on(sink.as_ref(), odop.op.stat(&target)) {
+        match block_on(odop.op.stat(&target)) {
             Ok(meta) => {
                 set_ok(err);
                 i8::from(meta.is_dir())
@@ -168,11 +164,9 @@ pub unsafe extern "C" fn od_dir_exists(
 pub unsafe extern "C" fn od_exists(
     op: *const OdOperator,
     path: *const c_char,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> i8 {
     ffi_guard!(err, -1, "od_exists", {
-        let sink = Sink::take(sink);
         if op.is_null() || path.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null operator or path");
             return -1;
@@ -189,7 +183,7 @@ pub unsafe extern "C" fn od_exists(
                 return -1;
             }
         };
-        match block_on(sink.as_ref(), odop.op.exists(path)) {
+        match block_on(odop.op.exists(path)) {
             Ok(true) => {
                 set_ok(err);
                 1
@@ -218,12 +212,11 @@ pub(crate) fn stat_file_or_dir(
     op: &Operator,
     path: &str,
     options: StatOptions,
-    sink: Option<&Sink>,
 ) -> opendal::Result<(String, Metadata)> {
     let directory = directory_path(op, path).filter(|_| options == StatOptions::default());
-    let metadata = match (block_on(sink, op.stat_options(path, options)), directory) {
+    let metadata = match (block_on(op.stat_options(path, options)), directory) {
         (Err(error), Some(directory)) if error.kind() == ErrorKind::NotFound => {
-            block_on(sink, op.stat(&directory)).map_err(|other| match other.kind() {
+            block_on(op.stat(&directory)).map_err(|other| match other.kind() {
                 ErrorKind::NotFound => error,
                 _ => other,
             })?

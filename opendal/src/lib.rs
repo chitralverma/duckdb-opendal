@@ -33,7 +33,10 @@ pub use capability::{
     od_operator_supports, OdCapability, OdCapabilityList,
 };
 pub use error::{OdError, OdErrorCode};
-pub use logging::{OdHttpLogEntry, OdLogEvent, OdLogSink, OdStr};
+pub use logging::{
+    od_log_scope_enter, od_log_scope_free, od_log_scope_leave, od_log_scope_new, OdHttpLogEntry,
+    OdLogEvent, OdLogScope, OdStr,
+};
 pub use metrics::{
     od_metrics, od_metrics_entry, od_metrics_free, od_metrics_len, od_metrics_reset,
     od_metrics_store_free, od_metrics_store_new, OdMetricRow, OdMetrics, OdMetricsStore,

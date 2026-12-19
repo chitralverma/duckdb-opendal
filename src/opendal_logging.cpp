@@ -1,14 +1,15 @@
 #include "opendal_logging.hpp"
 
 #include "duckdb/common/enum_util.hpp"
-#include "duckdb/common/file_opener.hpp"
 #include "duckdb/common/enums/http_status_code.hpp"
+#include "duckdb/common/file_opener.hpp"
 #include "duckdb/common/types/timestamp.hpp"
 #include "duckdb/logging/log_manager.hpp"
 #include "duckdb/logging/logger.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
-#include "duckdb/storage/object_cache.hpp"
+
+#include <cstring>
 
 namespace duckdb {
 
@@ -25,35 +26,11 @@ LogicalType OpenDalLogType::GetLogType() {
 	return LogicalType::STRUCT(children);
 }
 
-//! DuckDB resets its object cache before its log manager.
-class OpenDalLogState : public ObjectCacheEntry {
-public:
-	static constexpr const char *KEY = "opendal_log_state";
-
-	~OpenDalLogState() override {
-		lock_guard<mutex> guard(gate->lock);
-		gate->open = false;
-	}
-
-	static string ObjectType() {
-		return KEY;
-	}
-	string GetObjectType() override {
-		return ObjectType();
-	}
-	optional_idx GetEstimatedCacheMemory() const override {
-		return optional_idx();
-	}
-
-	shared_ptr<OpenDalLogGate> gate = make_shared_ptr<OpenDalLogGate>();
-};
-
 void OpenDalLogType::Register(DatabaseInstance &db) {
 	auto &log_manager = db.GetLogManager();
 	if (!log_manager.LookupLogType(NAME)) {
 		log_manager.RegisterLogType(make_uniq<OpenDalLogType>());
 	}
-	db.GetObjectCache().GetOrCreate<OpenDalLogState>(OpenDalLogState::KEY);
 }
 
 static bool AcceptsHttp(Logger &logger) {
@@ -64,18 +41,21 @@ static bool AcceptsEvents(Logger &logger) {
 	return logger.ShouldLog(OpenDalLogType::NAME, OpenDalLogType::LEVEL);
 }
 
-OpenDalLogTarget OpenDalLogTarget::For(ClientContext &context, const std::string &path) {
-	if (!AcceptsHttp(*context.logger) && !AcceptsEvents(*context.logger)) {
+OpenDalLogBuffer OpenDalLogBuffer::For(ClientContext &context, const std::string &path) {
+	auto http = AcceptsHttp(*context.logger);
+	auto events = AcceptsEvents(*context.logger);
+	if (!http && !events) {
 		return {};
 	}
-	auto state = ObjectCache::GetObjectCache(context).Get<OpenDalLogState>(OpenDalLogState::KEY);
-	if (!state) {
+	OdStr redacted {HTTPLogType::REDACTED_VALUE, strlen(HTTPLogType::REDACTED_VALUE)};
+	auto *scope = od_log_scope_new(http, events, redacted);
+	if (!scope) {
 		return {};
 	}
-	return {context.logger, state->gate, path};
+	return {context.logger, path, {scope, od_log_scope_free}};
 }
 
-OpenDalLogTarget OpenDalLogTarget::For(optional_ptr<FileOpener> opener, const std::string &path) {
+OpenDalLogBuffer OpenDalLogBuffer::For(optional_ptr<FileOpener> opener, const std::string &path) {
 	auto context = FileOpener::TryGetClientContext(opener);
 	if (!context) {
 		return {};
@@ -83,18 +63,11 @@ OpenDalLogTarget OpenDalLogTarget::For(optional_ptr<FileOpener> opener, const st
 	return For(*context, path);
 }
 
-OpenDalLogTarget OpenDalLogTarget::For(optional_ptr<FileOpener> opener, FileOpenFlags flags, const std::string &path) {
+OpenDalLogBuffer OpenDalLogBuffer::For(optional_ptr<FileOpener> opener, FileOpenFlags flags, const std::string &path) {
 	if (flags.DisableLogging()) {
 		return {};
 	}
 	return For(opener, path);
-}
-
-OpenDalLogSink OpenDalLogTarget::Sink() const {
-	if (!logger) {
-		return OpenDalLogSink();
-	}
-	return OpenDalLogSink(*this);
 }
 
 namespace {
@@ -107,7 +80,6 @@ Value OptionalString(const string &value) {
 	return value.empty() ? Value() : Value(value);
 }
 
-//! Header names only: a header value can hold a credential.
 Value HeaderNames(const OdStr &names) {
 	vector<Value> keys;
 	vector<Value> values;
@@ -133,8 +105,7 @@ string StatusName(uint16_t status) {
 	}
 }
 
-//! The struct of `HTTPLogType`. `RequestType` has no `PATCH`, so the method is
-//! written as sent. A request with no response has a null `status`.
+// DuckDB's RequestType has no PATCH, so write the HTTP method as sent.
 string HttpMessage(const OdHttpLogEntry &entry) {
 	child_list_t<Value> request = {
 	    {"type", Value(ToString(entry.method))},
@@ -154,9 +125,9 @@ string HttpMessage(const OdHttpLogEntry &entry) {
 	return Value::STRUCT(message).ToString();
 }
 
-string EventMessage(const OpenDalLogTarget &target, const OdLogEvent &event) {
+string EventMessage(const OpenDalLogBuffer &buffer, const OdLogEvent &event) {
 	child_list_t<Value> message = {
-	    {"event", Value(ToString(event.event))},           {"path", OptionalString(target.path)},
+	    {"event", Value(ToString(event.event))},           {"path", OptionalString(buffer.path)},
 	    {"scheme", Value(ToString(event.scheme))},         {"operation", Value(ToString(event.operation))},
 	    {"attempt", Value::UINTEGER(event.attempt)},       {"retry_after_ms", Value::UBIGINT(event.retry_after_ms)},
 	    {"error_kind", Value(ToString(event.error_kind))},
@@ -164,70 +135,49 @@ string EventMessage(const OpenDalLogTarget &target, const OdLogEvent &event) {
 	return Value::STRUCT(message).ToString();
 }
 
-//! Runs on the log thread, also after the query and its database end. No
-//! exception, such as `std::bad_alloc`, may reach Rust.
-template <class WRITE>
-void WriteIfOpen(void *context, WRITE &&write) noexcept {
+void WriteHttp(void *context, const OdHttpLogEntry *entry) {
 	try {
-		auto &target = *static_cast<OpenDalLogTarget *>(context);
-		lock_guard<mutex> guard(target.gate->lock);
-		if (target.gate->open) {
-			write(target);
-		}
+		auto &buffer = *static_cast<OpenDalLogBuffer *>(context);
+		buffer.logger->WriteLog(HTTPLogType::NAME, HTTPLogType::LEVEL, HttpMessage(*entry));
 	} catch (...) {
 	}
 }
 
-void WriteHttp(void *context, const OdHttpLogEntry *entry) {
-	WriteIfOpen(context, [&](OpenDalLogTarget &target) {
-		target.logger->WriteLog(HTTPLogType::NAME, HTTPLogType::LEVEL, HttpMessage(*entry));
-	});
-}
-
 void WriteEvent(void *context, const OdLogEvent *event) {
-	WriteIfOpen(context, [&](OpenDalLogTarget &target) {
-		target.logger->WriteLog(OpenDalLogType::NAME, OpenDalLogType::LEVEL, EventMessage(target, *event));
-	});
-}
-
-void Release(void *context) {
-	delete static_cast<OpenDalLogTarget *>(context);
+	try {
+		auto &buffer = *static_cast<OpenDalLogBuffer *>(context);
+		buffer.logger->WriteLog(OpenDalLogType::NAME, OpenDalLogType::LEVEL, EventMessage(buffer, *event));
+	} catch (...) {
+	}
 }
 
 } // namespace
 
-OpenDalLogSink::OpenDalLogSink(const OpenDalLogTarget &target) {
-	auto http = AcceptsHttp(*target.logger);
-	auto events = AcceptsEvents(*target.logger);
-	if (!http && !events) {
+OpenDalLogGuard::OpenDalLogGuard(const OpenDalLogBuffer &buffer)
+    : buffer_(&buffer), previous_(od_log_scope_enter(buffer_->scope.get())), active_(true) {
+}
+
+OpenDalLogGuard::OpenDalLogGuard(optional_ptr<FileOpener> opener, const std::string &path)
+    : owned_(OpenDalLogBuffer::For(opener, path)), buffer_(&owned_),
+      previous_(od_log_scope_enter(buffer_->scope.get())), active_(true) {
+}
+
+OpenDalLogGuard::OpenDalLogGuard(ClientContext &context, const std::string &path)
+    : owned_(OpenDalLogBuffer::For(context, path)), buffer_(&owned_),
+      previous_(od_log_scope_enter(buffer_->scope.get())), active_(true) {
+}
+
+OpenDalLogGuard::~OpenDalLogGuard() {
+	Leave();
+}
+
+void OpenDalLogGuard::Leave() {
+	if (!active_) {
 		return;
 	}
-	raw.context = new OpenDalLogTarget(target);
-	raw.http = http;
-	raw.events = events;
-	raw.redacted = OdStr {HTTPLogType::REDACTED_VALUE, strlen(HTTPLogType::REDACTED_VALUE)};
-	raw.write_http = WriteHttp;
-	raw.write_event = WriteEvent;
-	raw.release = Release;
-	owned = true;
-}
-
-OpenDalLogSink::OpenDalLogSink(OpenDalLogSink &&other) noexcept : raw(other.raw), owned(other.owned) {
-	other.owned = false;
-}
-
-OpenDalLogSink::~OpenDalLogSink() {
-	if (owned) {
-		Release(raw.context);
-	}
-}
-
-const OdLogSink *OpenDalLogSink::Pass() {
-	if (!owned) {
-		return nullptr;
-	}
-	owned = false;
-	return &raw;
+	active_ = false;
+	od_log_scope_leave(previous_, buffer_->scope.get(), const_cast<OpenDalLogBuffer *>(buffer_), WriteHttp, WriteEvent);
+	previous_ = nullptr;
 }
 
 } // namespace duckdb

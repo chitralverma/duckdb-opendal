@@ -1,6 +1,8 @@
 #include "catch.hpp"
 
 #include "duckdb.hpp"
+#include "duckdb/main/client_context_file_opener.hpp"
+#include "opendal_logging.hpp"
 #include "test_helpers.hpp"
 
 namespace duckdb {
@@ -20,6 +22,10 @@ public:
 
 	void Run(const string &sql) {
 		REQUIRE_NO_FAIL(connection.Query(sql));
+	}
+
+	Connection &GetConnection() {
+		return connection;
 	}
 
 	int64_t Count(const string &query) {
@@ -71,6 +77,34 @@ TEST_CASE("The functions work after the last loaded database closes", "[opendal]
 	first.Run("PRAGMA opendal_reset_operators");
 	REQUIRE(first.Count(FILES) == 0);
 	REQUIRE(first.Count("SELECT 1 WHERE NOT opendal_is_manually_set('s3://bucket/a.parquet')") == 1);
+}
+
+TEST_CASE("Log scopes respect log-type and file-flag filters", "[opendal]") {
+	OpenDalDatabase db;
+	auto &context = *db.GetConnection().context;
+	db.Run("SET logging_storage = 'memory'");
+	db.Run("SET logging_mode = 'enable_selected'");
+	db.Run("SET logging_level = 'debug'");
+
+	REQUIRE(!OpenDalLogBuffer::For(context, "s3://bucket/a").scope);
+
+	db.Run("SET enabled_log_types = 'HTTP'");
+	db.Run("SET enable_logging = true");
+	REQUIRE(OpenDalLogBuffer::For(context, "s3://bucket/a").scope);
+
+	auto opener = make_uniq<ClientContextFileOpener>(context);
+	auto disable_logging = FileOpenFlags::FILE_FLAGS_WRITE | FileOpenFlags::FILE_FLAGS_DISABLE_LOGGING;
+	REQUIRE(!OpenDalLogBuffer::For(opener.get(), disable_logging, "s3://bucket/a").scope);
+	REQUIRE(!OpenDalLogBuffer::For(nullptr, "s3://bucket/a").scope);
+
+	db.Run("SET enabled_log_types = 'OpenDAL'");
+	REQUIRE(OpenDalLogBuffer::For(context, "s3://bucket/a").scope);
+
+	db.Run("SET enabled_log_types = 'FileSystem'");
+	REQUIRE(!OpenDalLogBuffer::For(context, "s3://bucket/a").scope);
+
+	db.Run("SET enable_logging = false");
+	REQUIRE(!OpenDalLogBuffer::For(context, "s3://bucket/a").scope);
 }
 
 } // namespace duckdb

@@ -15,8 +15,8 @@ use crate::error::{
 };
 use crate::ffi::{cstr, ffi_guard, free_handle};
 use crate::glob::split_glob;
-use crate::logging::{block_on, OdLogSink, Sink};
 use crate::operator::OdOperator;
+use crate::runtime::block_on;
 use crate::stat::stat_file_or_dir;
 
 #[repr(C)]
@@ -132,7 +132,6 @@ pub struct OdCopyCursor {
     same_op_copy: bool,
     plan: std::vec::IntoIter<(String, String, u64)>,
     current: Option<OwnedCopyRow>,
-    sink: Option<Sink>,
 }
 
 struct OwnedRow {
@@ -167,7 +166,6 @@ pub struct OdTableCursor {
     source: CursorSource,
     self_path: Option<String>,
     current: Option<OwnedRow>,
-    sink: Option<Sink>,
 }
 
 /// What a path without a wildcard names: the file at the path, else the directory
@@ -187,7 +185,6 @@ pub(crate) fn named(
     path: &str,
     stat: StatOptions,
     options: &ListOptions,
-    sink: Option<&Sink>,
 ) -> Result<Named, (OdErrorCode, String)> {
     let require_list = || require(&odop.scheme, odop.cap.list(), "list");
     if normalize_path(path).ends_with('/') {
@@ -203,13 +200,12 @@ pub(crate) fn named(
             deleted: options.deleted,
             ..Default::default()
         };
-        let (files, others): (Vec<_>, Vec<_>) =
-            block_on(sink, odop.op.list_options(&file, versions))
-                .map_err(from_opendal)?
-                .into_iter()
-                .map(Entry::into_parts)
-                .filter(|(path, _)| *path == file || *path == directory)
-                .partition(|(path, _)| *path == file);
+        let (files, others): (Vec<_>, Vec<_>) = block_on(odop.op.list_options(&file, versions))
+            .map_err(from_opendal)?
+            .into_iter()
+            .map(Entry::into_parts)
+            .filter(|(path, _)| *path == file || *path == directory)
+            .partition(|(path, _)| *path == file);
         match (files.is_empty(), others.is_empty()) {
             (true, false) => return Ok(Named::Directory(directory)),
             (true, true) => {
@@ -222,7 +218,7 @@ pub(crate) fn named(
             (false, _) => files,
         }
     } else {
-        match stat_file_or_dir(&odop.op, path, stat, sink).map_err(from_opendal)? {
+        match stat_file_or_dir(&odop.op, path, stat).map_err(from_opendal)? {
             (directory, metadata) if metadata.is_dir() => {
                 require_list()?;
                 return Ok(Named::Directory(directory));
@@ -394,11 +390,9 @@ pub unsafe extern "C" fn od_table_stat_open(
     op: *const OdOperator,
     path: *const c_char,
     raw_options: OdStatOptions,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> *mut OdTableCursor {
     ffi_guard!(err, std::ptr::null_mut(), "od_table_stat_open", {
-        let sink = Sink::take(sink);
         if op.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null operator");
             return std::ptr::null_mut();
@@ -422,14 +416,13 @@ pub unsafe extern "C" fn od_table_stat_open(
                 return std::ptr::null_mut();
             }
         };
-        match stat_file_or_dir(&odop.op, path, options, sink.as_ref()) {
+        match stat_file_or_dir(&odop.op, path, options) {
             Ok(entry) => {
                 set_ok(err);
                 Box::into_raw(Box::new(OdTableCursor {
                     source: CursorSource::Entries(vec![entry].into_iter()),
                     self_path: None,
                     current: None,
-                    sink,
                 }))
             }
             Err(error) => {
@@ -454,18 +447,6 @@ pub unsafe extern "C" fn od_table_list_open(
     path: *const c_char,
     glob: *const c_char,
     raw_options: OdListOptions,
-    sink: *const OdLogSink,
-    err: *mut OdError,
-) -> *mut OdTableCursor {
-    list_open(op, path, glob, raw_options, Sink::take(sink), err)
-}
-
-unsafe fn list_open(
-    op: *const OdOperator,
-    path: *const c_char,
-    glob: *const c_char,
-    raw_options: OdListOptions,
-    sink: Option<Sink>,
     err: *mut OdError,
 ) -> *mut OdTableCursor {
     ffi_guard!(err, std::ptr::null_mut(), "od_table_list_open", {
@@ -494,7 +475,7 @@ unsafe fn list_open(
                 return std::ptr::null_mut();
             }
         };
-        match list_cursor(&*op, path, options, sink) {
+        match list_cursor(&*op, path, options) {
             Ok(cursor) => {
                 set_ok(err);
                 Box::into_raw(Box::new(cursor))
@@ -511,32 +492,28 @@ fn list_cursor(
     odop: &OdOperator,
     path: &str,
     options: ListOptions,
-    sink: Option<Sink>,
 ) -> Result<OdTableCursor, (OdErrorCode, String)> {
     let directory = match options.glob {
         Some(_) => {
             require(&odop.scheme, odop.cap.list(), "list")?;
             path.to_owned()
         }
-        None => match named(odop, path, StatOptions::default(), &options, sink.as_ref())? {
+        None => match named(odop, path, StatOptions::default(), &options)? {
             Named::Files(files) => {
                 return Ok(OdTableCursor {
                     source: CursorSource::Entries(files.into_iter()),
                     self_path: None,
                     current: None,
-                    sink,
                 })
             }
             Named::Directory(directory) => directory,
         },
     };
-    let lister = block_on(sink.as_ref(), odop.op.lister_options(&directory, options))
-        .map_err(from_opendal)?;
+    let lister = block_on(odop.op.lister_options(&directory, options)).map_err(from_opendal)?;
     Ok(OdTableCursor {
         source: CursorSource::List(lister),
         self_path: Some(normalize_path(&directory).trim_matches('/').to_owned()),
         current: None,
-        sink,
     })
 }
 
@@ -551,11 +528,9 @@ pub unsafe extern "C" fn od_table_glob_open(
     op: *const OdOperator,
     pattern: *const c_char,
     raw_options: OdListOptions,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> *mut OdTableCursor {
     ffi_guard!(err, std::ptr::null_mut(), "od_table_glob_open", {
-        let sink = Sink::take(sink);
         let pattern = match cstr(pattern) {
             Some(pattern) => pattern,
             None => {
@@ -585,7 +560,7 @@ pub unsafe extern "C" fn od_table_glob_open(
         let (Ok(root), Ok(glob)) = (CString::new(root), CString::new(glob)) else {
             unreachable!("a C string has no NUL byte")
         };
-        list_open(op, root.as_ptr(), glob.as_ptr(), raw_options, sink, err)
+        od_table_list_open(op, root.as_ptr(), glob.as_ptr(), raw_options, err)
     })
 }
 
@@ -613,15 +588,13 @@ pub unsafe extern "C" fn od_table_cursor_next(
                 CursorSource::Entries(entries) => entries
                     .next()
                     .map(|(path, metadata)| OwnedRow::from_parts(path, metadata)),
-                CursorSource::List(lister) => {
-                    match block_on(cursor.sink.as_ref(), lister.try_next()) {
-                        Ok(entry) => entry.map(OwnedRow::new),
-                        Err(error) => {
-                            set_opendal_error(err, &error);
-                            return -1;
-                        }
+                CursorSource::List(lister) => match block_on(lister.try_next()) {
+                    Ok(entry) => entry.map(OwnedRow::new),
+                    Err(error) => {
+                        set_opendal_error(err, &error);
+                        return -1;
                     }
-                }
+                },
             };
             let Some(row) = row else {
                 set_ok(err);
@@ -687,11 +660,9 @@ pub unsafe extern "C" fn od_table_du_open(
     target: *const c_char,
     pattern: *const c_char,
     raw_options: OdListOptions,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> *mut OdDuCursor {
     ffi_guard!(err, std::ptr::null_mut(), "od_table_du_open", {
-        let sink = Sink::take(sink);
         if op.is_null() {
             set_error(err, OdErrorCode::InvalidInput, "null operator");
             return std::ptr::null_mut();
@@ -731,7 +702,7 @@ pub unsafe extern "C" fn od_table_du_open(
         };
         let list = |path: &str, options: ListOptions| {
             require(&odop.scheme, odop.cap.list(), "list")?;
-            block_on(sink.as_ref(), odop.op.list_options(path, options))
+            block_on(odop.op.list_options(path, options))
                 .map(|entries| entries.into_iter().map(Entry::into_parts).collect())
                 .map_err(from_opendal)
         };
@@ -744,13 +715,7 @@ pub unsafe extern "C" fn od_table_du_open(
                 },
             )
         } else {
-            match named(
-                odop,
-                target,
-                StatOptions::default(),
-                &options,
-                sink.as_ref(),
-            ) {
+            match named(odop, target, StatOptions::default(), &options) {
                 Ok(Named::Files(files)) => Ok(files),
                 Ok(Named::Directory(directory)) => list(
                     &directory,
@@ -933,12 +898,8 @@ fn check_copy_options(
     Ok(())
 }
 
-fn abort_writer(
-    sink: Option<&Sink>,
-    writer: &mut opendal::Writer,
-    primary: opendal::Error,
-) -> opendal::Error {
-    match block_on(sink, writer.abort()) {
+fn abort_writer(writer: &mut opendal::Writer, primary: opendal::Error) -> opendal::Error {
+    match block_on(writer.abort()) {
         Ok(()) => primary,
         Err(abort) => primary.with_context("abort_error", abort.to_string()),
     }
@@ -963,30 +924,28 @@ fn join_dest(prefix: &str, rel: &str) -> String {
 /// a bounded Reader->Writer stream. Caller validates capabilities and supplies
 /// the authoritative `source_size`. Returns bytes copied + destination metadata.
 unsafe fn copy_one(
-    cursor: &OdCopyCursor,
+    source_op: &OdOperator,
+    destination_op: &OdOperator,
     source: &str,
     destination: &str,
+    base_options: &CopyOptions,
+    same_op_copy: bool,
     source_size: u64,
 ) -> Result<(u64, Metadata), opendal::Error> {
-    let sink = cursor.sink.as_ref();
-    let source_op = &*cursor.source_op;
-    let destination_op = &*cursor.destination_op;
-    let same_op_copy = cursor.same_op_copy;
-    let mut options = cursor.options.clone();
+    let mut options = base_options.clone();
     options.source_content_length_hint = Some(source_size);
     let (bytes_copied, completion_metadata) = if same_op_copy {
-        let mut copier = block_on(
-            sink,
-            source_op
-                .op
-                .copier_options(source, destination, options.clone()),
-        )?;
+        let mut copier = block_on(source_op.op.copier_options(
+            source,
+            destination,
+            options.clone(),
+        ))?;
         let mut copied = 0u64;
         loop {
-            match block_on(sink, copier.next()) {
+            match block_on(copier.next()) {
                 Ok(Some(bytes)) => {
                     copied = copied.checked_add(bytes as u64).ok_or_else(|| {
-                        let _ = block_on(sink, copier.abort());
+                        let _ = block_on(copier.abort());
                         opendal::Error::new(
                             opendal::ErrorKind::Unexpected,
                             "copy byte count overflow",
@@ -995,23 +954,21 @@ unsafe fn copy_one(
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    let _ = block_on(sink, copier.abort());
+                    let _ = block_on(copier.abort());
                     return Err(error);
                 }
             }
         }
-        let metadata = block_on(sink, copier.close())?;
+        let metadata = block_on(copier.close())?;
         // A one-shot server-side copy reports no progress bytes, so count the source size.
         (copied.max(source_size), metadata)
     } else {
         let reader = block_on(
-            sink,
             source_op
                 .op
                 .reader_options(source, copy_reader_options(&options, Some(source_size))),
         )?;
         let mut writer = block_on(
-            sink,
             destination_op
                 .op
                 .writer_options(destination, copy_writer_options(&options)),
@@ -1020,23 +977,22 @@ unsafe fn copy_one(
         let mut offset = 0u64;
         while offset < source_size {
             let end = source_size.min(offset.saturating_add(chunk));
-            let buffer = match block_on(sink, reader.read(offset..end)) {
+            let buffer = match block_on(reader.read(offset..end)) {
                 Ok(buffer) => buffer,
-                Err(error) => return Err(abort_writer(sink, &mut writer, error)),
+                Err(error) => return Err(abort_writer(&mut writer, error)),
             };
-            if let Err(error) = block_on(sink, writer.write(buffer)) {
-                return Err(abort_writer(sink, &mut writer, error));
+            if let Err(error) = block_on(writer.write(buffer)) {
+                return Err(abort_writer(&mut writer, error));
             }
             offset = end;
         }
-        match block_on(sink, writer.close()) {
+        match block_on(writer.close()) {
             Ok(metadata) => (offset, metadata),
-            Err(error) => return Err(abort_writer(sink, &mut writer, error)),
+            Err(error) => return Err(abort_writer(&mut writer, error)),
         }
     };
     // Copy is committed; a denied destination stat must not fail the operation.
-    let metadata =
-        block_on(sink, destination_op.op.stat(destination)).unwrap_or(completion_metadata);
+    let metadata = block_on(destination_op.op.stat(destination)).unwrap_or(completion_metadata);
     Ok((bytes_copied, metadata))
 }
 
@@ -1058,11 +1014,9 @@ pub unsafe extern "C" fn od_table_copy_open(
     destination_op: *const OdOperator,
     destination: *const c_char,
     raw_options: OdCopyOptions,
-    sink: *const OdLogSink,
     err: *mut OdError,
 ) -> *mut OdCopyCursor {
     ffi_guard!(err, std::ptr::null_mut(), "od_table_copy_open", {
-        let sink = Sink::take(sink);
         if source_op.is_null() || destination_op.is_null() {
             set_error(
                 err,
@@ -1150,13 +1104,7 @@ pub unsafe extern "C" fn od_table_copy_open(
                     version: options.source_version.clone(),
                     ..Default::default()
                 };
-                match named(
-                    source_op,
-                    source,
-                    source_stat,
-                    &ListOptions::default(),
-                    sink.as_ref(),
-                ) {
+                match named(source_op, source, source_stat, &ListOptions::default()) {
                     Ok(Named::Directory(base)) => Some((
                         base,
                         ListOptions {
@@ -1209,10 +1157,7 @@ pub unsafe extern "C" fn od_table_copy_open(
                 set_error(err, code, message);
                 return std::ptr::null_mut();
             }
-            let entries = match block_on(
-                sink.as_ref(),
-                source_op.op.list_options(&base, list_options),
-            ) {
+            let entries = match block_on(source_op.op.list_options(&base, list_options)) {
                 Ok(entries) => entries,
                 Err(error) => {
                     set_opendal_error(err, &error);
@@ -1237,7 +1182,6 @@ pub unsafe extern "C" fn od_table_copy_open(
             same_op_copy,
             plan: pairs.into_iter(),
             current: None,
-            sink,
         }))
     })
 }
@@ -1269,8 +1213,15 @@ pub unsafe extern "C" fn od_copy_cursor_next(
             set_ok(err);
             return 0;
         };
-        let (bytes_copied, metadata) = match copy_one(cursor, &source_path, &dest_path, source_size)
-        {
+        let (bytes_copied, metadata) = match copy_one(
+            &*cursor.source_op,
+            &*cursor.destination_op,
+            &source_path,
+            &dest_path,
+            &cursor.options,
+            cursor.same_op_copy,
+            source_size,
+        ) {
             Ok(result) => result,
             Err(error) => {
                 set_opendal_error(err, &error);

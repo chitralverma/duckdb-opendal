@@ -215,11 +215,10 @@ FROM duckdb_logs_parsed('OpenDAL') WHERE event = 'retry';
 
 Each retry, each [hedge](configuration.md#hedge_config) and each request that a
 [timeout](configuration.md#timeout_config) stops writes its own `HTTP` entry.
-The requests of a query include the work that it starts in the background: the
-parts of a multipart write, the directory listings of a glob, concurrent reads
-and deletes, and cache fills. A cache fill can end after its query. Its entries then still have
-the `query_id` of that query. When the database of that query is closed, the
-fill writes no entries.
+The requests of a query include the work that it starts in the background. That
+work includes the parts of a multipart write, the directory listings of a glob,
+concurrent reads and deletes, and cache fills. A cache fill that finishes after
+a timed-out read drops its post-return entry.
 
 An `HTTP` entry has these values:
 
@@ -237,11 +236,6 @@ The duration of an entry does not include the wait for a
 byte of the response. `http_request_duration_seconds` includes the wait and
 ends when the response starts.
 
-A response ends when its body delivers all the bytes of its `Content-Length`,
-or the end of its stream when the response has a `Content-Encoding`. An error
-response whose body is not read also ends. A body that DuckDB stops reading
-before its end gives `cancelled`.
-
 The extension always redacts, whatever the value of `redact_http_logs`.
 `response.reason` never contains the text of an error, because that text can
 contain a URL or a header.
@@ -256,9 +250,7 @@ a relation in a client API, writes entries without a `query_id`. DuckDB writes
 its own log file without logging, so the writes of a log file on an `opendal`
 URL write no entries.
 
-One thread writes the entries of all databases, and each call waits until its
-entries are written. A slow log storage, such as a log file on a remote URL,
-slows the logged calls of every database in the process.
+Entries flush on the calling thread when each extension call returns.
 
 ## Examples
 
