@@ -793,17 +793,6 @@ jobs:
           TARGETS: ${{ join(fromJSON(needs.plan.outputs.build_matrix || '{"include":[]}').include.*.duckdb_arch, ' ') }}
           SUMMARY_OUT: tier-summary.md
         run: bash scripts/ci/pipeline.sh result_summary
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULT: ${{ needs.result.result }}
-          PATCH_PR_RESULT: ${{ needs.duckdb-patch-pr.result }}
-          SKIP: ${{ needs.plan.outputs.skip }}
-          SKIP_REASON: ${{ needs.plan.outputs.skip_reason }}
-          LANE_INPUT: ${{ needs.plan.outputs.lane_input }}
-        run: bash scripts/ci/canary.sh canary_issue
       - if: needs.plan.result == 'success' && needs.plan.outputs.lane_fingerprint != '' && needs.plan.outputs.skip != 'true' && needs.result.result == 'success' && (needs.duckdb-patch-pr.result == 'success' || needs.duckdb-patch-pr.result == 'skipped')
         env:
           FINGERPRINT: ${{ needs.plan.outputs.lane_fingerprint }}
@@ -815,3 +804,14 @@ jobs:
           name: canary-input-${{ env.LANE }}
           path: fingerprint.txt
           overwrite: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ needs.result.result }}
+          PATCH_PR_RESULT: ${{ needs.duckdb-patch-pr.result }}
+          SKIP: ${{ needs.plan.outputs.skip }}
+          SKIP_REASON: ${{ needs.plan.outputs.skip_reason }}
+          LANE_INPUT: ${{ needs.plan.outputs.lane_input }}
+        run: bash scripts/ci/canary.sh canary_issue

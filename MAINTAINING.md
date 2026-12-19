@@ -228,7 +228,7 @@ runner limits. You can also run any lane manually with the `lane` input on
   almost daily.
 - **Full table:** lane runs continue building and testing every target even
   when `cpp-checks`, `rust-checks`, or C++ unit tests fail. `result` still
-  counts every job and fails the run when any job does not succeed.
+  counts every job before it and fails the run when any job does not succeed.
 - **Failure issues:** `Canary issue` opens one issue titled
   `Canary lane failed: <lane>` (or `Canary lane failed: <lane> (<ref>)` on a
   non-`main` branch) with the lane input, failed jobs, tier table, and run

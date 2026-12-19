@@ -118,7 +118,7 @@ plan_lane() {
 canary_issue() {
   local title="Canary lane failed: $LANE" issue failed body
   [ "$GITHUB_REF_NAME" = main ] || title="$title ($GITHUB_REF_NAME)"
-  issue=$(TITLE="$title" gh issue list --state open --limit 100 --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+  issue=$(TITLE="$title" capture_retry gh issue list --state open --search "\"$title\" in:title" --limit 100 --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
   if [ "$RESULT" = success ] && { [ "${PATCH_PR_RESULT:-skipped}" = success ] || [ "${PATCH_PR_RESULT:-skipped}" = skipped ]; }; then
     if [ -n "$issue" ]; then
       if [ "${SKIP:-}" = true ]; then
