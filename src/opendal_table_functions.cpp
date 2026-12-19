@@ -1,6 +1,7 @@
 #include "opendal_table_functions.hpp"
 
 #include "opendal_filesystem.hpp"
+#include "opendal_logging.hpp"
 #include "opendal_sections.hpp"
 
 #include "duckdb/common/error_data.hpp"
@@ -67,6 +68,7 @@ struct EntryBindData : public TableFunctionData {
 
 struct EntryGlobalState : public GlobalTableFunctionState {
 	std::unique_ptr<OdTableCursor, void (*)(OdTableCursor *)> cursor {nullptr, FreeCursor};
+	OpenDalLogBuffer log;
 	std::string target;
 	bool finished = false;
 };
@@ -159,6 +161,9 @@ static unique_ptr<GlobalTableFunctionState> EntryInit(ClientContext &context, Ta
 		throw InvalidInputException("opendal table scan: unsupported or invalid URL: " + bind.target);
 	}
 	auto *op = bind.fs->OperatorForPublic(scheme, authority, bind.target, &context);
+	auto state = make_uniq<EntryGlobalState>();
+	state->log = OpenDalLogBuffer::For(context, bind.target);
+	OpenDalLogGuard guard(state->log);
 	OdError err = {};
 	OdTableCursor *cursor = nullptr;
 	if (bind.kind == EntryScanKind::STAT) {
@@ -185,9 +190,9 @@ static unique_ptr<GlobalTableFunctionState> EntryInit(ClientContext &context, Ta
 		throw IOException("opendal table scan: null cursor for '" + bind.target + "'");
 	}
 	ClearError(err);
-	auto state = make_uniq<EntryGlobalState>();
 	state->cursor.reset(cursor);
 	state->target = bind.target;
+	guard.Leave();
 	return std::move(state);
 }
 
@@ -231,6 +236,7 @@ static void EntryFunc(ClientContext &, TableFunctionInput &data, DataChunk &outp
 		output.CheckCardinality(0);
 		return;
 	}
+	OpenDalLogGuard guard(state.log);
 	idx_t count = 0;
 	while (count < STANDARD_VECTOR_SIZE) {
 		OdEntryRow row = {};
@@ -275,6 +281,7 @@ static unique_ptr<GlobalTableFunctionState> DuInit(ClientContext &context, Table
 		throw InvalidInputException("opendal du: unsupported or invalid URL: " + bind.url);
 	}
 	auto *op = bind.fs->OperatorForPublic(scheme, authority, bind.url, &context);
+	OpenDalLogGuard guard(context, bind.url);
 	OdListOptions options = {};
 	options.start_after = bind.start_after.empty() ? nullptr : bind.start_after.c_str();
 	options.versions = bind.versions;
@@ -444,6 +451,7 @@ static void CopyFunc(ClientContext &context, TableFunctionInput &data, DataChunk
 		return;
 	}
 	auto &bind = data.bind_data->Cast<CopyBindData>();
+	OpenDalLogGuard guard(context, bind.source);
 	if (!state.opened) {
 		OpenCopyCursor(context, bind, state);
 	}

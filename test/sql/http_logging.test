@@ -1,0 +1,134 @@
+# name: test/sql/http_logging.test
+# description: Each HTTP request of a query writes one `HTTP` entry with its `query_id`
+# group: [sql]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_BASE
+
+require-env OPENDAL_EXTERNAL_BASE
+
+require-env OPENDAL_SERVICE s3 minio azblob gcs r2
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CALL enable_logging(['HTTP', 'QueryLog'], storage='memory');
+
+# `entries(text)` counts the `HTTP` entries of the first query that contains
+# `text`, by method. `requests()` counts the requests in `opendal_metrics()`.
+statement ok
+CREATE MACRO entries(text) AS TABLE
+SELECT request.type AS method, count(*) AS n FROM duckdb_logs_parsed('HTTP')
+WHERE query_id = (SELECT min(query_id) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, text))
+GROUP BY ALL;
+
+statement ok
+CREATE MACRO requests() AS TABLE
+SELECT http_method AS method, sum(count)::BIGINT AS n FROM opendal_metrics()
+WHERE metric = 'http_request_duration_seconds'
+GROUP BY ALL;
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SELECT count(*) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet') -- read;
+
+query I
+SELECT count(*) FROM (FROM entries('-- read') AS e FULL JOIN requests() AS r USING (method) WHERE e.n IS DISTINCT FROM r.n);
+----
+0
+
+# A multipart upload sends its parts from background tasks.
+statement ok
+SET GLOBAL opendal_io_config = MAP{'write.chunk_size': '5 MiB', 'write.concurrent': '4'};
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(30000))
+TO '{OPENDAL_BASE}/http_logging/parts/data.csv' -- parts;
+
+statement ok
+RESET opendal_io_config;
+
+query I
+SELECT n >= 2 FROM entries('-- parts') WHERE method = 'PUT';
+----
+true
+
+query I
+SELECT count(*) FROM (FROM entries('-- parts') AS e FULL JOIN requests() AS r USING (method) WHERE e.n IS DISTINCT FROM r.n);
+----
+0
+
+# Each listing of a glob has the `query_id` of the glob.
+statement ok
+COPY (SELECT 1 AS id) TO '{OPENDAL_BASE}/http_logging/glob/a/x.parquet';
+
+statement ok
+COPY (SELECT 2 AS id) TO '{OPENDAL_BASE}/http_logging/glob/b/x.parquet';
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/http_logging/glob/*/x.parquet') -- glob;
+----
+2
+
+query I
+SELECT count(*) FROM (FROM entries('-- glob') AS e FULL JOIN requests() AS r USING (method) WHERE e.n IS DISTINCT FROM r.n);
+----
+0
+
+query I
+SELECT count(*) FROM duckdb_logs WHERE type = 'HTTP' AND query_id IS NULL;
+----
+0
+
+# A ranged read keeps its byte range, and its response keeps its size, as DuckDB's own `HTTP` log does.
+query II
+SELECT bool_and(regexp_full_match(request.headers['range'], 'bytes=\d+-\d+')),
+       bool_and(TRY_CAST(response.headers['content-length'] AS UBIGINT) IS NOT NULL)
+FROM duckdb_logs_parsed('HTTP')
+WHERE query_id = (SELECT min(query_id) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, '-- read'))
+  AND request.type = 'GET';
+----
+true	true
+
+# `authorization` is not on DuckDB's allow list, so it stays redacted. The `gcs` tier signs no request.
+query II
+SELECT count(*) FILTER (WHERE request.headers['authorization'] <> 'redacted'),
+       count(request.headers['authorization']) > 0 OR '{OPENDAL_SERVICE}' = 'gcs'
+FROM duckdb_logs_parsed('HTTP');
+----
+0	true
+
+# With `redact_http_logs` off, an entry keeps the query string of a listing and every header value.
+statement ok
+SET redact_http_logs = false;
+
+query I
+SELECT count(*) FROM glob('{OPENDAL_BASE}/http_logging/glob/*/x.parquet') -- unredacted;
+----
+2
+
+query II
+SELECT bool_or(regexp_matches(request.url, '\?.*=') AND NOT contains(request.url, '?redacted')),
+       bool_or(request.headers['authorization'] <> 'redacted') OR '{OPENDAL_SERVICE}' = 'gcs'
+FROM duckdb_logs_parsed('HTTP')
+WHERE query_id = (SELECT min(query_id) FROM duckdb_logs WHERE type = 'QueryLog' AND contains(message, '-- unredacted'));
+----
+true	true
+
+statement ok
+RESET redact_http_logs;
+
+statement ok
+CALL disable_logging();

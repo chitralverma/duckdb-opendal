@@ -384,6 +384,182 @@ fn an_http_duration_includes_the_wait_for_a_slot() {
     assert!(seconds >= 0.55, "{seconds}");
 }
 
+/// Answers each request with the next status, or never once the list ends.
+struct Statuses(std::sync::Mutex<std::collections::VecDeque<u16>>);
+
+impl Statuses {
+    fn context(statuses: &[u16]) -> OperationContext {
+        let statuses = Statuses(std::sync::Mutex::new(statuses.iter().copied().collect()));
+        OperationContext::new().with_http_transport(HttpTransporter::new(statuses))
+    }
+}
+
+impl HttpTransport for Statuses {
+    async fn fetch(&self, _: http::Request<Buffer>) -> opendal::Result<http::Response<HttpBody>> {
+        let next = self.0.lock().unwrap().pop_front();
+        let Some(status) = next else {
+            return futures::future::pending().await;
+        };
+        let mut response = ok(Buffer::new());
+        *response.status_mut() = http::StatusCode::from_u16(status).unwrap();
+        Ok(response)
+    }
+}
+
+fn logged_stat(
+    options: &[(&str, &str)],
+    statuses: &[u16],
+    store: &OdMetricsStore,
+) -> (
+    opendal::Result<opendal::Metadata>,
+    Vec<crate::logging::Record>,
+) {
+    crate::tests::init();
+    let http = opendal::services::Http::default().endpoint("http://mock.invalid");
+    let op = Operator::new(http)
+        .unwrap()
+        .with_context(Statuses::context(statuses));
+    let metrics = store.metrics(&Labels::default());
+    let op = parse(options).unwrap().apply_layers(op, || metrics).op;
+    crate::logging::run_with_sink(true, true, op.stat("a.parquet"))
+}
+
+const FAST_RETRY: [(&str, &str); 2] = [("retry.min_delay", "10ms"), ("retry.jitter", "false")];
+
+#[test]
+fn a_retry_writes_an_event_with_metrics_off() {
+    let options = [&FAST_RETRY[..], &[("metrics.enabled", "false")]].concat();
+    let store = OdMetricsStore::default();
+    let (result, records) = logged_stat(&options, &[503, 200], &store);
+    result.unwrap();
+    let events = records
+        .iter()
+        .filter(|record| matches!(record, crate::logging::Record::Retry { .. }))
+        .count();
+    assert_eq!(events, 1);
+    assert_eq!(store.total("operation_retries_total", "stat").0, 0);
+}
+
+#[test]
+fn a_request_stopped_by_a_timeout_writes_a_cancelled_entry() {
+    let options = [
+        ("timeout.operation_timeout", "100ms"),
+        ("retry.enabled", "false"),
+    ];
+    let (result, records) = logged_stat(&options, &[], &OdMetricsStore::default());
+    result.expect_err("stat must time out");
+    let entries: Vec<_> = records
+        .into_iter()
+        .filter_map(|record| match record {
+            crate::logging::Record::Http(entry) => Some((entry.status, entry.reason)),
+            crate::logging::Record::Retry { .. } => None,
+        })
+        .collect();
+    assert_eq!(entries, [(0, "cancelled")]);
+}
+
+#[test]
+fn each_hedge_writes_an_entry() {
+    let options = [
+        ("hedge.stat_delay", "50ms"),
+        ("timeout.operation_timeout", "300ms"),
+        ("retry.enabled", "false"),
+    ];
+    let (result, records) = logged_stat(&options, &[], &OdMetricsStore::default());
+    result.expect_err("stat must time out");
+    let http = records
+        .iter()
+        .filter(|record| matches!(record, crate::logging::Record::Http(_)))
+        .count();
+    assert_eq!(http, 2);
+}
+
+struct SlowObject;
+
+impl HttpTransport for SlowObject {
+    async fn fetch(
+        &self,
+        request: http::Request<Buffer>,
+    ) -> opendal::Result<http::Response<HttpBody>> {
+        const OBJECT: &[u8] = b"hello";
+        if request.method() == http::Method::HEAD {
+            return Ok(http::Response::builder()
+                .header(http::header::CONTENT_LENGTH, OBJECT.len())
+                .header(http::header::ETAG, "\"v1\"")
+                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut response = ok(Buffer::from(OBJECT));
+        *response.status_mut() = http::StatusCode::PARTIAL_CONTENT;
+        response
+            .headers_mut()
+            .insert(http::header::ETAG, "\"v1\"".parse().unwrap());
+        response
+            .headers_mut()
+            .insert(http::header::CONTENT_RANGE, "bytes 0-4/5".parse().unwrap());
+        Ok(response)
+    }
+}
+
+#[test]
+fn a_cache_fill_writes_to_the_sink_of_the_read_that_started_it() {
+    let executor = opendal::Executor::with(crate::logging::SinkExecutor(
+        opendal_executor_tokio::TokioExecutor::default(),
+    ));
+    let context = OperationContext::from_parts(HttpTransporter::new(SlowObject), executor);
+    let http = opendal::services::Http::default().endpoint("http://fill.invalid");
+    let config = parse(&[("cache.enabled", "true"), ("retry.enabled", "false")]).unwrap();
+    let applied = config.apply_layers(Operator::new(http).unwrap().with_context(context), metrics);
+    assert!(applied.cache.is_some(), "{:?}", applied.warning);
+    let sink = crate::logging::Sink::new(true, false, "redacted".into());
+    let read = crate::logging::run_in_sink(&sink, async {
+        tokio::time::timeout(Duration::from_millis(100), applied.op.read("fill.bin")).await
+    });
+    assert!(read.is_err(), "the read must stop before its fill ends");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while sink.ref_count() > 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(sink.ref_count(), 1, "the fill kept the sink");
+    let fills: Vec<_> = sink
+        .take_records()
+        .into_iter()
+        .filter_map(|record| match record {
+            crate::logging::Record::Http(entry) if entry.method == http::Method::GET => {
+                Some(entry.status)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fills, [206]);
+}
+
+#[test]
+fn an_entry_excludes_the_wait_for_a_slot() {
+    let context = OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
+    let http = opendal::services::Http::default().endpoint("http://slow.invalid");
+    let config = parse(&[("io.concurrent_limit", "1"), ("retry.enabled", "false")]).unwrap();
+    let op = config
+        .apply_layers(Operator::new(http).unwrap().with_context(context), metrics)
+        .op;
+    let ((first, second), records) = crate::logging::run_with_sink(true, false, async {
+        futures::join!(op.stat("a"), op.stat("b"))
+    });
+    first.unwrap();
+    second.unwrap();
+    let durations: Vec<i64> = records
+        .into_iter()
+        .filter_map(|record| match record {
+            crate::logging::Record::Http(entry) => Some(entry.duration_us),
+            crate::logging::Record::Retry { .. } => None,
+        })
+        .collect();
+    assert_eq!(durations.len(), 2);
+    // Each request takes 200ms. The second also waits 200ms for the slot.
+    assert!(durations.iter().all(|&us| us < 350_000), "{durations:?}");
+}
+
 #[test]
 fn a_slow_stat_gets_a_hedge() {
     let options = [
