@@ -213,7 +213,11 @@ resolve_nightly() {
         msg="Skipped nightly update to $sha (main push run $rid). Its .github/workflows files differ from main tip $main_sha, so GITHUB_TOKEN cannot tag $sha without workflows permission."
         rel=$(nightly_release) || rel=
         if [ -n "$rel" ]; then
-          msg="$msg The previous nightly pre-release remains in place."
+          if [ -n "$current" ] && jq -e --arg prefix "$(nightly_notes "$current" "")" '.prerelease and (.body | startswith($prefix))' <<<"$rel" >/dev/null; then
+            msg="$msg The previous nightly pre-release remains in place."
+          else
+            msg="$msg The existing nightly pre-release may be incomplete from an earlier failed update."
+          fi
         fi
         echo "::warning::$msg"
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -269,6 +273,8 @@ publish_nightly() {
   notes=$(nightly_notes "$COMMIT" "$RUN_URL")
   release_args=(--prerelease --latest=false --target "$COMMIT" --title "duckdb-opendal nightly" --notes "$notes")
   tag_sha=$(nightly_tag_sha) || die "Could not inspect tag nightly."
+  rel=$(nightly_release) || die "Could not inspect nightly release."
+  rid=$(jq -r '.id // ""' <<<"$rel")
   if [ "$tag_sha" != "$COMMIT" ]; then
     if [ -n "$tag_sha" ]; then
       retry gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$COMMIT" -F force=true >/dev/null
@@ -276,8 +282,6 @@ publish_nightly() {
       gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/nightly" -f sha="$COMMIT" >/dev/null
     fi
   fi
-  rel=$(nightly_release) || die "Could not inspect nightly release."
-  rid=$(jq -r '.id // ""' <<<"$rel")
   if [ -n "$rid" ]; then
     for f in "${files[@]}"; do
       retry gh release upload nightly "$f" --clobber

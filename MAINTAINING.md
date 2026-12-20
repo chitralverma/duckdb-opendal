@@ -193,29 +193,30 @@ older DuckDB versions, loaded with `allow_unsigned_extensions`).
 
 ## The `publish-nightly` job
 
-Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered by the
-daily `schedule` at `06:00 UTC`, separate from the [canary lanes](#canary-lanes). It
+This job runs in `.github/workflows/MainDistributionPipeline.yml` on the daily
+`schedule` at `06:00 UTC`, separate from the [canary lanes](#canary-lanes). It
 finds the newest passing `main` `push` run. If the `nightly` tag and
 pre-release already match that commit and run, the job exits without publishing.
 
 If the `nightly` tag must move and the target commit's `.github/workflows` files
-differ from the `main` tip, the job skips with a warning and keeps the previous
-`nightly` pre-release. `GITHUB_TOKEN` has no `workflows` permission, so GitHub
+differ from the `main` tip, the job skips with a warning and keeps the existing
+`nightly` pre-release. `GITHUB_TOKEN` has no `workflows` permission. GitHub
 rejects tag updates on commits whose `.github/workflows` files differ from the
 `main` tip. The next run publishes after a `main` `push` run succeeds with the
 current workflow files.
 
 Otherwise, the job downloads that `main` `push` run's binaries and
-`THIRD_PARTY_NOTICES`. It moves the `nightly` tag to the target commit,
-uploads the new assets, removes stale assets, and updates the release notes in
-place. If no `nightly` release exists, it creates one. The job never deletes
-the `nightly` release or tag. A failure before asset upload leaves the previous
-`nightly` unchanged. Because `gh release upload --clobber` deletes an existing
-asset before it uploads the replacement, a failed upload can leave incomplete
-or mixed assets. The release notes update last, so the next run uploads every
-asset again. The job never uses artifacts of a canary lane run. The `nightly`
-tag starts no tag release run because `on.push.tags` excludes `nightly` and the
-job runs with `GITHUB_TOKEN`.
+`THIRD_PARTY_NOTICES`. It moves the `nightly` tag to the target commit, uploads
+the new assets, removes stale assets, and updates the release notes in place.
+If no `nightly` release exists, the job creates one. The job never deletes the
+`nightly` release or tag. A failure before the tag move leaves the previous
+`nightly` unchanged. `gh release upload --clobber` deletes an existing asset
+before it uploads the replacement. A failure after the tag move can leave the
+tag moved or leave mixed assets. The release notes update last. The next run
+then detects the mismatch and uploads every asset again. In-place updates keep
+the original `published_at` timestamp of the `nightly` release. The `nightly` tag
+starts no tag release run. `on.push.tags` excludes `nightly`, and the job runs
+with `GITHUB_TOKEN`.
 
 ## Canary lanes
 
