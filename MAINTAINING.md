@@ -193,17 +193,30 @@ older DuckDB versions, loaded with `allow_unsigned_extensions`).
 
 ## The `publish-nightly` job
 
-Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered by the
-daily `schedule` at `06:00 UTC`, separate from the [canary lanes](#canary-lanes). It
-finds the newest passing `main` `push` run, checks whether the `nightly`
-pre-release and `nightly` tag already point to that commit, and does nothing
-when unchanged.
+This job runs in `.github/workflows/MainDistributionPipeline.yml` on the daily
+`schedule` at `06:00 UTC`, separate from the [canary lanes](#canary-lanes). It
+finds the newest passing `main` `push` run. If the `nightly` tag and
+pre-release already match that commit and run, the job exits without publishing.
 
-When that commit changes, it downloads that `main` `push` run's binaries and
-`THIRD_PARTY_NOTICES` and recreates the `nightly` pre-release at that commit. It
-never uses artifacts of a canary lane run. The `nightly` tag never
-starts a tag release run: `on.push.tags` excludes `nightly` and the job runs
-with `GITHUB_TOKEN`.
+If the `nightly` tag must move and the target commit's `.github/workflows` files
+differ from the `main` tip, the job skips with a warning and keeps the existing
+`nightly` pre-release. `GITHUB_TOKEN` has no `workflows` permission. GitHub
+rejects tag updates on commits whose `.github/workflows` files differ from the
+`main` tip. The next run publishes after a `main` `push` run succeeds with the
+current workflow files.
+
+Otherwise, the job downloads that `main` `push` run's binaries and
+`THIRD_PARTY_NOTICES`. It moves the `nightly` tag to the target commit, uploads
+the new assets, removes stale assets, and updates the release notes in place.
+If no `nightly` pre-release exists, the job creates one. The job never deletes
+the `nightly` pre-release or tag. A failure before the tag move leaves the
+previous `nightly` unchanged. `gh release upload --clobber` deletes an existing
+asset before it uploads the replacement. A failure during upload can leave
+missing or mixed assets. The release notes update last. The next publishing run
+then detects the mismatch and uploads every asset again. In-place updates keep
+the original `published_at` timestamp of the `nightly` pre-release. The
+`nightly` tag starts no tag release run. `on.push.tags` excludes `nightly`, and
+the job runs with `GITHUB_TOKEN`.
 
 ## Canary lanes
 
