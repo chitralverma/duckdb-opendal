@@ -196,21 +196,25 @@ older DuckDB versions, loaded with `allow_unsigned_extensions`).
 Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered by the
 daily `schedule` at `06:00 UTC`, separate from the [canary lanes](#canary-lanes). It
 finds the newest passing `main` `push` run. If the `nightly` tag and
-pre-release already point to that commit, the job exits without publishing.
+pre-release already match that commit and run, the job exits without publishing.
 
-If the target commit's `.github/workflows` files differ from the `main` tip,
-the job skips with a warning and keeps the previous `nightly` pre-release.
-`GITHUB_TOKEN` has no `workflows` permission, so GitHub rejects tag updates on
-commits whose workflow files do not match a live ref tip. The next run
-publishes after a `main` `push` run succeeds with the current workflow files.
+If the `nightly` tag must move and the target commit's `.github/workflows` files
+differ from the `main` tip, the job skips with a warning and keeps the previous
+`nightly` pre-release. `GITHUB_TOKEN` has no `workflows` permission, so GitHub
+rejects tag updates on commits whose `.github/workflows` files differ from the
+`main` tip. The next run publishes after a `main` `push` run succeeds with the
+current workflow files.
 
 Otherwise, the job downloads that `main` `push` run's binaries and
 `THIRD_PARTY_NOTICES`. It moves the `nightly` tag to the target commit,
 uploads the new assets, removes stale assets, and updates the release notes in
 place. If no `nightly` release exists, it creates one. The job never deletes
-the `nightly` release or tag first, so a failure leaves the previous `nightly`
-in place. It never uses artifacts of a canary lane run. The `nightly` tag
-starts no tag release run because `on.push.tags` excludes `nightly` and the
+the `nightly` release or tag. A failure before asset upload leaves the previous
+`nightly` unchanged. Because `gh release upload --clobber` deletes an existing
+asset before it uploads the replacement, a failed upload can leave incomplete
+or mixed assets. The release notes update last, so the next run uploads every
+asset again. The job never uses artifacts of a canary lane run. The `nightly`
+tag starts no tag release run because `on.push.tags` excludes `nightly` and the
 job runs with `GITHUB_TOKEN`.
 
 ## Canary lanes

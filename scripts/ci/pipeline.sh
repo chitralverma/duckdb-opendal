@@ -172,6 +172,10 @@ resolve_release() {
   out "run_id=$rid" "previous_tag=$prev"
 }
 
+nightly_notes() {
+  printf "Built and tested on \`main\` at \`%s\` (\`%s\`). Source run: %s\n" "${1:0:10}" "$1" "$2"
+}
+
 nightly_tag_sha() {
   capture_retry gh api "repos/$GH_REPO/git/matching-refs/tags/nightly" \
     --jq '.[] | select(.ref == "refs/tags/nightly") | .object.sha'
@@ -184,33 +188,39 @@ nightly_release() {
 }
 
 resolve_nightly() {
-  local row rid sha url current rel main_sha target_wf main_wf msg
+  local row rid sha url current notes rel main_sha target_wf main_wf msg
   row=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --status success \
     --limit 1 --json databaseId,headSha,url --jq '.[0] // empty | [(.databaseId | tostring), .headSha, .url] | join("|")')
   [ -n "$row" ] || die "No successful push run of MainDistributionPipeline.yml on main exists."
   IFS='|' read -r rid sha url <<<"$row"
   current=$(nightly_tag_sha) || die "Could not inspect tag nightly."
   if [ "$current" = "$sha" ]; then
+    notes=$(nightly_notes "$sha" "$url")
     rel=$(nightly_release) || die "Could not inspect nightly release."
-    if [ -n "$rel" ] && jq -e --arg sha "$sha" '.prerelease and (.body | contains("(`\($sha)`)"))' <<<"$rel" >/dev/null; then
+    if [ -n "$rel" ] && jq -e --arg notes "$notes" '.prerelease and .body == $notes' <<<"$rel" >/dev/null; then
       echo "Nightly pre-release is already at $sha (main push run $rid); nothing to publish."
       exit 0
     fi
-  fi
-  main_sha=$(capture_retry gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha') \
-    || die "Could not resolve main branch tip."
-  if [ "$current" != "$sha" ] && [ "$sha" != "$main_sha" ]; then
-    target_wf=$(capture_retry gh api "repos/$GH_REPO/git/trees/$sha:.github/workflows" --jq '.sha') \
-      || die "Could not inspect .github/workflows at $sha."
-    main_wf=$(capture_retry gh api "repos/$GH_REPO/git/trees/$main_sha:.github/workflows" --jq '.sha') \
-      || die "Could not inspect .github/workflows at main tip $main_sha."
-    if [ "$target_wf" != "$main_wf" ]; then
-      msg="Skipped nightly update to $sha (main push run $rid). Its .github/workflows files differ from main tip $main_sha, so GITHUB_TOKEN cannot tag $sha without workflows permission. The previous nightly pre-release remains in place."
-      echo "::warning::$msg"
-      if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-        printf '### Nightly update skipped\n\n%s\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+  else
+    main_sha=$(capture_retry gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha') \
+      || die "Could not resolve main branch tip."
+    if [ "$sha" != "$main_sha" ]; then
+      target_wf=$(capture_retry gh api "repos/$GH_REPO/git/trees/$sha:.github/workflows" --jq '.sha') \
+        || die "Could not inspect .github/workflows at $sha."
+      main_wf=$(capture_retry gh api "repos/$GH_REPO/git/trees/$main_sha:.github/workflows" --jq '.sha') \
+        || die "Could not inspect .github/workflows at main tip $main_sha."
+      if [ "$target_wf" != "$main_wf" ]; then
+        msg="Skipped nightly update to $sha (main push run $rid). Its .github/workflows files differ from main tip $main_sha, so GITHUB_TOKEN cannot tag $sha without workflows permission."
+        rel=$(nightly_release) || rel=
+        if [ -n "$rel" ]; then
+          msg="$msg The previous nightly pre-release remains in place."
+        fi
+        echo "::warning::$msg"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '### Nightly update skipped\n\n%s\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit 0
       fi
-      exit 0
     fi
   fi
   out "run_id=$rid" "commit=$sha" "url=$url" "should_publish=true"
@@ -249,18 +259,19 @@ flatten_artifacts() {
 }
 
 publish_nightly() {
-  local exts files notes tag_sha rel rid f keep stale_ids asset_id
+  local exts files notes release_args tag_sha rel rid f keep stale_ids asset_id
   shopt -s nullglob
   exts=(dist/*.duckdb_extension)
   shopt -u nullglob
   [ "${#exts[@]}" -ge 1 ] && [ -s dist/THIRD_PARTY_NOTICES.txt ] \
     || die "Expected extension binaries and THIRD_PARTY_NOTICES.txt in dist/."
   files=("${exts[@]}" dist/THIRD_PARTY_NOTICES.txt)
-  notes="Built and tested on \`main\` at \`${COMMIT:0:10}\` (\`$COMMIT\`). Source run: $RUN_URL"
+  notes=$(nightly_notes "$COMMIT" "$RUN_URL")
+  release_args=(--prerelease --latest=false --target "$COMMIT" --title "duckdb-opendal nightly" --notes "$notes")
   tag_sha=$(nightly_tag_sha) || die "Could not inspect tag nightly."
   if [ "$tag_sha" != "$COMMIT" ]; then
     if [ -n "$tag_sha" ]; then
-      gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$COMMIT" -F force=true >/dev/null
+      retry gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$COMMIT" -F force=true >/dev/null
     else
       gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/nightly" -f sha="$COMMIT" >/dev/null
     fi
@@ -279,11 +290,9 @@ publish_nightly() {
       [ -n "$asset_id" ] || continue
       retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$asset_id"
     done <<<"$stale_ids"
-    retry gh release edit nightly --prerelease --latest=false --target "$COMMIT" \
-      --title "duckdb-opendal nightly" --notes "$notes"
+    retry gh release edit nightly "${release_args[@]}"
   else
-    gh release create nightly "${files[@]}" \
-      --prerelease --latest=false --target "$COMMIT" --title "duckdb-opendal nightly" --notes "$notes"
+    gh release create nightly "${files[@]}" "${release_args[@]}"
   fi
 }
 
