@@ -494,7 +494,6 @@ fn set_profile_toggles_collection_and_discards_stale_generation() {
         },
         MetricValue::HttpRequestDurationSeconds(Duration::from_millis(1)),
     );
-    // Simulate a late background observation that stayed in the scope across generations.
     unsafe { od_log_scope_set_profile(scope, 1, 2) };
     Sink::observe(
         &MetricLabels {
@@ -503,7 +502,6 @@ fn set_profile_toggles_collection_and_discards_stale_generation() {
         },
         MetricValue::HttpRequestDurationSeconds(Duration::from_millis(1)),
     );
-    // Calling set_profile again for the same generation keeps accumulated stats.
     unsafe { od_log_scope_set_profile(scope, 1, 2) };
     Sink::observe(
         &MetricLabels::default(),
@@ -550,12 +548,21 @@ fn set_profile_toggles_collection_and_discards_stale_generation() {
 
 #[test]
 fn active_profile_scopes_counter_tracks_toggle_and_drop() {
+    const COUNT: usize = 100;
     let before = Sink::active_profile_scopes();
     {
-        let sink = Sink::new(false, false, true, String::new());
-        assert!(Sink::active_profile_scopes() >= before + 1);
-        sink.set_profile(false, 0);
-        sink.set_profile(true, 1);
+        let sinks: Vec<_> = (0..COUNT)
+            .map(|_| Sink::new(false, false, true, String::new()))
+            .collect();
+        assert!(Sink::active_profile_scopes() >= before + COUNT);
+        for sink in &sinks {
+            sink.set_profile(false, 0);
+        }
+        assert!(Sink::active_profile_scopes() < before + COUNT / 2);
+        for sink in &sinks {
+            sink.set_profile(true, 1);
+        }
+        assert!(Sink::active_profile_scopes() >= before + COUNT);
     }
-    assert!(Sink::active_profile_scopes() <= before + 1);
+    assert!(Sink::active_profile_scopes() < before + COUNT / 2);
 }
