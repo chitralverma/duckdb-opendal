@@ -65,13 +65,8 @@ OpenDalLogBuffer OpenDalLogBuffer::For(ClientContext &context, const std::string
 		profile_state = OpenDalProfileState::GetOrCreate(context);
 		profile_generation = profile_state->CurrentGeneration();
 	}
-	return {context.logger,
-	        context.db,
-	        std::move(weak_context),
-	        std::move(profile_state),
-	        profile_generation,
-	        path,
-	        {scope, od_log_scope_free}};
+	return {context.logger,     context.db, std::move(weak_context),   std::move(profile_state),
+	        profile_generation, path,       {scope, od_log_scope_free}};
 }
 
 OpenDalLogBuffer OpenDalLogBuffer::For(optional_ptr<FileOpener> opener, const std::string &path) {

@@ -81,10 +81,8 @@ TEST_CASE("duckdb_available_metrics lists all five opendal profiler metrics", "[
 	REQUIRE_NO_FAIL(*result);
 	REQUIRE(result->RowCount() == 5);
 	const vector<std::tuple<string, string, string>> expected = {
-	    {"opendal.http_bytes_received", "uint64", "bytes"},
-	    {"opendal.http_bytes_sent", "uint64", "bytes"},
-	    {"opendal.http_errors", "uint64", "errors"},
-	    {"opendal.http_requests", "uint64", "requests"},
+	    {"opendal.http_bytes_received", "uint64", "bytes"}, {"opendal.http_bytes_sent", "uint64", "bytes"},
+	    {"opendal.http_errors", "uint64", "errors"},        {"opendal.http_requests", "uint64", "requests"},
 	    {"opendal.retries", "uint64", "retries"},
 	};
 	for (idx_t i = 0; i < expected.size(); i++) {
@@ -231,7 +229,8 @@ TEST_CASE("Flushing a scope after its ClientContext closes is safe", "[opendal][
 		Connection setup(database);
 		REQUIRE_NO_FAIL(setup.Query(
 		    "CREATE SECRET dead_ctx_s3 (TYPE s3, SCOPE 's3://dead-ctx', "
-		    "config {'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:9'})"));
+		    "config "
+		    "{'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:9'})"));
 	}
 
 	unique_ptr<FileHandle> handle;
