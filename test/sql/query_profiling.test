@@ -1,0 +1,242 @@
+# name: test/sql/query_profiling.test
+# description: Per-query profiler metrics and OpenDAL box in EXPLAIN ANALYZE and JSON profiling
+# group: [sql]
+
+require opendal
+
+require parquet
+
+require json
+
+require-env OPENDAL_BASE
+
+require-env OPENDAL_EXTERNAL_BASE
+
+require-env OPENDAL_SERVICE s3 minio azblob gcs r2
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+SET enable_external_file_cache = false;
+
+statement ok
+CREATE MACRO metrics_totals() AS TABLE
+SELECT
+    coalesce(sum(count) FILTER (metric = 'http_request_duration_seconds'), 0)::UBIGINT AS http_requests,
+    coalesce(sum(value) FILTER (metric IN ('http_status_errors_total', 'http_connection_errors_total')), 0)::UBIGINT AS http_errors,
+    coalesce(sum(sum) FILTER (metric = 'http_request_bytes'), 0)::UBIGINT AS http_bytes_sent,
+    coalesce(sum(sum) FILTER (metric = 'http_response_bytes'), 0)::UBIGINT AS http_bytes_received,
+    coalesce(sum(value) FILTER (metric = 'operation_retries_total'), 0)::UBIGINT AS retries
+FROM opendal_metrics();
+
+statement ok
+CREATE MACRO metrics_service_ops() AS TABLE
+SELECT coalesce(service_operation, 'unknown') AS op, sum(count)::UBIGINT AS n
+FROM opendal_metrics()
+WHERE metric = 'http_request_duration_seconds'
+GROUP BY ALL;
+
+# EXPLAIN ANALYZE prints the OpenDAL box for a Parquet scan.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query II
+EXPLAIN ANALYZE SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet');
+----
+analyzed_plan	<REGEX>:(?s).*╭─ OpenDAL ─+╮.*│ HTTP Requests:\s+[1-9]\d* │.*│ Bytes Received:.*│ Bytes Sent:.*│ HTTP Errors:\s+0 │.*│ Retries:\s+0 │.*╰─+╯.*
+
+# The query_tree profiler renders the same OpenDAL box; its request, error, retry
+# and per-service_operation counts equal the change in opendal_metrics().
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SET enable_profiling = 'query_tree';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_read_tree.txt';
+
+query II
+SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet');
+----
+100	4950
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET profiling_output;
+
+statement ok
+CREATE TEMP TABLE tree_box AS
+SELECT regexp_extract(content, '(?s)(╭─ OpenDAL .*?╰─+╯)', 1) AS box
+FROM read_text('{TEST_DIR}/profile_read_tree.txt');
+
+query III
+SELECT
+    regexp_extract(box, '│ HTTP Requests:\s+(\d+) │', 1)::UBIGINT = m.http_requests AND m.http_requests > 0,
+    regexp_extract(box, '│ HTTP Errors:\s+(\d+) │', 1)::UBIGINT = m.http_errors,
+    regexp_extract(box, '│ Retries:\s+(\d+) │', 1)::UBIGINT = m.retries
+FROM tree_box, metrics_totals() AS m;
+----
+true	true	true
+
+query I
+WITH box_ops AS (
+    SELECT
+        regexp_extract(line, '^│   ([^:]+):\s+(\d+) │$', 1) AS op,
+        regexp_extract(line, '^│   ([^:]+):\s+(\d+) │$', 2)::UBIGINT AS n
+    FROM (SELECT unnest(string_split(box, chr(10))) AS line FROM tree_box)
+    WHERE regexp_matches(line, '^│   [^:]+:\s+\d+ │$')
+)
+SELECT count(*) FROM (
+    FROM box_ops AS b FULL JOIN metrics_service_ops() AS m USING (op)
+    WHERE b.n IS DISTINCT FROM m.n
+);
+----
+0
+
+# SET enable_profiling = 'json' writes all five opendal.* metrics, matching opendal_metrics().
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_read.json';
+
+query II
+SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet');
+----
+100	4950
+
+statement ok
+PRAGMA disable_profiling;
+
+query IIIIII
+SELECT
+    j.opendal.http_requests = m.http_requests AND m.http_requests > 0,
+    j.opendal.http_errors = m.http_errors,
+    j.opendal.http_bytes_sent = m.http_bytes_sent,
+    j.opendal.http_bytes_received = m.http_bytes_received AND m.http_bytes_received > 0,
+    j.opendal.retries = m.retries,
+    j.opendal.http_requests >= j.io.total_read_operations
+FROM read_json('{TEST_DIR}/profile_read.json') AS j, metrics_totals() AS m;
+----
+true	true	true	true	true	true
+
+# Multipart upload sends parts from background tasks; all bytes and requests count toward the COPY.
+statement ok
+SET GLOBAL opendal_io_config = MAP{'write.chunk_size': '5 MiB', 'write.concurrent': '4'};
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_write.json';
+
+statement ok
+COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(30000))
+TO '{OPENDAL_BASE}/query_profiling/parts/data.csv';
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET opendal_io_config;
+
+query IIIII
+SELECT
+    j.opendal.http_requests = m.http_requests AND m.http_requests >= 2,
+    j.opendal.http_errors = m.http_errors,
+    j.opendal.http_bytes_sent = m.http_bytes_sent AND m.http_bytes_sent > 5000000,
+    j.opendal.http_bytes_received = m.http_bytes_received,
+    j.opendal.retries = m.retries
+FROM read_json('{TEST_DIR}/profile_write.json') AS j, metrics_totals() AS m;
+----
+true	true	true	true	true
+
+# tracked_metrics filters which opendal.* metrics appear in JSON profiling output.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SET tracked_metrics = ['opendal.http_requests'];
+
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_filtered.json';
+
+query II
+SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet');
+----
+100	4950
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET tracked_metrics;
+
+query II
+SELECT
+    j.opendal.http_requests = m.http_requests AND m.http_requests > 0,
+    struct_keys(j.opendal) = ['http_requests']
+FROM read_json('{TEST_DIR}/profile_filtered.json') AS j, metrics_totals() AS m;
+----
+true	true
+
+# A query without OpenDAL HTTP requests prints no OpenDAL box and emits no opendal key in JSON.
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_none.json';
+
+query I
+SELECT 1;
+----
+1
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET profiling_output;
+
+query I
+SELECT contains(content, '"opendal"') FROM read_text('{TEST_DIR}/profile_none.json');
+----
+false
+
+statement ok
+SET enable_profiling = 'query_tree';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_none_tree.txt';
+
+query I
+SELECT 1;
+----
+1
+
+statement ok
+PRAGMA disable_profiling;
+
+query I
+SELECT contains(content, 'OpenDAL') FROM read_text('{TEST_DIR}/profile_none_tree.txt');
+----
+false
+
+# EXPLAIN (ANALYZE, FORMAT JSON) also includes the opendal.* metrics.
+query II
+EXPLAIN (ANALYZE, FORMAT JSON) SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet');
+----
+analyzed_plan	<REGEX>:(?s).*"opendal":\s*\{.*"http_bytes_received":\s*[1-9]\d*.*"http_requests":\s*[1-9]\d*.*\}.*

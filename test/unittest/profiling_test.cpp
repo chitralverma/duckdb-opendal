@@ -211,15 +211,44 @@ TEST_CASE("OpenDalProfileState formats the OpenDAL box and rejects stale generat
 }
 
 TEST_CASE("Flushing a scope after its ClientContext closes is safe", "[opendal][profiling]") {
-	OpenDalLogBuffer dangling;
+	DuckDB database(nullptr);
 	{
-		ProfileTestDb db;
-		db.GetConnection().EnableProfiling();
-		dangling = OpenDalLogBuffer::For(*db.GetConnection().context, "s3://bucket/a");
-		REQUIRE(dangling.scope);
+		Connection setup(database);
+		REQUIRE_NO_FAIL(setup.Query("LOAD opendal"));
 	}
-	OpenDalLogGuard guard(dangling);
-	guard.Leave();
+	auto set_map = [&](const char *name, std::initializer_list<std::pair<const char *, const char *>> entries) {
+		vector<Value> keys;
+		vector<Value> values;
+		for (const auto &entry : entries) {
+			keys.emplace_back(entry.first);
+			values.emplace_back(entry.second);
+		}
+		auto map_value = Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(keys), std::move(values));
+		DBConfig::GetConfig(*database.instance).SetOptionByName(Identifier(name), map_value);
+	};
+	set_map("opendal_retry_config", {{"enabled", "false"}});
+	{
+		Connection setup(database);
+		REQUIRE_NO_FAIL(setup.Query(
+		    "CREATE SECRET dead_ctx_s3 (TYPE s3, SCOPE 's3://dead-ctx', "
+		    "config {'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:9'})"));
+	}
+
+	unique_ptr<FileHandle> handle;
+	weak_ptr<ClientContext> weak_ctx;
+	{
+		Connection owner(database);
+		owner.EnableProfiling();
+		weak_ctx = weak_ptr<ClientContext>(owner.context->shared_from_this());
+		auto flags = FileOpenFlags::FILE_FLAGS_WRITE | FileOpenFlags::FILE_FLAGS_FILE_CREATE_NEW;
+		owner.context->RunFunctionInTransaction(
+		    [&]() { handle = FileSystem::GetFileSystem(*owner.context).OpenFile("s3://dead-ctx/out.csv", flags); });
+		REQUIRE(handle);
+	}
+	REQUIRE(weak_ctx.expired());
+	const char byte = 'x';
+	handle->Write(const_cast<char *>(&byte), 1);
+	REQUIRE_THROWS(handle->Close());
 }
 
 } // namespace duckdb
