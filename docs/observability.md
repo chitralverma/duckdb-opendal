@@ -281,7 +281,8 @@ SET tracked_metrics = ['opendal.http_requests', 'opendal.http_bytes_received'];
 - A file handle keeps the connection that opened it. Operations on that handle
   count toward the active query on that connection, not toward another
   connection that shares the handle, for example an attached remote database
-  queried from a second connection.
+  queried from a second connection. If the opening connection is idle or
+  closed, those operations are not counted.
 - Work that continues after the query ends, for example a shared cache fill,
   is not counted.
 

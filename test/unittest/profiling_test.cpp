@@ -179,7 +179,7 @@ TEST_CASE("OpenDalProfileState formats the OpenDAL box and rejects stale generat
 	ProfileTestDb db;
 	auto &context = *db.GetConnection().context;
 	auto state = OpenDalProfileState::GetOrCreate(context);
-	auto gen1 = state->CurrentGeneration();
+	auto gen1 = state->ActiveGeneration();
 
 	const char *head_op = "HeadObject";
 	const char *get_op = "GetObject";
@@ -208,14 +208,13 @@ TEST_CASE("OpenDalProfileState formats the OpenDAL box and rejects stale generat
 	REQUIRE(rendered.str() == expected);
 
 	state->QueryBegin(context);
-	auto gen2 = state->CurrentGeneration();
+	auto gen2 = state->ActiveGeneration();
 	REQUIRE(gen2 > gen1);
-	REQUIRE(state->ActiveGeneration() == gen2);
 	REQUIRE(!state->Record(gen1, stats));
 	REQUIRE(state->Record(gen2, stats));
 
 	state->StatementBegin(context);
-	auto gen3 = state->CurrentGeneration();
+	auto gen3 = state->ActiveGeneration();
 	REQUIRE(gen3 > gen2);
 	REQUIRE(!state->Record(gen2, stats));
 

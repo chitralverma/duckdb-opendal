@@ -51,11 +51,6 @@ bool OpenDalProfileState::EmptyLocked() const {
 	       retries_ == 0 && service_operations_.empty();
 }
 
-uint64_t OpenDalProfileState::CurrentGeneration() {
-	std::lock_guard<std::mutex> guard(mutex_);
-	return generation_;
-}
-
 uint64_t OpenDalProfileState::ActiveGeneration() {
 	std::lock_guard<std::mutex> guard(mutex_);
 	return query_ended_ ? 0 : generation_;

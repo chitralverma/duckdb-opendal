@@ -24,7 +24,6 @@ public:
 
 	static shared_ptr<OpenDalProfileState> GetOrCreate(ClientContext &context);
 
-	uint64_t CurrentGeneration();
 	uint64_t ActiveGeneration();
 	bool Record(uint64_t generation, const OdProfileStats &stats);
 	void Reset();
