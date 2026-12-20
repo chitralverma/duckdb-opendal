@@ -1,0 +1,38 @@
+# name: test/sql/failed_request_logging.test
+# description: A request without a response writes `response.status = 'INVALID'`, and its retries have the URL's scheme
+# group: [sql]
+
+require opendal
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+SET GLOBAL opendal_retry_config = MAP{'max_times':'2','min_delay':'1ms','jitter':'false'};
+
+statement ok
+CALL enable_logging(['HTTP', 'OpenDAL'], storage='memory');
+
+statement error
+SELECT * FROM read_csv('https://127.0.0.1:1/failed_request_logging.csv');
+----
+send http request
+
+query II
+SELECT count(*), count(*) FILTER (WHERE response.status = 'INVALID') FROM duckdb_logs_parsed('HTTP')
+WHERE request.url = 'https://127.0.0.1:1/failed_request_logging.csv';
+----
+3	3
+
+query IIII
+SELECT path, scheme, operation, attempt FROM duckdb_logs_parsed('OpenDAL') WHERE event = 'retry'
+ORDER BY attempt;
+----
+https://127.0.0.1:1/failed_request_logging.csv	https	stat	1
+https://127.0.0.1:1/failed_request_logging.csv	https	stat	2
+
+statement ok
+CALL disable_logging();
+
+statement ok
+RESET opendal_retry_config;

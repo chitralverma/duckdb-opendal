@@ -184,6 +184,7 @@ impl OperatorConfig {
     pub(crate) fn apply_layers(
         &self,
         mut op: Operator,
+        scheme: &str,
         metrics: impl FnOnce() -> Metrics,
     ) -> AppliedConfig {
         let service = op.info().scheme();
@@ -217,7 +218,7 @@ impl OperatorConfig {
         applied(io::SECTION, options);
         if let Some(config) = self.retry.active(remote) {
             let mut options = Options::default();
-            op = config.apply(op, metrics.clone(), &mut options);
+            op = config.apply(op, scheme, metrics.clone(), &mut options);
             applied(retry::SECTION, options);
         }
         let (cache, warning) = match self.cache.active(false) {

@@ -150,7 +150,7 @@ string HttpMessage(const OpenDalLogBuffer &buffer, const OdHttpLogEntry &entry) 
 	    {"request_body_length", entry.request_body_length ? Value::UBIGINT(entry.request_body_length) : Value()},
 	};
 	child_list_t<Value> response = {
-	    {"status", entry.status ? Value(StatusName(entry.status)) : Value()},
+	    {"status", Value(StatusName(entry.status))},
 	    {"reason", OptionalString(ToString(entry.reason))},
 	    {"headers", headers.response},
 	};

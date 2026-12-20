@@ -101,6 +101,7 @@ impl RetryConfig {
     pub(crate) fn apply(
         &self,
         op: Operator,
+        scheme: &str,
         metrics: Option<Metrics>,
         options: &mut Options,
     ) -> Operator {
@@ -116,7 +117,7 @@ impl RetryConfig {
             .with_max_delay(self.max_delay.get())
             .with_notify(RetryEvents {
                 metrics,
-                scheme: op.info().scheme(),
+                scheme: scheme.into(),
             });
         if self.jitter {
             layer = layer.with_jitter();

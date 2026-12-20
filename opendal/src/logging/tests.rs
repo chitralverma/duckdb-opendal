@@ -161,7 +161,7 @@ fn a_spawned_task_inherits_the_active_sink() {
 
 fn retry_record() -> Record {
     Record::Retry {
-        scheme: "s3",
+        scheme: "s3".into(),
         operation: "stat",
         attempt: 1,
         retry_after_ms: 0,

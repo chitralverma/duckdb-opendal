@@ -73,6 +73,9 @@ reports what a binary ended up with.
 make rust-test
 ```
 
+Put the unit tests of a Rust module in `<module>/tests.rs`, not in an inline
+`mod tests` block.
+
 ### SQL tests (SQLLogicTest)
 
 One common suite in `test/sql/` runs against every service. Each service has

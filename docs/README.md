@@ -12,7 +12,7 @@ tour, start with the [README](../README.md).
 | [Caching](caching.md)                 | Speed up repeated reads, or add a persistent on-disk cache.                                          |
 | [Table functions](table-functions.md) | List, stat, measure or copy objects, or write a [glob](table-functions.md#glob-patterns).            |
 | [Coexistence](coexistence.md)         | Use `opendal` with `httpfs`, `azure` or DuckDB core, and see how they differ.                        |
-| [Observability](observability.md)     | See the operations, requests, errors and retries that each service got.                              |
+| [Observability](observability.md)     | See the operations, requests, errors and retries that each service got, and the log of each query.   |
 
 ## Quick orientation
 

@@ -49,7 +49,7 @@ fn sections(
 ) -> Result<Vec<(String, AppliedOptions)>, String> {
     let config = parse(options)?;
     Ok(config
-        .apply_layers(op, metrics)
+        .apply_layers(op, "test", metrics)
         .sections
         .into_iter()
         .map(|section| {
@@ -213,7 +213,7 @@ fn local_services_have_operation_metrics_only() {
         let scheme = op.info().scheme();
         let store = OdMetricsStore::default();
         let metrics = store.metrics(&Labels::default());
-        let op = parse(&[]).unwrap().apply_layers(op, || metrics).op;
+        let op = parse(&[]).unwrap().apply_layers(op, scheme, || metrics).op;
         crate::runtime::block_on(async {
             op.write("a", "data").await?;
             op.read("a").await?;
@@ -232,7 +232,7 @@ fn local_services_have_operation_metrics_only() {
 #[test]
 fn enabled_false_turns_off_metrics() {
     let config = parse(&[("metrics.enabled", "false")]).unwrap();
-    let applied = config.apply_layers(memory(), || unreachable!("metrics are off"));
+    let applied = config.apply_layers(memory(), "memory", || unreachable!("metrics are off"));
     let names: Vec<_> = applied.sections.iter().map(|s| s.name).collect();
     assert_eq!(names, [io::SECTION.name]);
 }
@@ -282,7 +282,7 @@ fn assert_stat_times_out_after(options: &[(&str, &str)], connections: usize) {
     let config = parse(options).unwrap();
     let http = opendal::services::Http::default().endpoint(&endpoint);
     let op = config
-        .apply_layers(Operator::new(http).unwrap(), metrics)
+        .apply_layers(Operator::new(http).unwrap(), "http", metrics)
         .op;
     let (done, stat) = mpsc::channel();
     thread::spawn(move || {
@@ -342,7 +342,7 @@ fn a_retried_request_is_counted() {
     let http = opendal::services::Http::default().endpoint(&endpoint);
     let metrics = store.metrics(&Labels::default());
     let op = config
-        .apply_layers(Operator::new(http).unwrap(), || metrics)
+        .apply_layers(Operator::new(http).unwrap(), "http", || metrics)
         .op;
     let (done, stat) = mpsc::channel();
     thread::spawn(move || {
@@ -370,9 +370,11 @@ fn an_http_duration_includes_the_wait_for_a_slot() {
     let config = parse(&[("io.concurrent_limit", "1"), ("retry.enabled", "false")]).unwrap();
     let metrics = store.metrics(&Labels::default());
     let op = config
-        .apply_layers(Operator::new(http).unwrap().with_context(context), || {
-            metrics
-        })
+        .apply_layers(
+            Operator::new(http).unwrap().with_context(context),
+            "http",
+            || metrics,
+        )
         .op;
     let (first, second) =
         crate::runtime::block_on(async { futures::join!(op.stat("a"), op.stat("b")) });
@@ -420,7 +422,10 @@ fn logged_stat(
         .unwrap()
         .with_context(Statuses::context(statuses));
     let metrics = store.metrics(&Labels::default());
-    let op = parse(options).unwrap().apply_layers(op, || metrics).op;
+    let op = parse(options)
+        .unwrap()
+        .apply_layers(op, "http", || metrics)
+        .op;
     crate::logging::run_with_sink(true, true, op.stat("a.parquet"))
 }
 
@@ -510,7 +515,11 @@ fn a_cache_fill_writes_to_the_sink_of_the_read_that_started_it() {
     let context = OperationContext::from_parts(HttpTransporter::new(SlowObject), executor);
     let http = opendal::services::Http::default().endpoint("http://fill.invalid");
     let config = parse(&[("cache.enabled", "true"), ("retry.enabled", "false")]).unwrap();
-    let applied = config.apply_layers(Operator::new(http).unwrap().with_context(context), metrics);
+    let applied = config.apply_layers(
+        Operator::new(http).unwrap().with_context(context),
+        "http",
+        metrics,
+    );
     assert!(applied.cache.is_some(), "{:?}", applied.warning);
     let sink = crate::logging::Sink::new(true, false, "redacted".into());
     let read = crate::logging::run_in_sink(&sink, async {
@@ -541,7 +550,11 @@ fn an_entry_excludes_the_wait_for_a_slot() {
     let http = opendal::services::Http::default().endpoint("http://slow.invalid");
     let config = parse(&[("io.concurrent_limit", "1"), ("retry.enabled", "false")]).unwrap();
     let op = config
-        .apply_layers(Operator::new(http).unwrap().with_context(context), metrics)
+        .apply_layers(
+            Operator::new(http).unwrap().with_context(context),
+            "http",
+            metrics,
+        )
         .op;
     let ((first, second), records) = crate::logging::run_with_sink(true, false, async {
         futures::join!(op.stat("a"), op.stat("b"))
@@ -628,7 +641,11 @@ fn a_request_waiting_for_a_slot_times_out() {
     ])
     .unwrap();
     let op = config
-        .apply_layers(Operator::new(http).unwrap().with_context(context), metrics)
+        .apply_layers(
+            Operator::new(http).unwrap().with_context(context),
+            "http",
+            metrics,
+        )
         .op;
     let reader = op.clone();
     crate::runtime::runtime().spawn(async move { reader.read("held").await });
@@ -662,7 +679,9 @@ fn list_slowly(options: &[(&str, &str)]) -> opendal::Result<Vec<opendal::Entry>>
     let context = OperationContext::new().with_http_transport(HttpTransporter::new(SlowListing));
     let options = [&[("retry.enabled", "false")], options].concat();
     let config = parse(&options).unwrap();
-    let op = config.apply_layers(s3().with_context(context), metrics).op;
+    let op = config
+        .apply_layers(s3().with_context(context), "s3", metrics)
+        .op;
     crate::runtime::block_on(op.list("dir/"))
 }
 
@@ -718,7 +737,7 @@ fn a_skipped_cache_is_not_listed() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let disk_path = file.path().to_str().unwrap();
     let config = parse(&[("cache.disk_path", disk_path)]).unwrap();
-    let applied = config.apply_layers(memory(), metrics);
+    let applied = config.apply_layers(memory(), "memory", metrics);
     assert!(applied.warning.is_some());
     assert!(applied
         .sections
@@ -732,7 +751,7 @@ fn file_urls_get_the_local_io_defaults() {
     let op = Operator::from_uri("file:///tmp").unwrap();
     let config = parse(&[]).unwrap();
     assert!(config
-        .apply_layers(op, metrics)
+        .apply_layers(op, "file", metrics)
         .io
         .read
         .concurrent
