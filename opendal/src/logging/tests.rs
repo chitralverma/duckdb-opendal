@@ -135,7 +135,7 @@ fn a_spawned_task_inherits_the_active_sink() {
     let executor = opendal::Executor::with(SinkExecutor(
         opendal_executor_tokio::TokioExecutor::default(),
     ));
-    let sink = Sink::new(true, true, "redacted".into());
+    let sink = Sink::new(true, true, false, "redacted".into());
     let (sent, received) = std::sync::mpsc::channel();
     let spawned = executor.clone();
     run_in_sink(&sink, async move {
@@ -171,17 +171,26 @@ fn retry_record() -> Record {
 
 unsafe extern "C" fn ignore_http(_: *mut c_void, _: *const OdHttpLogEntry) {}
 
+unsafe extern "C" fn ignore_profile(_: *mut c_void, _: *const OdProfileStats) {}
+
 unsafe extern "C" fn write_with_nested_call(context: *mut c_void, _: *const OdLogEvent) {
     let count = &*context.cast::<std::sync::atomic::AtomicUsize>();
     count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let nested = od_log_scope_new(0, 1, "redacted".into());
+    let nested = od_log_scope_new(0, 1, 0, "redacted".into());
     let prev = od_log_scope_enter(nested);
     block_on(async {
         if let Some(sink) = Sink::current() {
             sink.push(retry_record());
         }
     });
-    od_log_scope_leave(prev, nested, context, ignore_http, count_event);
+    od_log_scope_leave(
+        prev,
+        nested,
+        context,
+        ignore_http,
+        count_event,
+        ignore_profile,
+    );
     od_log_scope_free(nested);
 }
 
@@ -193,7 +202,7 @@ unsafe extern "C" fn count_event(context: *mut c_void, _: *const OdLogEvent) {
 #[test]
 fn a_call_inside_a_log_write_runs_without_blocking_or_panicking() {
     let count = std::sync::atomic::AtomicUsize::new(0);
-    let outer = unsafe { od_log_scope_new(0, 1, "redacted".into()) };
+    let outer = unsafe { od_log_scope_new(0, 1, 0, "redacted".into()) };
     let prev = unsafe { od_log_scope_enter(outer) };
     let disabled = unsafe { od_log_scope_enter(std::ptr::null()) };
     block_on(async { assert!(Sink::current().is_none()) });
@@ -204,6 +213,7 @@ fn a_call_inside_a_log_write_runs_without_blocking_or_panicking() {
             std::ptr::null_mut(),
             ignore_http,
             count_event,
+            ignore_profile,
         );
     }
     block_on(async {
@@ -218,6 +228,7 @@ fn a_call_inside_a_log_write_runs_without_blocking_or_panicking() {
             (&raw const count).cast_mut().cast(),
             ignore_http,
             write_with_nested_call,
+            ignore_profile,
         );
         od_log_scope_free(outer);
     }

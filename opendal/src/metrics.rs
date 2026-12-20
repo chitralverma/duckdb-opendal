@@ -24,7 +24,7 @@ use crate::logging::Sink;
 
 const NAME_PREFIX: &str = "opendal_";
 const RETRIES: &str = "operation_retries_total";
-const UNKNOWN_OPERATION: &str = "unknown";
+pub(crate) const UNKNOWN_OPERATION: &str = "unknown";
 
 const COUNTER: &CStr = c"counter";
 const GAUGE: &CStr = c"gauge";
@@ -193,6 +193,7 @@ impl MetricsIntercept for Metrics {
         let Some(sample) = Sample::of(value) else {
             return;
         };
+        Sink::observe(&labels, value);
         let name = value.name();
         let key = SeriesKey {
             metric: name.strip_prefix(NAME_PREFIX).unwrap_or(name),
@@ -208,6 +209,7 @@ impl MetricsIntercept for Metrics {
 
 impl Metrics {
     fn retried(&self, op: RetryOperation, error: ErrorKind) {
+        Sink::record_retry();
         let key = SeriesKey {
             metric: RETRIES,
             operation: retry_operation(op),

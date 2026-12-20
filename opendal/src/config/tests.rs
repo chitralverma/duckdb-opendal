@@ -521,7 +521,7 @@ fn a_cache_fill_writes_to_the_sink_of_the_read_that_started_it() {
         metrics,
     );
     assert!(applied.cache.is_some(), "{:?}", applied.warning);
-    let sink = crate::logging::Sink::new(true, false, "redacted".into());
+    let sink = crate::logging::Sink::new(true, false, false, "redacted".into());
     let read = crate::logging::run_in_sink(&sink, async {
         tokio::time::timeout(Duration::from_millis(100), applied.op.read("fill.bin")).await
     });

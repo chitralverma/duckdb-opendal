@@ -14,6 +14,8 @@ use opendal::raw::{BoxedStaticFuture, Layer, Servicer};
 use opendal::{Buffer, Execute, HttpBody, HttpTransport, HttpTransporter, OperationContext};
 
 use crate::ffi::free_handle;
+use crate::profile::{OdProfileStats, ProfileStats};
+use opendal_layer_observe_metrics_common::{MetricLabels, MetricValue};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -89,8 +91,10 @@ pub(crate) enum Record {
 struct BufferState {
     http: bool,
     events: bool,
+    profile: bool,
     redacted: String,
     records: Mutex<Vec<Record>>,
+    profile_stats: Mutex<ProfileStats>,
 }
 
 #[derive(Clone)]
@@ -105,21 +109,30 @@ tokio::task_local! {
 }
 
 impl Sink {
-    pub(crate) fn new(http: bool, events: bool, redacted: String) -> Self {
+    pub(crate) fn new(http: bool, events: bool, profile: bool, redacted: String) -> Self {
         Sink(Arc::new(BufferState {
             http,
             events,
+            profile,
             redacted,
             records: Mutex::new(Vec::new()),
+            profile_stats: Mutex::new(ProfileStats::default()),
         }))
     }
 
     fn current() -> Option<Self> {
-        CURRENT.try_with(Sink::clone).ok()
+        CURRENT
+            .try_with(Sink::clone)
+            .ok()
+            .or_else(|| ACTIVE.with(|active| active.borrow().clone()))
     }
 
     fn accepts_http(&self) -> bool {
         self.0.http
+    }
+
+    fn accepts_profile(&self) -> bool {
+        self.0.profile
     }
 
     fn redacted(&self) -> &str {
@@ -142,6 +155,47 @@ impl Sink {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         )
+    }
+
+    pub(crate) fn take_profile_stats(&self) -> ProfileStats {
+        std::mem::take(
+            &mut *self
+                .0
+                .profile_stats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    pub(crate) fn observe(labels: &MetricLabels, value: MetricValue) {
+        if !ProfileStats::tracks(value) {
+            return;
+        }
+        let Some(sink) = Self::current() else {
+            return;
+        };
+        if !sink.0.profile {
+            return;
+        }
+        sink.0
+            .profile_stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .observe(labels, value);
+    }
+
+    pub(crate) fn record_retry() {
+        let Some(sink) = Self::current() else {
+            return;
+        };
+        if !sink.0.profile {
+            return;
+        }
+        sink.0
+            .profile_stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .record_retry();
     }
 
     #[cfg(test)]
@@ -221,6 +275,7 @@ fn write_record(
 pub unsafe extern "C" fn od_log_scope_new(
     http: u8,
     events: u8,
+    profile: u8,
     redacted: OdStr,
 ) -> *mut OdLogScope {
     catch_unwind(|| {
@@ -233,6 +288,7 @@ pub unsafe extern "C" fn od_log_scope_new(
         Box::into_raw(Box::new(OdLogScope(Sink::new(
             http != 0,
             events != 0,
+            profile != 0,
             redacted,
         ))))
     })
@@ -263,6 +319,7 @@ pub unsafe extern "C" fn od_log_scope_leave(
     context: *mut c_void,
     write_http: unsafe extern "C" fn(*mut c_void, *const OdHttpLogEntry),
     write_event: unsafe extern "C" fn(*mut c_void, *const OdLogEvent),
+    write_profile: unsafe extern "C" fn(*mut c_void, *const OdProfileStats),
 ) {
     let _ = catch_unwind(|| {
         let previous = (!prev.is_null()).then(|| Box::from_raw(prev).0);
@@ -271,8 +328,12 @@ pub unsafe extern "C" fn od_log_scope_leave(
         if scope.is_null() {
             return;
         }
-        for record in (*scope).0.take_records() {
+        let sink = &(*scope).0;
+        for record in sink.take_records() {
             write_record(&record, context, write_http, write_event);
+        }
+        if sink.accepts_profile() {
+            sink.take_profile_stats().write(context, write_profile);
         }
     });
 }
@@ -471,7 +532,7 @@ pub(crate) fn run_with_sink<F: Future>(
     events: bool,
     fut: F,
 ) -> (F::Output, Vec<Record>) {
-    let sink = Sink::new(http, events, "redacted".into());
+    let sink = Sink::new(http, events, false, "redacted".into());
     let output = run_in_sink(&sink, fut);
     (output, sink.take_records())
 }

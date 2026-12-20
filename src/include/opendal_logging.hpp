@@ -16,6 +16,7 @@ class ClientContext;
 class DatabaseInstance;
 class FileOpener;
 class Logger;
+class OpenDalProfileState;
 
 class OpenDalLogType : public LogType {
 public:
@@ -31,6 +32,9 @@ struct OpenDalLogBuffer {
 	shared_ptr<Logger> logger;
 	//! Read for `redact_http_logs` when an entry is written, as DuckDB reads it for each request.
 	weak_ptr<DatabaseInstance> db;
+	weak_ptr<ClientContext> context;
+	shared_ptr<OpenDalProfileState> profile;
+	uint64_t profile_generation = 0;
 	std::string path;
 	std::unique_ptr<OdLogScope, void (*)(OdLogScope *)> scope {nullptr, od_log_scope_free};
 
