@@ -93,7 +93,7 @@ rust-fmt-check: ## Check Rust formatting without modifying files (CI)
 format-all: format-fix rust-fmt ## Format both C++ and Rust sources
 
 rust-lint: ## Lint the Rust sources (clippy, warnings as errors)
-	cargo clippy --release --manifest-path $(CARGO_MANIFEST) -- -D warnings
+	cargo clippy --release --manifest-path $(CARGO_MANIFEST) --all-targets -- -D warnings
 
 rust-clean cargo-clean: ## Clean the Rust build artifacts (target/)
 	cargo clean --manifest-path $(CARGO_MANIFEST)
