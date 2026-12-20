@@ -240,3 +240,62 @@ query II
 EXPLAIN (ANALYZE, FORMAT JSON) SELECT count(*), sum(id) FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet');
 ----
 analyzed_plan	<REGEX>:(?s).*"opendal":\s*\{.*"http_bytes_received":\s*[1-9]\d*.*"http_requests":\s*[1-9]\d*.*\}.*
+
+# A statement that expands into several statements (PIVOT) resets OpenDAL stats
+# at each internal statement so the box and JSON profile both reflect only the
+# final statement, not the sum across all expanded statements.
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SET enable_profiling = 'query_tree';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_pivot_tree.txt';
+
+query II
+PIVOT (SELECT id % 2 AS grp, id FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet'))
+ON grp USING sum(id);
+----
+2450	2500
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET profiling_output;
+
+statement ok
+CREATE TEMP TABLE pivot_tree_reqs AS
+SELECT regexp_extract(content, '│ HTTP Requests:\s+(\d+) │', 1)::UBIGINT AS n
+FROM read_text('{TEST_DIR}/profile_pivot_tree.txt');
+
+query II
+SELECT p.n > 0, p.n < m.http_requests
+FROM pivot_tree_reqs AS p, metrics_totals() AS m;
+----
+true	true
+
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_pivot.json';
+
+query II
+PIVOT (SELECT id % 2 AS grp, id FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_seed.parquet'))
+ON grp USING sum(id);
+----
+2450	2500
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET profiling_output;
+
+query I
+SELECT j.opendal.http_requests = p.n
+FROM read_json('{TEST_DIR}/profile_pivot.json') AS j, pivot_tree_reqs AS p;
+----
+true

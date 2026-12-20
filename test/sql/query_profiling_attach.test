@@ -1,0 +1,175 @@
+# name: test/sql/query_profiling_attach.test
+# description: Per-query profiler metrics and OpenDAL box on remote attached database handles
+# group: [sql]
+
+require opendal
+
+require json
+
+require-env OPENDAL_BASE
+
+require-env OPENDAL_SERVICE minio azblob
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+SET enable_external_file_cache = false;
+
+statement ok
+CREATE MACRO metrics_totals() AS TABLE
+SELECT
+    coalesce(sum(count) FILTER (metric = 'http_request_duration_seconds'), 0)::UBIGINT AS http_requests,
+    coalesce(sum(value) FILTER (metric IN ('http_status_errors_total', 'http_connection_errors_total')), 0)::UBIGINT AS http_errors,
+    coalesce(sum(sum) FILTER (metric = 'http_request_bytes'), 0)::UBIGINT AS http_bytes_sent,
+    coalesce(sum(sum) FILTER (metric = 'http_response_bytes'), 0)::UBIGINT AS http_bytes_received,
+    coalesce(sum(value) FILTER (metric = 'operation_retries_total'), 0)::UBIGINT AS retries
+FROM opendal_metrics();
+
+statement ok
+ATTACH '{TEST_DIR}/remote_profile.db' AS remote_src;
+
+statement ok
+CREATE TABLE remote_src.t1 AS SELECT range AS id, repeat('a', 100) AS payload FROM range(5000);
+
+statement ok
+CREATE TABLE remote_src.t2 AS SELECT range AS id, repeat('b', 100) AS payload FROM range(5000);
+
+statement ok
+CREATE TABLE remote_src.t3 AS SELECT range AS id, repeat('c', 100) AS payload FROM range(5000);
+
+statement ok
+DETACH remote_src;
+
+statement ok
+CREATE TEMP SECRET query_profiling_fs (TYPE fs, SCOPE 'fs://', config MAP{'root':'.'});
+
+query I
+SELECT bytes_copied > 0
+FROM opendal_copy('fs:///{TEST_DIR}/remote_profile.db', '{OPENDAL_BASE}/query_profiling/remote_profile.db');
+----
+true
+
+statement ok
+DROP SECRET query_profiling_fs;
+
+# Case 1: ATTACH with profiling off, then profile later queries on that handle.
+statement ok
+ATTACH '{OPENDAL_BASE}/query_profiling/remote_profile.db' AS remote_off (READ_ONLY);
+
+query II
+EXPLAIN ANALYZE SELECT count(*), sum(id) FROM remote_off.t1;
+----
+analyzed_plan	<REGEX>:(?s).*╭─ OpenDAL ─+╮.*│ HTTP Requests:\s+[1-9]\d* │.*│ Bytes Received:.*╰─+╯.*
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_attach_off.json';
+
+query II
+SELECT count(*), sum(id) FROM remote_off.t2;
+----
+5000	12497500
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET profiling_output;
+
+query IIIII
+SELECT
+    j.opendal.http_requests = m.http_requests AND m.http_requests > 0,
+    j.opendal.http_errors = m.http_errors,
+    j.opendal.http_bytes_sent = m.http_bytes_sent,
+    j.opendal.http_bytes_received = m.http_bytes_received AND m.http_bytes_received > 0,
+    j.opendal.retries = m.retries
+FROM read_json('{TEST_DIR}/profile_attach_off.json') AS j, metrics_totals() AS m;
+----
+true	true	true	true	true
+
+statement ok
+DETACH remote_off;
+
+# Case 2: ATTACH with profiling on, then profile, disable, and profile again on that handle.
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_attach_open.json';
+
+statement ok
+ATTACH '{OPENDAL_BASE}/query_profiling/remote_profile.db' AS remote_on (READ_ONLY);
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_attach_on.json';
+
+query II
+SELECT count(*), sum(id) FROM remote_on.t1;
+----
+5000	12497500
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET profiling_output;
+
+query IIIII
+SELECT
+    j.opendal.http_requests = m.http_requests AND m.http_requests > 0,
+    j.opendal.http_errors = m.http_errors,
+    j.opendal.http_bytes_sent = m.http_bytes_sent,
+    j.opendal.http_bytes_received = m.http_bytes_received AND m.http_bytes_received > 0,
+    j.opendal.retries = m.retries
+FROM read_json('{TEST_DIR}/profile_attach_on.json') AS j, metrics_totals() AS m;
+----
+true	true	true	true	true
+
+# Run an unprofiled query on the same handle, then turn profiling back on for t3.
+query II
+SELECT count(*), sum(id) FROM remote_on.t2;
+----
+5000	12497500
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/profile_attach_re_enabled.json';
+
+query II
+SELECT count(*), sum(id) FROM remote_on.t3;
+----
+5000	12497500
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET profiling_output;
+
+query IIIII
+SELECT
+    j.opendal.http_requests = m.http_requests AND m.http_requests > 0,
+    j.opendal.http_errors = m.http_errors,
+    j.opendal.http_bytes_sent = m.http_bytes_sent,
+    j.opendal.http_bytes_received = m.http_bytes_received AND m.http_bytes_received > 0,
+    j.opendal.retries = m.retries
+FROM read_json('{TEST_DIR}/profile_attach_re_enabled.json') AS j, metrics_totals() AS m;
+----
+true	true	true	true	true
+
+statement ok
+DETACH remote_on;

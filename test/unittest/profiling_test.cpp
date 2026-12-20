@@ -98,15 +98,23 @@ TEST_CASE("Profiling creates a scope without logging enabled and honors flags", 
 	auto &context = *db.GetConnection().context;
 	REQUIRE(!OpenDalLogBuffer::For(context, "s3://bucket/a").scope);
 
+	auto opener = make_uniq<ClientContextFileOpener>(context);
+	auto handle_off = OpenDalLogBuffer::For(opener.get(), FileOpenFlags::FILE_FLAGS_READ, "s3://bucket/a");
+	REQUIRE(!handle_off.scope);
+	REQUIRE(!handle_off.context.expired());
+	REQUIRE(handle_off.profile);
+
 	db.GetConnection().EnableProfiling();
 	auto buffer = OpenDalLogBuffer::For(context, "s3://bucket/a");
 	REQUIRE(buffer.scope);
 	REQUIRE(buffer.profile);
-	REQUIRE(buffer.profile_generation > 0);
+	REQUIRE(buffer.profile->ActiveGeneration() > 0);
 
-	auto opener = make_uniq<ClientContextFileOpener>(context);
 	auto disable_logging = FileOpenFlags::FILE_FLAGS_WRITE | FileOpenFlags::FILE_FLAGS_DISABLE_LOGGING;
-	REQUIRE(!OpenDalLogBuffer::For(opener.get(), disable_logging, "s3://bucket/a").scope);
+	auto disabled = OpenDalLogBuffer::For(opener.get(), disable_logging, "s3://bucket/a");
+	REQUIRE(!disabled.scope);
+	REQUIRE(disabled.context.expired());
+	REQUIRE(!disabled.profile);
 	REQUIRE(!OpenDalLogBuffer::For(nullptr, "s3://bucket/a").scope);
 
 	db.GetConnection().DisableProfiling();
@@ -122,7 +130,7 @@ TEST_CASE("Per-query metrics and OpenDAL box reset between queries and isolate d
 	second.GetConnection().EnableProfiling();
 	second.GetConnection().context->config.profiler_print_format = "no_output";
 
-	// Port 9 refuses connections at once, giving deterministic request, error and retry counts.
+	// Port 9 on loopback has no listener, producing deterministic connection errors and retries.
 	REQUIRE_FAIL(first.GetConnection().Query("FROM opendal_stat('http://127.0.0.1:9/a.csv')"));
 	REQUIRE(first.Metric("opendal.http_requests") == Value::UBIGINT(2));
 	REQUIRE(first.Metric("opendal.http_errors") == Value::UBIGINT(2));
@@ -183,6 +191,7 @@ TEST_CASE("OpenDalProfileState formats the OpenDAL box and rejects stale generat
 	REQUIRE(state->Record(gen1, stats));
 
 	state->QueryEnd(context);
+	REQUIRE(state->ActiveGeneration() == 0);
 	REQUIRE(!state->Record(gen1, stats));
 
 	std::ostringstream rendered;
@@ -201,11 +210,45 @@ TEST_CASE("OpenDalProfileState formats the OpenDAL box and rejects stale generat
 	state->QueryBegin(context);
 	auto gen2 = state->CurrentGeneration();
 	REQUIRE(gen2 > gen1);
+	REQUIRE(state->ActiveGeneration() == gen2);
 	REQUIRE(!state->Record(gen1, stats));
+	REQUIRE(state->Record(gen2, stats));
+
+	state->StatementBegin(context);
+	auto gen3 = state->CurrentGeneration();
+	REQUIRE(gen3 > gen2);
+	REQUIRE(!state->Record(gen2, stats));
 
 	std::ostringstream after_reset;
 	state->WriteProfilingInformation(after_reset);
 	REQUIRE(after_reset.str().empty());
+}
+
+TEST_CASE("Operations on a handle while its opening connection is idle do not pollute that connection",
+          "[opendal][profiling]") {
+	ProfileTestDb db;
+	db.SetRetryConfig({{"enabled", "false"}});
+	db.Run("CREATE SECRET idle_owner_s3 (TYPE s3, SCOPE 's3://idle-owner', "
+	       "config "
+	       "{'access_key_id':'k','secret_access_key':'s','region':'us-east-1','endpoint':'http://127.0.0.1:9'})");
+
+	unique_ptr<FileHandle> handle;
+	auto flags = FileOpenFlags::FILE_FLAGS_WRITE | FileOpenFlags::FILE_FLAGS_FILE_CREATE_NEW;
+	db.GetConnection().context->RunFunctionInTransaction([&]() {
+		handle = FileSystem::GetFileSystem(*db.GetConnection().context).OpenFile("s3://idle-owner/out.csv", flags);
+	});
+	REQUIRE(handle);
+
+	db.GetConnection().EnableProfiling();
+	db.GetConnection().context->config.profiler_print_format = "no_output";
+	db.Run("SELECT 1");
+	REQUIRE(db.ProfilingText().find("╭─ OpenDAL") == string::npos);
+
+	const char byte = 'x';
+	handle->Write(const_cast<char *>(&byte), 1);
+	REQUIRE_THROWS(handle->Close());
+	REQUIRE(db.ProfilingText().find("╭─ OpenDAL") == string::npos);
+	REQUIRE(db.Metric("opendal.http_requests").IsNull());
 }
 
 TEST_CASE("Flushing a scope after its ClientContext closes is safe", "[opendal][profiling]") {
