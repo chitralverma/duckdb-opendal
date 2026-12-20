@@ -195,15 +195,23 @@ older DuckDB versions, loaded with `allow_unsigned_extensions`).
 
 Defined in `.github/workflows/MainDistributionPipeline.yml` and triggered by the
 daily `schedule` at `06:00 UTC`, separate from the [canary lanes](#canary-lanes). It
-finds the newest passing `main` `push` run, checks whether the `nightly`
-pre-release and `nightly` tag already point to that commit, and does nothing
-when unchanged.
+finds the newest passing `main` `push` run. If the `nightly` tag and
+pre-release already point to that commit, the job exits without publishing.
 
-When that commit changes, it downloads that `main` `push` run's binaries and
-`THIRD_PARTY_NOTICES` and recreates the `nightly` pre-release at that commit. It
-never uses artifacts of a canary lane run. The `nightly` tag never
-starts a tag release run: `on.push.tags` excludes `nightly` and the job runs
-with `GITHUB_TOKEN`.
+If the target commit's `.github/workflows` files differ from the `main` tip,
+the job skips with a warning and keeps the previous `nightly` pre-release.
+`GITHUB_TOKEN` has no `workflows` permission, so GitHub rejects tag updates on
+commits whose workflow files do not match a live ref tip. The next run
+publishes after a `main` `push` run succeeds with the current workflow files.
+
+Otherwise, the job downloads that `main` `push` run's binaries and
+`THIRD_PARTY_NOTICES`. It moves the `nightly` tag to the target commit,
+uploads the new assets, removes stale assets, and updates the release notes in
+place. If no `nightly` release exists, it creates one. The job never deletes
+the `nightly` release or tag first, so a failure leaves the previous `nightly`
+in place. It never uses artifacts of a canary lane run. The `nightly` tag
+starts no tag release run because `on.push.tags` excludes `nightly` and the
+job runs with `GITHUB_TOKEN`.
 
 ## Canary lanes
 
