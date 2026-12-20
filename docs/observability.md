@@ -9,7 +9,7 @@ DuckDB's [log](#logs), with the query that caused it.
 | --------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------- |
 | Service: `scheme`, `authority`, `secret_name`                   | What did this database send to it?    | `opendal_metrics()`                                                             |
 | Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation`, `service_operation` and `http_method` |
-| File                                                            | Which files did DuckDB read or write? | DuckDB's `FileSystem` log: `CALL enable_logging('FileSystem')`                  |
+| File                                                            | Which files did DuckDB read or write? | `FileSystem` log: `CALL enable_logging('FileSystem', storage = 'memory')`       |
 | Request and retry of a query                                    | Why does this query wait?             | DuckDB's [`HTTP` and `OpenDAL` logs](#logs)                                     |
 
 [Examples](#examples) shows common queries.
@@ -196,9 +196,11 @@ operation `unknown`.
 The extension writes each HTTP request and each retry to DuckDB's log, with the
 `query_id` of the query that caused it. Load the extension before you enable
 the `OpenDAL` log type: before that, DuckDB rejects it as an unknown log type.
+Set `storage = 'memory'` to query the entries. Without it, the DuckDB CLI
+prints each entry, and `duckdb_logs_parsed` fails.
 
 ```sql
-CALL enable_logging(['HTTP', 'OpenDAL']);
+CALL enable_logging(['HTTP', 'OpenDAL'], storage = 'memory');
 SELECT count(*) FROM read_parquet('s3://bucket/data/*.parquet');
 
 SELECT query_id, request.type, request.url, request.duration_ms, response.status, response.reason
@@ -229,7 +231,7 @@ An `HTTP` entry has these values:
 | `request.url`                                | The URL that the extension sent. With redaction, user information becomes `redacted@`, and a query string becomes `?redacted`                                                                           |
 | `request.headers`, `response.headers`        | The headers. With redaction, a value stays only when DuckDB's own `HTTP` log keeps it, such as `range`, `content-length` and `content-range`. Every other value, such as `authorization`, is `redacted` |
 | `request.duration_ms`, `request.duration_us` | From the start of the request until the last byte of its response, or until it fails or stops                                                                                                           |
-| `response.status`                            | The status code, or `NULL` when no response arrived                                                                                                                                                     |
+| `response.status`                            | The name of the status, as DuckDB writes it, such as `OK_200` or `PartialContent_206`. The code as text for a status without a name. `INVALID` when no response arrived                                 |
 | `response.reason`                            | The status phrase, such as `OK`, or `NULL` for a status without one; `cancelled` when the extension stops the request before its response ends; else the kind of the error, such as `Unexpected`        |
 
 The duration of an entry does not include the wait for a
@@ -245,9 +247,17 @@ each entry.
 `response.reason` never contains the text of an error, because that text can
 contain a URL or a header.
 
-An `OpenDAL` event has the `scheme` of the service that retried. Its `path` is
-the URL of the DuckDB call: the source of an `opendal_copy`, and `NULL` for a
-delete of several files in one request.
+An `OpenDAL` event has these values:
+
+| Field            | Value                                                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `event`          | `retry`                                                                                                              |
+| `path`           | The URL of the DuckDB call: the source of an `opendal_copy`, and `NULL` for a delete of several files in one request |
+| `scheme`         | The URL's scheme, as in `opendal_metrics()`                                                                          |
+| `operation`      | The operation that failed, as in `opendal_metrics()`, such as `read` or `stat`                                       |
+| `attempt`        | The number of the retry: `1` for the first retry                                                                     |
+| `retry_after_ms` | The wait in milliseconds before the next attempt                                                                     |
+| `error_kind`     | The kind of the error that caused the retry, such as `Unexpected` or `RateLimited`                                   |
 
 Each read and write of an open file uses the query that opened the file, as
 DuckDB's `FileSystem` log does. Work outside a statement, such as the binding of

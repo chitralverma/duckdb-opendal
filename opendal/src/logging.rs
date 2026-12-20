@@ -78,7 +78,7 @@ pub(crate) struct HttpEntry {
 pub(crate) enum Record {
     Http(HttpEntry),
     Retry {
-        scheme: &'static str,
+        scheme: Arc<str>,
         operation: &'static str,
         attempt: u32,
         retry_after_ms: u64,
@@ -149,7 +149,7 @@ impl Sink {
         Arc::strong_count(&self.0)
     }
 
-    pub(crate) fn retry(event: &RetryEvent<'_>, scheme: &'static str, operation: &'static str) {
+    pub(crate) fn retry(event: &RetryEvent<'_>, scheme: &Arc<str>, operation: &'static str) {
         let Some(sink) = Self::current() else {
             return;
         };
@@ -157,7 +157,7 @@ impl Sink {
             return;
         }
         sink.push(Record::Retry {
-            scheme,
+            scheme: Arc::clone(scheme),
             operation,
             attempt: event.attempt,
             retry_after_ms: u64::try_from(event.retry_after.as_millis()).unwrap_or(u64::MAX),
@@ -204,7 +204,7 @@ fn write_record(
         } => {
             let raw = OdLogEvent {
                 event: RETRY.into(),
-                scheme: (*scheme).into(),
+                scheme: scheme.as_ref().into(),
                 operation: (*operation).into(),
                 attempt: *attempt,
                 retry_after_ms: *retry_after_ms,
