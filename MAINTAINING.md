@@ -208,15 +208,15 @@ current workflow files.
 Otherwise, the job downloads that `main` `push` run's binaries and
 `THIRD_PARTY_NOTICES`. It moves the `nightly` tag to the target commit, uploads
 the new assets, removes stale assets, and updates the release notes in place.
-If no `nightly` release exists, the job creates one. The job never deletes the
-`nightly` release or tag. A failure before the tag move leaves the previous
-`nightly` unchanged. `gh release upload --clobber` deletes an existing asset
-before it uploads the replacement. A failure after the tag move can leave the
-tag moved or leave mixed assets. The release notes update last. The next run
+If no `nightly` pre-release exists, the job creates one. The job never deletes
+the `nightly` pre-release or tag. A failure before the tag move leaves the
+previous `nightly` unchanged. `gh release upload --clobber` deletes an existing
+asset before it uploads the replacement. A failure during upload can leave
+missing or mixed assets. The release notes update last. The next publishing run
 then detects the mismatch and uploads every asset again. In-place updates keep
-the original `published_at` timestamp of the `nightly` release. The `nightly` tag
-starts no tag release run. `on.push.tags` excludes `nightly`, and the job runs
-with `GITHUB_TOKEN`.
+the original `published_at` timestamp of the `nightly` pre-release. The
+`nightly` tag starts no tag release run. `on.push.tags` excludes `nightly`, and
+the job runs with `GITHUB_TOKEN`.
 
 ## Canary lanes
 

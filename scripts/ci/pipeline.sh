@@ -196,7 +196,7 @@ resolve_nightly() {
   current=$(nightly_tag_sha) || die "Could not inspect tag nightly."
   if [ "$current" = "$sha" ]; then
     notes=$(nightly_notes "$sha" "$url")
-    rel=$(nightly_release) || die "Could not inspect nightly release."
+    rel=$(nightly_release) || die "Could not inspect nightly pre-release."
     if [ -n "$rel" ] && jq -e --arg notes "$notes" '.prerelease and .body == $notes' <<<"$rel" >/dev/null; then
       echo "Nightly pre-release is already at $sha (main push run $rid); nothing to publish."
       exit 0
@@ -273,7 +273,7 @@ publish_nightly() {
   notes=$(nightly_notes "$COMMIT" "$RUN_URL")
   release_args=(--prerelease --latest=false --target "$COMMIT" --title "duckdb-opendal nightly" --notes "$notes")
   tag_sha=$(nightly_tag_sha) || die "Could not inspect tag nightly."
-  rel=$(nightly_release) || die "Could not inspect nightly release."
+  rel=$(nightly_release) || die "Could not inspect nightly pre-release."
   rid=$(jq -r '.id // ""' <<<"$rel")
   if [ "$tag_sha" != "$COMMIT" ]; then
     if [ -n "$tag_sha" ]; then
