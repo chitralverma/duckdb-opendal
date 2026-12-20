@@ -40,7 +40,7 @@ fn s3_operator<T: HttpTransport>(
         .secret_access_key("secret");
     let op = Operator::new(s3).unwrap().with_context(context);
     let metrics = store.metrics(&Labels::default());
-    parse_config(options).apply_layers(op, || metrics).op
+    parse_config(options).apply_layers(op, "s3", || metrics).op
 }
 
 struct MockS3 {
