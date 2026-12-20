@@ -204,7 +204,7 @@ errors and retries of a single query. DuckDB's own `io.*` metrics show only
 what DuckDB asked of the filesystem. The `opendal` stats show every HTTP
 request that the extension sent for the query, including stats, listings,
 retries, [hedges](configuration.md#hedge_config), multipart upload parts and
-cache fills.
+cache fills that finish during the query.
 
 ### `EXPLAIN ANALYZE`
 
@@ -224,7 +224,9 @@ SELECT count(*), sum(id) FROM read_parquet('s3://warehouse/events/*.parquet');
 | `HTTP Errors`    | Total 4xx and 5xx responses and connection or timeout errors                        |
 | `Retries`        | Total operation retries                                                             |
 
-The counts equal the change in `opendal_metrics()` for that query.
+Subject to [Profiling limits](#profiling-limits), the counts equal the change
+in `opendal_metrics()` for that query. The box rounds byte totals for display;
+JSON output contains the exact byte counts.
 
 ### Profiler metrics
 
@@ -267,13 +269,19 @@ SET tracked_metrics = ['opendal.http_requests', 'opendal.http_bytes_received'];
 
 ### Profiling limits
 
-- A query that sends no HTTP requests omits the `OpenDAL` box and the
-  `opendal.*` metrics. This includes `fs`, `memory`, `sftp`, cache hits and
-  queries that do not touch an `opendal` URL.
+- A query with no HTTP requests and no retries omits the `OpenDAL` box and the
+  `opendal.*` metrics. This includes `fs`, `memory`, cache hits and queries
+  that do not touch an `opendal` URL.
+- A query that fails before DuckDB builds a plan, for example when a file is
+  missing during bind, writes no profile metrics even if the extension sent
+  requests while binding.
 - Setting [`metrics_config`](configuration.md#metrics_config) `enabled` to
   `false` turns off both `opendal_metrics()` and per-query OpenDAL stats for
   that scope.
-- A file handle counts toward the query that opened it.
+- A file handle keeps the connection that opened it. Operations on that handle
+  count toward the active query on that connection, not toward another
+  connection that shares the handle, for example an attached remote database
+  queried from a second connection.
 - Work that continues after the query ends, for example a shared cache fill,
   is not counted.
 
