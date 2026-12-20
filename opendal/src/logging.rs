@@ -3,6 +3,7 @@ use std::ffi::{c_char, c_void};
 use std::future::Future;
 use std::panic::catch_unwind;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -88,13 +89,29 @@ pub(crate) enum Record {
     },
 }
 
+#[derive(Default)]
+struct ProfileBuffer {
+    generation: u64,
+    stats: ProfileStats,
+}
+
+static ACTIVE_PROFILE_SCOPES: AtomicUsize = AtomicUsize::new(0);
+
 struct BufferState {
     http: bool,
     events: bool,
-    profile: bool,
+    profile: AtomicBool,
     redacted: String,
     records: Mutex<Vec<Record>>,
-    profile_stats: Mutex<ProfileStats>,
+    profile_stats: Mutex<ProfileBuffer>,
+}
+
+impl Drop for BufferState {
+    fn drop(&mut self) {
+        if *self.profile.get_mut() {
+            ACTIVE_PROFILE_SCOPES.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -110,13 +127,16 @@ tokio::task_local! {
 
 impl Sink {
     pub(crate) fn new(http: bool, events: bool, profile: bool, redacted: String) -> Self {
+        if profile {
+            ACTIVE_PROFILE_SCOPES.fetch_add(1, Ordering::AcqRel);
+        }
         Sink(Arc::new(BufferState {
             http,
             events,
-            profile,
+            profile: AtomicBool::new(profile),
             redacted,
             records: Mutex::new(Vec::new()),
-            profile_stats: Mutex::new(ProfileStats::default()),
+            profile_stats: Mutex::new(ProfileBuffer::default()),
         }))
     }
 
@@ -132,7 +152,34 @@ impl Sink {
     }
 
     fn accepts_profile(&self) -> bool {
-        self.0.profile
+        self.0.profile.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_profile(&self, enabled: bool, generation: u64) {
+        let mut buf = self
+            .0
+            .profile_stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !enabled || buf.generation != generation {
+            buf.generation = generation;
+            buf.stats = ProfileStats::default();
+        }
+        let was_enabled = self.0.profile.swap(enabled, Ordering::AcqRel);
+        match (was_enabled, enabled) {
+            (false, true) => {
+                ACTIVE_PROFILE_SCOPES.fetch_add(1, Ordering::AcqRel);
+            }
+            (true, false) => {
+                ACTIVE_PROFILE_SCOPES.fetch_sub(1, Ordering::AcqRel);
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_profile_scopes() -> usize {
+        ACTIVE_PROFILE_SCOPES.load(Ordering::Acquire)
     }
 
     fn redacted(&self) -> &str {
@@ -159,43 +206,53 @@ impl Sink {
 
     pub(crate) fn take_profile_stats(&self) -> ProfileStats {
         std::mem::take(
-            &mut *self
+            &mut self
                 .0
                 .profile_stats
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner),
+                .unwrap_or_else(PoisonError::into_inner)
+                .stats,
         )
     }
 
     pub(crate) fn observe(labels: &MetricLabels, value: MetricValue) {
-        if !ProfileStats::tracks(value) {
+        if ACTIVE_PROFILE_SCOPES.load(Ordering::Acquire) == 0 || !ProfileStats::tracks(value) {
             return;
         }
         let Some(sink) = Self::current() else {
             return;
         };
-        if !sink.0.profile {
+        if !sink.accepts_profile() {
             return;
         }
-        sink.0
+        let mut buf = sink
+            .0
             .profile_stats
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .observe(labels, value);
+            .unwrap_or_else(PoisonError::into_inner);
+        if sink.accepts_profile() {
+            buf.stats.observe(labels, value);
+        }
     }
 
     pub(crate) fn record_retry() {
+        if ACTIVE_PROFILE_SCOPES.load(Ordering::Acquire) == 0 {
+            return;
+        }
         let Some(sink) = Self::current() else {
             return;
         };
-        if !sink.0.profile {
+        if !sink.accepts_profile() {
             return;
         }
-        sink.0
+        let mut buf = sink
+            .0
             .profile_stats
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .record_retry();
+            .unwrap_or_else(PoisonError::into_inner);
+        if sink.accepts_profile() {
+            buf.stats.record_retry();
+        }
     }
 
     #[cfg(test)]
@@ -293,6 +350,22 @@ pub unsafe extern "C" fn od_log_scope_new(
         ))))
     })
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// `scope` must be null or a valid pointer from [`od_log_scope_new`].
+#[no_mangle]
+pub unsafe extern "C" fn od_log_scope_set_profile(
+    scope: *const OdLogScope,
+    profile: u8,
+    generation: u64,
+) {
+    let _ = catch_unwind(|| {
+        if scope.is_null() {
+            return;
+        }
+        (*scope).0.set_profile(profile != 0, generation);
+    });
 }
 
 /// # Safety

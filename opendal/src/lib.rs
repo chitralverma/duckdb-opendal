@@ -35,8 +35,8 @@ pub use capability::{
 };
 pub use error::{OdError, OdErrorCode};
 pub use logging::{
-    od_log_scope_enter, od_log_scope_free, od_log_scope_leave, od_log_scope_new, OdHttpLogEntry,
-    OdLogEvent, OdLogScope, OdStr,
+    od_log_scope_enter, od_log_scope_free, od_log_scope_leave, od_log_scope_new,
+    od_log_scope_set_profile, OdHttpLogEntry, OdLogEvent, OdLogScope, OdStr,
 };
 pub use metrics::{
     od_metrics, od_metrics_entry, od_metrics_free, od_metrics_len, od_metrics_reset,

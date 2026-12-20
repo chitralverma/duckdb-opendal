@@ -56,6 +56,11 @@ uint64_t OpenDalProfileState::CurrentGeneration() {
 	return generation_;
 }
 
+uint64_t OpenDalProfileState::ActiveGeneration() {
+	std::lock_guard<std::mutex> guard(mutex_);
+	return query_ended_ ? 0 : generation_;
+}
+
 bool OpenDalProfileState::Record(uint64_t generation, const OdProfileStats &stats) {
 	std::lock_guard<std::mutex> guard(mutex_);
 	if (query_ended_ || generation != generation_) {

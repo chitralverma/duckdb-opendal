@@ -34,7 +34,6 @@ struct OpenDalLogBuffer {
 	weak_ptr<DatabaseInstance> db;
 	weak_ptr<ClientContext> context;
 	shared_ptr<OpenDalProfileState> profile;
-	uint64_t profile_generation = 0;
 	std::string path;
 	std::unique_ptr<OdLogScope, void (*)(OdLogScope *)> scope {nullptr, od_log_scope_free};
 
@@ -55,9 +54,14 @@ public:
 	void Leave();
 
 private:
+	void Enter();
+
 	OpenDalLogBuffer owned_;
+	std::unique_ptr<OdLogScope, void (*)(OdLogScope *)> owned_scope_ {nullptr, od_log_scope_free};
 	const OpenDalLogBuffer *buffer_ = nullptr;
+	OdLogScope *active_scope_ = nullptr;
 	OdLogScope *previous_ = nullptr;
+	uint64_t profile_generation_ = 0;
 	bool active_ = false;
 };
 

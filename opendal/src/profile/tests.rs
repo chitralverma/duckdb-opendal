@@ -12,7 +12,7 @@ use super::*;
 use crate::config::{cache_folder, OperatorConfig};
 use crate::logging::{
     block_on, od_log_scope_enter, od_log_scope_free, od_log_scope_leave, od_log_scope_new,
-    run_in_sink, OdHttpLogEntry, OdLogEvent, Sink, SinkExecutor,
+    od_log_scope_set_profile, run_in_sink, OdHttpLogEntry, OdLogEvent, Sink, SinkExecutor,
 };
 use crate::metrics::{Labels, OdMetricsStore};
 
@@ -344,7 +344,6 @@ fn scope_leave_drains_delta_and_omits_empty_callback() {
         );
     }
 
-    // Leaving with no new activity invokes no callback.
     let prev = unsafe { od_log_scope_enter(scope) };
     unsafe {
         od_log_scope_leave(
@@ -357,7 +356,6 @@ fn scope_leave_drains_delta_and_omits_empty_callback() {
         );
     }
 
-    // A later call on the same scope flushes only its delta.
     let prev = unsafe { od_log_scope_enter(scope) };
     Sink::observe(
         &MetricLabels {
@@ -479,4 +477,85 @@ fn nested_scope_and_reentrant_callback_do_not_mix_stats() {
             },
         ]
     );
+}
+
+#[test]
+fn set_profile_toggles_collection_and_discards_stale_generation() {
+    let scope = unsafe { od_log_scope_new(1, 0, 0, OdStr::from("redacted")) };
+    let captured = Mutex::new(Vec::<CapturedProfile>::new());
+    let context = (&raw const captured).cast_mut().cast::<c_void>();
+
+    unsafe { od_log_scope_set_profile(scope, 1, 1) };
+    let prev = unsafe { od_log_scope_enter(scope) };
+    Sink::observe(
+        &MetricLabels {
+            service_operation: Some("GetObject"),
+            ..MetricLabels::default()
+        },
+        MetricValue::HttpRequestDurationSeconds(Duration::from_millis(1)),
+    );
+    // Simulate a late background observation that stayed in the scope across generations.
+    unsafe { od_log_scope_set_profile(scope, 1, 2) };
+    Sink::observe(
+        &MetricLabels {
+            service_operation: Some("HeadObject"),
+            ..MetricLabels::default()
+        },
+        MetricValue::HttpRequestDurationSeconds(Duration::from_millis(1)),
+    );
+    // Calling set_profile again for the same generation keeps accumulated stats.
+    unsafe { od_log_scope_set_profile(scope, 1, 2) };
+    Sink::observe(
+        &MetricLabels::default(),
+        MetricValue::HttpResponseBytes(256),
+    );
+    unsafe {
+        od_log_scope_leave(
+            prev,
+            scope,
+            context,
+            ignore_http,
+            ignore_event,
+            capture_profile,
+        );
+    }
+
+    unsafe { od_log_scope_set_profile(scope, 0, 0) };
+    let prev = unsafe { od_log_scope_enter(scope) };
+    Sink::record_retry();
+    unsafe {
+        od_log_scope_leave(
+            prev,
+            scope,
+            context,
+            ignore_http,
+            ignore_event,
+            capture_profile,
+        );
+        od_log_scope_free(scope);
+    }
+
+    assert_eq!(
+        *captured.lock().unwrap(),
+        vec![CapturedProfile {
+            http_requests: 1,
+            http_errors: 0,
+            http_bytes_sent: 0,
+            http_bytes_received: 256,
+            retries: 0,
+            service_operations: vec![("HeadObject".into(), 1)],
+        }]
+    );
+}
+
+#[test]
+fn active_profile_scopes_counter_tracks_toggle_and_drop() {
+    let before = Sink::active_profile_scopes();
+    {
+        let sink = Sink::new(false, false, true, String::new());
+        assert!(Sink::active_profile_scopes() >= before + 1);
+        sink.set_profile(false, 0);
+        sink.set_profile(true, 1);
+    }
+    assert!(Sink::active_profile_scopes() <= before + 1);
 }
