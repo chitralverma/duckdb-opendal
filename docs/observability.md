@@ -2,13 +2,16 @@
 
 The extension counts what it does on each storage service: the operations that
 DuckDB asks for, the HTTP requests that it sends, and its retries. Read these
-counts with `opendal_metrics()`. Each request and each retry can also go to
-DuckDB's [log](#logs), with the query that caused it.
+counts with `opendal_metrics()`. DuckDB's [query profiler](#query-profiling)
+shows the HTTP requests, bytes, errors and retries of a single query. Each
+request and each retry can also go to DuckDB's [log](#logs), with the query
+that caused it.
 
 | Level                                                           | Question it answers                   | Where to look                                                                   |
 | --------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------- |
 | Service: `scheme`, `authority`, `secret_name`                   | What did this database send to it?    | `opendal_metrics()`                                                             |
 | Operation (`read`, `stat`, …) and request type (`GetObject`, …) | Where do time, bytes and errors go?   | `opendal_metrics()`, columns `operation`, `service_operation` and `http_method` |
+| Query                                                           | What did this query send?             | `EXPLAIN ANALYZE` or [`enable_profiling`](#query-profiling)                     |
 | File                                                            | Which files did DuckDB read or write? | `FileSystem` log: `CALL enable_logging('FileSystem', storage = 'memory')`       |
 | Request and retry of a query                                    | Why does this query wait?             | DuckDB's [`HTTP` and `OpenDAL` logs](#logs)                                     |
 
@@ -23,6 +26,9 @@ a secret:
 ```sql
 SET GLOBAL opendal_metrics_config = MAP{'enabled': 'false'};
 ```
+
+Turning metrics off also stops [query profiling](#query-profiling) from
+counting requests for that scope.
 
 Metrics add a little time to each operation. A query that stats and reads
 2,000 small files takes a few percent longer on `memory`. On `fs` the change is
@@ -191,6 +197,95 @@ and stops the other requests when a hedge wins. Each stopped request counts in
 A request without an operation, such as a request for credentials, has the
 operation `unknown`.
 
+## Query profiling
+
+`EXPLAIN ANALYZE` and DuckDB's query profiler show the HTTP requests, bytes,
+errors and retries of a single query. DuckDB's own `io.*` metrics show only
+what DuckDB asked of the filesystem. The `opendal` stats show every HTTP
+request that the extension sent for the query, including stats, listings,
+retries, [hedges](configuration.md#hedge_config), multipart upload parts and
+cache fills that finish during the query.
+
+### `EXPLAIN ANALYZE`
+
+Run `EXPLAIN ANALYZE` on a query to print the `OpenDAL` box above DuckDB's
+`Summary` box:
+
+```sql
+EXPLAIN ANALYZE
+SELECT count(*), sum(id) FROM read_parquet('s3://warehouse/events/*.parquet');
+```
+
+| Row              | Meaning                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| `HTTP Requests`  | Total HTTP requests, followed by the count for each `service_operation`             |
+| `Bytes Received` | Total HTTP response body bytes                                                      |
+| `Bytes Sent`     | Total HTTP request body bytes                                                       |
+| `HTTP Errors`    | Total 4xx and 5xx responses and connection or timeout errors                        |
+| `Retries`        | Total operation retries                                                             |
+
+Subject to [Profiling limits](#profiling-limits), the counts equal the change
+in `opendal_metrics()` for that query. The box rounds byte totals for display;
+JSON output contains the exact byte counts.
+
+### Profiler metrics
+
+The extension registers five `uint64` metrics with DuckDB's query profiler:
+
+| Metric                        | Unit       | Measures                                                            |
+| ----------------------------- | ---------- | ------------------------------------------------------------------- |
+| `opendal.http_requests`       | `requests` | HTTP requests sent for the query                                    |
+| `opendal.http_errors`         | `errors`   | 4xx and 5xx responses and connection or timeout errors for the query |
+| `opendal.http_bytes_sent`     | `bytes`    | HTTP request body bytes sent for the query                          |
+| `opendal.http_bytes_received` | `bytes`    | HTTP response body bytes received for the query                     |
+| `opendal.retries`             | `retries`  | Operation retries performed for the query                           |
+
+List these metrics with `duckdb_available_metrics()`:
+
+```sql
+SELECT metric_name, metric_type, unit, description
+FROM duckdb_available_metrics()
+WHERE metric_name LIKE 'opendal.%'
+ORDER BY metric_name;
+```
+
+Turn on JSON profiling to write the `opendal.*` metrics for a query:
+
+```sql
+SET enable_profiling = 'json';
+SET profiling_output = 'profile.json';
+
+SELECT count(*), sum(id) FROM read_parquet('s3://warehouse/events/*.parquet');
+
+PRAGMA disable_profiling;
+```
+
+In JSON output, DuckDB groups these metrics under the `opendal` key. Filter
+which metrics DuckDB collects with `tracked_metrics`:
+
+```sql
+SET tracked_metrics = ['opendal.http_requests', 'opendal.http_bytes_received'];
+```
+
+### Profiling limits
+
+- A query with no HTTP requests and no retries omits the `OpenDAL` box and the
+  `opendal.*` metrics. This includes `fs`, `memory`, cache hits and queries
+  that do not touch an `opendal` URL.
+- A query that fails before DuckDB builds a plan, for example when a file is
+  missing during bind, writes no profile metrics even if the extension sent
+  requests while binding.
+- Setting [`metrics_config`](configuration.md#metrics_config) `enabled` to
+  `false` turns off both `opendal_metrics()` and per-query OpenDAL stats for
+  that scope.
+- A file handle keeps the connection that opened it. Operations on that handle
+  count toward the active query on that connection, not toward another
+  connection that shares the handle, for example an attached remote database
+  queried from a second connection. If the opening connection is idle or
+  closed, those operations are not counted.
+- Work that continues after the query ends, for example a shared cache fill,
+  is not counted.
+
 ## Logs
 
 The extension writes each HTTP request and each retry to DuckDB's log, with the
@@ -249,15 +344,15 @@ contain a URL or a header.
 
 An `OpenDAL` event has these values:
 
-| Field            | Value                                                                                                                |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `event`          | `retry`                                                                                                              |
-| `path`           | The URL of the DuckDB call: the source of an `opendal_copy`, and `NULL` for a delete of several files in one request |
-| `scheme`         | The URL's scheme, as in `opendal_metrics()`                                                                          |
-| `operation`      | The operation that failed, as in `opendal_metrics()`, such as `read` or `stat`                                       |
-| `attempt`        | The number of the retry: `1` for the first retry                                                                     |
-| `retry_after_ms` | The wait in milliseconds before the next attempt                                                                     |
-| `error_kind`     | The kind of the error that caused the retry, such as `Unexpected` or `RateLimited`                                   |
+| Field            | Value                                                                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event`          | `retry`                                                                                                                                                     |
+| `path`           | The URL of the DuckDB call: the source of an `opendal_copy`, and `NULL` for a delete of several files in one request                                        |
+| `scheme`         | The scheme of the URL that the retried operation used, as in `opendal_metrics()`. It can differ from `path`, for example on a write retry of `opendal_copy` |
+| `operation`      | The operation that failed, as in `opendal_metrics()`, such as `read` or `stat`                                                                              |
+| `attempt`        | The number of the retry: `1` for the first retry                                                                                                            |
+| `retry_after_ms` | The wait in milliseconds before the next attempt                                                                                                            |
+| `error_kind`     | The kind of the error that caused the retry, such as `Unexpected` or `RateLimited`                                                                          |
 
 Each read and write of an open file uses the query that opened the file, as
 DuckDB's `FileSystem` log does. Work outside a statement, such as the binding of
@@ -314,8 +409,10 @@ ORDER BY p95_seconds DESC;
 
 ### Requests and bytes of one query
 
-Reset the metrics, run the query, then read them. Other queries that run at the
-same time also add to the metrics.
+For a single query without resetting metrics, use
+[query profiling](#query-profiling). To break bytes down by
+`service_operation`, reset the metrics, run the query, then read them. Other
+queries that run at the same time also add to the metrics.
 
 ```sql
 PRAGMA opendal_reset_metrics;

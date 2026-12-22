@@ -3,6 +3,7 @@ use std::ffi::{c_char, c_void};
 use std::future::Future;
 use std::panic::catch_unwind;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -14,6 +15,8 @@ use opendal::raw::{BoxedStaticFuture, Layer, Servicer};
 use opendal::{Buffer, Execute, HttpBody, HttpTransport, HttpTransporter, OperationContext};
 
 use crate::ffi::free_handle;
+use crate::profile::{OdProfileStats, ProfileStats};
+use opendal_layer_observe_metrics_common::{MetricLabels, MetricValue};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -86,11 +89,29 @@ pub(crate) enum Record {
     },
 }
 
+#[derive(Default)]
+struct ProfileBuffer {
+    generation: u64,
+    stats: ProfileStats,
+}
+
+static ACTIVE_PROFILE_SCOPES: AtomicUsize = AtomicUsize::new(0);
+
 struct BufferState {
     http: bool,
     events: bool,
+    profile: AtomicBool,
     redacted: String,
     records: Mutex<Vec<Record>>,
+    profile_stats: Mutex<ProfileBuffer>,
+}
+
+impl Drop for BufferState {
+    fn drop(&mut self) {
+        if *self.profile.get_mut() {
+            ACTIVE_PROFILE_SCOPES.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -105,21 +126,60 @@ tokio::task_local! {
 }
 
 impl Sink {
-    pub(crate) fn new(http: bool, events: bool, redacted: String) -> Self {
+    pub(crate) fn new(http: bool, events: bool, profile: bool, redacted: String) -> Self {
+        if profile {
+            ACTIVE_PROFILE_SCOPES.fetch_add(1, Ordering::AcqRel);
+        }
         Sink(Arc::new(BufferState {
             http,
             events,
+            profile: AtomicBool::new(profile),
             redacted,
             records: Mutex::new(Vec::new()),
+            profile_stats: Mutex::new(ProfileBuffer::default()),
         }))
     }
 
     fn current() -> Option<Self> {
-        CURRENT.try_with(Sink::clone).ok()
+        CURRENT
+            .try_with(Sink::clone)
+            .ok()
+            .or_else(|| ACTIVE.with(|active| active.borrow().clone()))
     }
 
     fn accepts_http(&self) -> bool {
         self.0.http
+    }
+
+    fn accepts_profile(&self) -> bool {
+        self.0.profile.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_profile(&self, enabled: bool, generation: u64) {
+        let mut buf = self
+            .0
+            .profile_stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !enabled || buf.generation != generation {
+            buf.generation = generation;
+            buf.stats = ProfileStats::default();
+        }
+        let was_enabled = self.0.profile.swap(enabled, Ordering::AcqRel);
+        match (was_enabled, enabled) {
+            (false, true) => {
+                ACTIVE_PROFILE_SCOPES.fetch_add(1, Ordering::AcqRel);
+            }
+            (true, false) => {
+                ACTIVE_PROFILE_SCOPES.fetch_sub(1, Ordering::AcqRel);
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_profile_scopes() -> usize {
+        ACTIVE_PROFILE_SCOPES.load(Ordering::Acquire)
     }
 
     fn redacted(&self) -> &str {
@@ -142,6 +202,57 @@ impl Sink {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         )
+    }
+
+    pub(crate) fn take_profile_stats(&self) -> ProfileStats {
+        std::mem::take(
+            &mut self
+                .0
+                .profile_stats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .stats,
+        )
+    }
+
+    pub(crate) fn observe(labels: &MetricLabels, value: MetricValue) {
+        if ACTIVE_PROFILE_SCOPES.load(Ordering::Acquire) == 0 || !ProfileStats::tracks(value) {
+            return;
+        }
+        let Some(sink) = Self::current() else {
+            return;
+        };
+        if !sink.accepts_profile() {
+            return;
+        }
+        let mut buf = sink
+            .0
+            .profile_stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if sink.accepts_profile() {
+            buf.stats.observe(labels, value);
+        }
+    }
+
+    pub(crate) fn record_retry() {
+        if ACTIVE_PROFILE_SCOPES.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let Some(sink) = Self::current() else {
+            return;
+        };
+        if !sink.accepts_profile() {
+            return;
+        }
+        let mut buf = sink
+            .0
+            .profile_stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if sink.accepts_profile() {
+            buf.stats.record_retry();
+        }
     }
 
     #[cfg(test)]
@@ -221,6 +332,7 @@ fn write_record(
 pub unsafe extern "C" fn od_log_scope_new(
     http: u8,
     events: u8,
+    profile: u8,
     redacted: OdStr,
 ) -> *mut OdLogScope {
     catch_unwind(|| {
@@ -233,10 +345,27 @@ pub unsafe extern "C" fn od_log_scope_new(
         Box::into_raw(Box::new(OdLogScope(Sink::new(
             http != 0,
             events != 0,
+            profile != 0,
             redacted,
         ))))
     })
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// `scope` must be null or a valid pointer from [`od_log_scope_new`].
+#[no_mangle]
+pub unsafe extern "C" fn od_log_scope_set_profile(
+    scope: *const OdLogScope,
+    profile: u8,
+    generation: u64,
+) {
+    let _ = catch_unwind(|| {
+        if scope.is_null() {
+            return;
+        }
+        (*scope).0.set_profile(profile != 0, generation);
+    });
 }
 
 /// # Safety
@@ -263,6 +392,7 @@ pub unsafe extern "C" fn od_log_scope_leave(
     context: *mut c_void,
     write_http: unsafe extern "C" fn(*mut c_void, *const OdHttpLogEntry),
     write_event: unsafe extern "C" fn(*mut c_void, *const OdLogEvent),
+    write_profile: unsafe extern "C" fn(*mut c_void, *const OdProfileStats),
 ) {
     let _ = catch_unwind(|| {
         let previous = (!prev.is_null()).then(|| Box::from_raw(prev).0);
@@ -271,8 +401,12 @@ pub unsafe extern "C" fn od_log_scope_leave(
         if scope.is_null() {
             return;
         }
-        for record in (*scope).0.take_records() {
+        let sink = &(*scope).0;
+        for record in sink.take_records() {
             write_record(&record, context, write_http, write_event);
+        }
+        if sink.accepts_profile() {
+            sink.take_profile_stats().write(context, write_profile);
         }
     });
 }
@@ -471,7 +605,7 @@ pub(crate) fn run_with_sink<F: Future>(
     events: bool,
     fut: F,
 ) -> (F::Output, Vec<Record>) {
-    let sink = Sink::new(http, events, "redacted".into());
+    let sink = Sink::new(http, events, false, "redacted".into());
     let output = run_in_sink(&sink, fut);
     (output, sink.take_records())
 }

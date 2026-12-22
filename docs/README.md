@@ -5,14 +5,14 @@ tour, start with the [README](../README.md).
 
 ## Guides
 
-| Guide                                 | Read it when you want to                                                                             |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| [Services](services/README.md)        | Connect to a storage service — one page per scheme, each with a working `CREATE SECRET`.             |
-| [Configuration](configuration.md)     | Understand secrets and scopes, set global defaults, tune concurrency, retries, timeouts and hedging. |
-| [Caching](caching.md)                 | Speed up repeated reads, or add a persistent on-disk cache.                                          |
-| [Table functions](table-functions.md) | List, stat, measure or copy objects, or write a [glob](table-functions.md#glob-patterns).            |
-| [Coexistence](coexistence.md)         | Use `opendal` with `httpfs`, `azure` or DuckDB core, and see how they differ.                        |
-| [Observability](observability.md)     | See the operations, requests, errors and retries that each service got, and the log of each query.   |
+| Guide                                 | Read it when you want to                                                                                               |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| [Services](services/README.md)        | Connect to a storage service — one page per scheme, each with a working `CREATE SECRET`.                               |
+| [Configuration](configuration.md)     | Understand secrets and scopes, set global defaults, tune concurrency, retries, timeouts and hedging.                   |
+| [Caching](caching.md)                 | Speed up repeated reads, or add a persistent on-disk cache.                                                            |
+| [Table functions](table-functions.md) | List, stat, measure or copy objects, or write a [glob](table-functions.md#glob-patterns).                              |
+| [Coexistence](coexistence.md)         | Use `opendal` with `httpfs`, `azure` or DuckDB core, and see how they differ.                                          |
+| [Observability](observability.md)     | See the operations, requests, errors and retries of each service, per-query profiler stats, and the log of each query. |
 
 ## Quick orientation
 

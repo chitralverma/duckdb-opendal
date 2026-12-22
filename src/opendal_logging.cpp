@@ -1,4 +1,5 @@
 #include "opendal_logging.hpp"
+#include "opendal_profiling.hpp"
 
 #include "duckdb/common/enum_util.hpp"
 #include "duckdb/common/enums/http_status_code.hpp"
@@ -9,6 +10,7 @@
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
 #include "duckdb/main/http/http_util.hpp"
+#include "duckdb/main/query_profiler.hpp"
 #include "duckdb/main/settings.hpp"
 
 #include <cstring>
@@ -43,18 +45,37 @@ static bool AcceptsEvents(Logger &logger) {
 	return logger.ShouldLog(OpenDalLogType::NAME, OpenDalLogType::LEVEL);
 }
 
-OpenDalLogBuffer OpenDalLogBuffer::For(ClientContext &context, const std::string &path) {
+static OpenDalLogBuffer BuildLogBuffer(ClientContext &context, const std::string &path, bool persist_for_handle) {
 	auto http = AcceptsHttp(*context.logger);
 	auto events = AcceptsEvents(*context.logger);
-	if (!http && !events) {
+	auto profile = QueryProfiler::Get(context).IsEnabled();
+	if (!http && !events && !profile && !persist_for_handle) {
 		return {};
 	}
-	OdStr redacted {HTTPLogType::REDACTED_VALUE, strlen(HTTPLogType::REDACTED_VALUE)};
-	auto *scope = od_log_scope_new(http, events, redacted);
-	if (!scope) {
-		return {};
+	std::unique_ptr<OdLogScope, void (*)(OdLogScope *)> scope {nullptr, od_log_scope_free};
+	if (http || events || profile) {
+		OdStr redacted {HTTPLogType::REDACTED_VALUE, strlen(HTTPLogType::REDACTED_VALUE)};
+		scope.reset(od_log_scope_new(http, events, profile, redacted));
+		if (!scope && !persist_for_handle) {
+			return {};
+		}
 	}
-	return {context.logger, context.db, path, {scope, od_log_scope_free}};
+	weak_ptr<ClientContext> weak_context;
+	shared_ptr<OpenDalProfileState> profile_state;
+	if (profile || persist_for_handle) {
+		weak_context = weak_ptr<ClientContext>(context.shared_from_this());
+		profile_state = OpenDalProfileState::GetOrCreate(context);
+	}
+	return {(http || events) ? context.logger : nullptr,
+	        (http || events) ? weak_ptr<DatabaseInstance>(context.db) : weak_ptr<DatabaseInstance>(),
+	        std::move(weak_context),
+	        std::move(profile_state),
+	        (http || events) ? path : std::string(),
+	        std::move(scope)};
+}
+
+OpenDalLogBuffer OpenDalLogBuffer::For(ClientContext &context, const std::string &path) {
+	return BuildLogBuffer(context, path, false);
 }
 
 OpenDalLogBuffer OpenDalLogBuffer::For(optional_ptr<FileOpener> opener, const std::string &path) {
@@ -69,7 +90,11 @@ OpenDalLogBuffer OpenDalLogBuffer::For(optional_ptr<FileOpener> opener, FileOpen
 	if (flags.DisableLogging()) {
 		return {};
 	}
-	return For(opener, path);
+	auto context = FileOpener::TryGetClientContext(opener);
+	if (!context) {
+		return {};
+	}
+	return BuildLogBuffer(*context, path, true);
 }
 
 namespace {
@@ -168,9 +193,17 @@ string EventMessage(const OpenDalLogBuffer &buffer, const OdLogEvent &event) {
 	return Value::STRUCT(message).ToString();
 }
 
+struct WriteContext {
+	const OpenDalLogBuffer *buffer;
+	uint64_t profile_generation;
+};
+
 void WriteHttp(void *context, const OdHttpLogEntry *entry) {
 	try {
-		auto &buffer = *static_cast<OpenDalLogBuffer *>(context);
+		auto &buffer = *static_cast<WriteContext *>(context)->buffer;
+		if (!buffer.logger) {
+			return;
+		}
 		buffer.logger->WriteLog(HTTPLogType::NAME, HTTPLogType::LEVEL, HttpMessage(buffer, *entry));
 	} catch (...) {
 	}
@@ -178,30 +211,67 @@ void WriteHttp(void *context, const OdHttpLogEntry *entry) {
 
 void WriteEvent(void *context, const OdLogEvent *event) {
 	try {
-		auto &buffer = *static_cast<OpenDalLogBuffer *>(context);
+		auto &buffer = *static_cast<WriteContext *>(context)->buffer;
+		if (!buffer.logger) {
+			return;
+		}
 		buffer.logger->WriteLog(OpenDalLogType::NAME, OpenDalLogType::LEVEL, EventMessage(buffer, *event));
+	} catch (...) {
+	}
+}
+
+void WriteProfile(void *context, const OdProfileStats *stats) {
+	try {
+		auto &write_ctx = *static_cast<WriteContext *>(context);
+		auto &buffer = *write_ctx.buffer;
+		auto client = buffer.context.lock();
+		if (!client || write_ctx.profile_generation == 0) {
+			return;
+		}
+		RecordOpenDalProfileStats(*client, buffer.profile.get(), write_ctx.profile_generation, *stats);
 	} catch (...) {
 	}
 }
 
 } // namespace
 
-OpenDalLogGuard::OpenDalLogGuard(const OpenDalLogBuffer &buffer)
-    : buffer_(&buffer), previous_(od_log_scope_enter(buffer_->scope.get())), active_(true) {
+OpenDalLogGuard::OpenDalLogGuard(const OpenDalLogBuffer &buffer) : buffer_(&buffer) {
+	Enter();
 }
 
 OpenDalLogGuard::OpenDalLogGuard(optional_ptr<FileOpener> opener, const std::string &path)
-    : owned_(OpenDalLogBuffer::For(opener, path)), buffer_(&owned_),
-      previous_(od_log_scope_enter(buffer_->scope.get())), active_(true) {
+    : owned_(OpenDalLogBuffer::For(opener, path)), buffer_(&owned_) {
+	Enter();
 }
 
 OpenDalLogGuard::OpenDalLogGuard(ClientContext &context, const std::string &path)
-    : owned_(OpenDalLogBuffer::For(context, path)), buffer_(&owned_),
-      previous_(od_log_scope_enter(buffer_->scope.get())), active_(true) {
+    : owned_(OpenDalLogBuffer::For(context, path)), buffer_(&owned_) {
+	Enter();
 }
 
 OpenDalLogGuard::~OpenDalLogGuard() {
 	Leave();
+}
+
+void OpenDalLogGuard::Enter() {
+	OdLogScope *scope = buffer_->scope.get();
+	if (auto client = buffer_->context.lock()) {
+		if (QueryProfiler::Get(*client).IsEnabled()) {
+			auto state = buffer_->profile ? buffer_->profile : OpenDalProfileState::GetOrCreate(*client);
+			profile_generation_ = state->ActiveGeneration();
+		}
+	}
+	bool profile_now = profile_generation_ != 0;
+	if (scope) {
+		od_log_scope_set_profile(scope, profile_now ? 1 : 0, profile_generation_);
+	} else if (profile_now) {
+		OdStr redacted {HTTPLogType::REDACTED_VALUE, strlen(HTTPLogType::REDACTED_VALUE)};
+		owned_scope_.reset(od_log_scope_new(0, 0, 1, redacted));
+		scope = owned_scope_.get();
+	}
+	active_scope_ = scope;
+	previous_ = od_log_scope_enter(active_scope_);
+	active_ = true;
 }
 
 void OpenDalLogGuard::Leave() {
@@ -209,7 +279,10 @@ void OpenDalLogGuard::Leave() {
 		return;
 	}
 	active_ = false;
-	od_log_scope_leave(previous_, buffer_->scope.get(), const_cast<OpenDalLogBuffer *>(buffer_), WriteHttp, WriteEvent);
+	WriteContext write_ctx {buffer_, profile_generation_};
+	od_log_scope_leave(previous_, active_scope_, &write_ctx, WriteHttp, WriteEvent, WriteProfile);
+	owned_scope_.reset();
+	active_scope_ = nullptr;
 	previous_ = nullptr;
 }
 

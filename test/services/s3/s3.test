@@ -9,6 +9,8 @@ require opendal
 
 require parquet
 
+require json
+
 require-env OPENDAL_S3_ENDPOINT
 
 # Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
@@ -192,11 +194,46 @@ PRAGMA opendal_reset_metrics;
 statement ok
 CALL enable_logging(['HTTP', 'OpenDAL', 'QueryLog'], storage='memory');
 
+statement ok
+SET enable_profiling = 'json';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/s3_fault_multipart.json';
+
 statement error
 COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(15000))
 TO 's3://warehouse/svc/fault/multipart.csv';
 ----
 InternalFailure
+
+statement ok
+PRAGMA disable_profiling;
+
+statement ok
+RESET profiling_output;
+
+# Per-query profiler metrics capture the 4 errors, 3 retries and uploaded bytes on a failed multipart COPY.
+query IIIIIII
+WITH m AS (
+    SELECT
+        coalesce(sum(count) FILTER (metric = 'http_request_duration_seconds'), 0)::UBIGINT AS http_requests,
+        coalesce(sum(value) FILTER (metric IN ('http_status_errors_total', 'http_connection_errors_total')), 0)::UBIGINT AS http_errors,
+        coalesce(sum(sum) FILTER (metric = 'http_request_bytes'), 0)::UBIGINT AS http_bytes_sent,
+        coalesce(sum(sum) FILTER (metric = 'http_response_bytes'), 0)::UBIGINT AS http_bytes_received,
+        coalesce(sum(value) FILTER (metric = 'operation_retries_total'), 0)::UBIGINT AS retries
+    FROM opendal_metrics()
+)
+SELECT
+    j.opendal.http_requests = m.http_requests,
+    j.opendal.http_errors,
+    j.opendal.http_errors = m.http_errors,
+    j.opendal.http_bytes_sent = m.http_bytes_sent AND j.opendal.http_bytes_sent > 5000000,
+    j.opendal.http_bytes_received = m.http_bytes_received,
+    j.opendal.retries,
+    j.opendal.retries = m.retries
+FROM read_json('{TEST_DIR}/s3_fault_multipart.json') AS j, m;
+----
+true	4	true	true	true	3	true
 
 # Each retry writes an `OpenDAL` event with the `query_id` of the failing COPY.
 query IIIIII
@@ -240,10 +277,19 @@ SELECT count(*) FROM glob('s3://warehouse/svc/fault/*');
 statement ok
 PRAGMA opendal_reset_metrics;
 
+statement ok
+SET enable_profiling = 'query_tree';
+
+statement ok
+SET profiling_output = '{TEST_DIR}/s3_fault_single_tree.txt';
+
 statement error
 COPY (SELECT 1 AS id) TO 's3://warehouse/svc/fault/single.csv';
 ----
 ServiceUnavailable
+
+statement ok
+PRAGMA disable_profiling;
 
 query II
 FROM fault_requests();
@@ -254,3 +300,17 @@ query III
 FROM fault_statuses();
 ----
 PutObject	503	4
+
+query IIII
+WITH box AS (
+    SELECT regexp_extract(content, '(?s)(╭─ OpenDAL .*?╰─+╯)', 1) AS text
+    FROM read_text('{TEST_DIR}/s3_fault_single_tree.txt')
+)
+SELECT
+    regexp_extract(text, '│ HTTP Requests:\s+(\d+) │', 1)::UBIGINT,
+    regexp_extract(text, '│   PutObject:\s+(\d+) │', 1)::UBIGINT,
+    regexp_extract(text, '│ HTTP Errors:\s+(\d+) │', 1)::UBIGINT,
+    regexp_extract(text, '│ Retries:\s+(\d+) │', 1)::UBIGINT
+FROM box;
+----
+4	4	4	3
