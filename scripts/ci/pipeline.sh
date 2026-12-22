@@ -5,6 +5,17 @@ die() { echo "::error::$*"; exit 1; }
 out() { printf '%s\n' "$@" >> "$GITHUB_OUTPUT"; }
 latest_jobs() { gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --paginate "$@"; }
 
+cargo_package_version() {
+  awk '
+    /^\[package\][[:space:]]*$/ { in_pkg = 1; next }
+    /^\[/ { in_pkg = 0 }
+    in_pkg && /^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*(#.*)?$/ {
+      sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; found = 1; exit
+    }
+    END { if (!found) exit 1 }
+  '
+}
+
 retry() {
   local d; for d in 10 30 0; do "$@" && return 0; [ "$d" -gt 0 ] || return 1; sleep "$d"; done
 }
@@ -161,7 +172,12 @@ tier_backend_serve() {
 }
 
 resolve_release() {
-  local row rid status conclusion url prev
+  local version expected row rid status conclusion url prev
+  version=$(cargo_package_version < opendal/Cargo.toml) \
+    || die "Expected version = \"X.Y.Z\" in [package] of opendal/Cargo.toml."
+  expected="v$version"
+  [ "$TAG" = "$expected" ] \
+    || die "Tag $TAG does not match opendal/Cargo.toml version $version (expected $expected)."
   row=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --commit "$COMMIT" \
     --limit 1 --json databaseId,status,conclusion,url --jq '.[0] // empty | [(.databaseId | tostring), .status, (.conclusion // ""), .url] | join("|")')
   [ -n "$row" ] || die "No push run of MainDistributionPipeline.yml on main exists for commit $COMMIT."

@@ -100,34 +100,67 @@ extension itself. Land them normally, then cut a release.
 
 ---
 
+## The version PR
+
+The `Next version` workflow (`.github/workflows/NextVersion.yml`) keeps one open
+PR, `chore: start version X.Y.Z`, on branch `ci/next-version`. It runs when a
+non-prerelease GitHub release is published, on each push to `main`, and on
+manual dispatch.
+
+The workflow runs `scripts/ci/next_version.sh`, which compares `main` with the
+newest release tag `vX.Y.Z` on `main`. It reads the squash-commit subjects on
+`main` and the DuckDB release-line branch in `.gitmodules`.
+
+| Change since the last release | Before `1.0` | From `1.0` |
+| --- | --- | --- |
+| A PR title with `!` after the type, such as `feat!: ...` | minor | major |
+| A new DuckDB minor line, such as `v2.0` to `v2.1` | minor | major |
+| Any other change | patch | patch, or minor for `feat` |
+
+When the computed version is above `opendal/Cargo.toml` on `main`, the workflow
+opens or updates the PR with `peter-evans/create-pull-request`. The PR sets:
+
+- `version` in `opendal/Cargo.toml`, and the `duckdb-opendal` entry in `opendal/Cargo.lock` via `cargo update --workspace`;
+- the `X.Y.Z (unreleased)` row in the [compatibility matrix](README.md#compatibility) (after a release, the released row keeps its version and a new unreleased row starts);
+- the `vA.B.C...main` compare link in `CHANGELOG.md`.
+
+To release a higher version, raise `version` in `opendal/Cargo.toml` on the open
+version PR. Later runs keep the higher version and update the other files.
+
+The workflow uses `GITHUB_TOKEN`, so GitHub starts no CI on the PR. Close and
+reopen the PR so that `result` and `CodeQL` run before the merge. The repository
+setting **Allow GitHub Actions to create and approve pull requests** must be on.
+
+Preview the result locally with `bash scripts/ci/next_version.sh`, or pass
+`--write` to edit the files.
+
+---
+
 ## Releasing
 
 See the [`extension-release`](.agents/skills/extension-release/SKILL.md) skill
-for the full checklist. Summary:
+for the full checklist.
 
-1. **Pick the version** (semver; `0.x` may break).
-2. **Bump `version`** in `opendal/Cargo.toml` (the source of truth). Build so
-   `opendal/Cargo.lock` picks it up.
-3. **Update the [compatibility matrix](README.md#compatibility)** with the new row
-   (extension version, DuckDB, OpenDAL release/rev, services). Release notes are
-   generated from the merged pull requests — nothing to write by hand; curate the
-   draft the tag produces.
-4. **Commit and push `main`.** Record the commit SHA as the release commit.
-   Push it as the tip of `main`, then wait until its `main` `push` run succeeds.
-5. **Tag `vX.Y.Z`** at that commit and push the tag. This starts
-   [`create-release-draft`](#the-create-release-draft-job). Review and
-   **publish the draft**.
-6. **Update the community-extensions `description.yml`**
-   (`extensions/opendal/description.yml`): set `version` to `X.Y.Z` and `ref` to
-   the tagged release commit, so the registry builds that exact commit. Point
-   the `THIRD_PARTY_NOTICES.txt` link in `docs.extended_description` to tag
-   `vX.Y.Z`.
-7. **Open or update the community-extensions PR** with the tag (or, if already
-   listed, a follow-up PR bumping `version` + `ref`).
+1. Merge the open [version PR](#the-version-pr), if one exists. To release a
+   higher version, raise `version` in `opendal/Cargo.toml` on that PR first.
+2. Read `X.Y.Z` from `opendal/Cargo.toml` on `main`. Check the DuckDB, OpenDAL
+   and services cells of the top row in the
+   [compatibility matrix](README.md#compatibility).
+3. Wait until the `main` `push` run for that commit succeeds. Record its commit
+   SHA as the release commit.
+4. Tag `vX.Y.Z` at the release commit and push the tag. This starts
+   [`create-release-draft`](#the-create-release-draft-job). Curate the
+   generated notes and publish the draft. Publishing the release starts the
+   next version PR.
+5. Update `extensions/opendal/description.yml` in `duckdb/community-extensions`.
+   Set `version` to the `opendal/Cargo.toml` version at the tag (`X.Y.Z`) and
+   `ref` to the release commit. Point the `THIRD_PARTY_NOTICES.txt` link in
+   `docs.extended_description` to tag `vX.Y.Z`.
+6. Open or update the `community-extensions` PR.
 
-> **Invariant:** the git tag, the community-extensions `description.yml:ref`, and
-> the deployed community binary must all point to the same commit. Cut each
-> release from a single commit so they cannot drift.
+> **Invariant:** the git tag, `description.yml` `ref`, and the deployed
+> community binary must point to the same commit. Cut each release from one
+> commit so they do not drift.
 
 ---
 
@@ -160,8 +193,9 @@ Without these secrets, no tier backend runs, as on a [fork PR](CONTRIBUTING.md#s
 ## The `create-release-draft` job
 
 Defined in `.github/workflows/MainDistributionPipeline.yml`. It runs on tags
-except `nightly` (on push or manual dispatch) and runs no build. It finds the
-passing `main` `push` run for the tagged commit, downloads its
+except `nightly` (on push or manual dispatch) and runs no build. It verifies
+that the tag equals `v` plus the `opendal/Cargo.toml` version of the tagged
+commit, finds the passing `main` `push` run for that commit, downloads its
 `opendal-*-extension-*` and `THIRD_PARTY_NOTICES` artifacts unchanged, renames
 each binary to the [release asset name](README.md#compatibility), and creates a
 **draft** GitHub release with `THIRD_PARTY_NOTICES.txt` next to the binaries and
@@ -169,12 +203,14 @@ auto-generated notes compared against the previous published release.
 
 The job fails closed when:
 
+- the tag is not `v` plus the `opendal/Cargo.toml` version of the tagged commit;
 - no `main` `push` run exists for the commit (for example, the commit is not the tip of a push to `main`);
 - that run is still running or did not succeed;
 - any artifact expired (GitHub retains workflow artifacts for 90 days), a target is missing, or `THIRD_PARTY_NOTICES` is missing.
 
 To recover:
 
+- If the tag does not match `opendal/Cargo.toml`, merge the open version PR (or bump `opendal/Cargo.toml` on `main`) so `main` has the target version, wait for its `main` `push` run, and tag that commit.
 - If the `main` `push` run is still running or failed, wait for it or rerun it. Then rerun the failed tag job (`gh run rerun <run-id> --failed`).
 - If no `main` `push` run exists for the commit or artifacts expired, push a new commit as the tip of `main` and wait for its `main` `push` run to succeed. Move the tag with `git tag -f -a vX.Y.Z <new-sha> -m "vX.Y.Z"` and `git push --force origin vX.Y.Z`. Use `<new-sha>` as `description.yml:ref`.
 
