@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # shellcheck source=scripts/ci/pipeline.sh
-source "$(dirname "$0")/pipeline.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/pipeline.sh"
 
 VERSION_FILES=(opendal/Cargo.toml opendal/Cargo.lock README.md CHANGELOG.md)
 
@@ -14,11 +14,18 @@ version_gt() {
 }
 
 last_release_tag() {
-  local tag
-  tag=$(git tag --merged "$1" \
+  local tags ver tag_ver
+  tags=$(git tag --merged "$1" \
     | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' \
-    | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
-  [ -n "$tag" ] && printf 'v%s\n' "$tag" || true
+    | sort -t. -k1,1nr -k2,2nr -k3,3nr)
+  while IFS= read -r ver; do
+    [ -n "$ver" ] || continue
+    tag_ver=$(git show "v$ver:opendal/Cargo.toml" 2>/dev/null | cargo_package_version 2>/dev/null || true)
+    if [ "$tag_ver" = "$ver" ]; then
+      printf 'v%s\n' "$ver"
+      return 0
+    fi
+  done <<<"$tags"
 }
 
 duckdb_line() {
@@ -31,7 +38,22 @@ duckdb_line() {
 rule_version() {
   local base=$1 head=$2 base_line=$3 head_line=$4 major minor patch subjects reason
   IFS=. read -r major minor patch <<<"${base#v}"
-  subjects=$(git log --first-parent --format=%s "$base..$head")
+  subjects=$(git log --first-parent --format=%s "$base..$head" | awk '
+    function norm(x) { sub(/ \(#[0-9]+\)$/, "", x); return x }
+    { k = norm($0) }
+    rev[k] > 0 { rev[k]--; next }
+    k ~ /^Revert ".*"$/ {
+      s = k; sub(/^Revert "/, "", s); sub(/"$/, "", s)
+      rev[norm(s)]++
+      next
+    }
+    k ~ /^Reapply ".*"$/ {
+      s = k; sub(/^Reapply "/, "", s); sub(/"$/, "", s)
+      print s
+      next
+    }
+    { print }
+  ')
   if [ "$base_line" != "$head_line" ] || grep -qE '^[a-z]+(\([^)]+\))?!:' <<<"$subjects"; then
     reason="breaking change since $base"
     [ "$base_line" = "$head_line" ] || reason="new DuckDB minor line $base_line to $head_line"
@@ -49,8 +71,8 @@ readme_top_row() {
     state == 0 && /^\|[[:space:]]*Extension[[:space:]]*\|/ { state = 1; next }
     state == 1 { state = 2; next }
     state == 2 {
-      if (substr($0, 1, 1) != "|" || index(substr($0, 2), "|") == 0) exit 1
-      print; found = 1; exit
+      if (substr($0, 1, 1) == "|" && index(substr($0, 2), "|") > 0) { print; found = 1 }
+      state = 3
     }
     END { if (!found) exit 1 }
   '
@@ -75,36 +97,45 @@ set_cargo_toml() {
 
 set_readme() {
   local ver=$1 released=$2 base_row=$3 src=$4 dst=$5
-  local top_row cell unrel second_row=''
-  top_row=$(readme_top_row < "$src") || return 1
-  cell=${top_row#|}
-  cell=${cell%%|*}
-  cell=$(awk '{ gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print }' <<<"$cell")
-  unrel=''
-  if [[ $cell =~ ^([0-9]+\.[0-9]+\.[0-9]+)\ \(unreleased\)$ ]]; then
-    unrel=${BASH_REMATCH[1]}
-  fi
-  if [ "$cell" != "unreleased (\`main\`)" ] && ! { [ -n "$unrel" ] && version_gt "$unrel" "$released"; }; then
-    if [ -n "$unrel" ]; then second_row=$base_row; else second_row=$top_row; fi
-  fi
-  KEEP_REL="$second_row" awk -v ver="$ver" -v rel="$released" -v relabel="${unrel:+1}" '
+  BASE_ROW="$base_row" awk -v ver="$ver" -v rel="$released" '
+    function first_cell(row,    p2, c) {
+      p2 = index(substr(row, 2), "|")
+      if (substr(row, 1, 1) != "|" || p2 == 0) return ""
+      c = substr(row, 2, p2 - 1)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", c)
+      return c
+    }
     function set_cell(row, label, width,    p2) {
       p2 = index(substr(row, 2), "|")
       return sprintf("| %-*s %s", width, label, substr(row, p2 + 1))
     }
-    !done && state == 0 && /^\|[[:space:]]*Extension[[:space:]]*\|/ { state = 1; print; next }
-    state == 1 { state = 2; print; next }
-    state == 2 {
-      p2 = index(substr($0, 2), "|")
-      width = (p2 > 3) ? p2 - 3 : 0
-      print set_cell($0, ver " (unreleased)", width)
-      if (ENVIRON["KEEP_REL"] != "") {
-        print (relabel != "") ? set_cell(ENVIRON["KEEP_REL"], rel, width) : ENVIRON["KEEP_REL"]
+    { lines[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (lines[i] ~ /^\|[[:space:]]*Extension[[:space:]]*\|/) { hdr = i; break }
       }
-      done = 1; state = 3; next
+      first = hdr + 2
+      if (!hdr || first > NR || substr(lines[hdr + 1], 1, 1) != "|") exit 1
+      top = lines[first]
+      cell = first_cell(top)
+      if (cell == "") exit 1
+      has_rel = 0
+      for (i = first; i <= NR && substr(lines[i], 1, 1) == "|"; i++) {
+        if (first_cell(lines[i]) == rel) has_rel = 1
+      }
+      p2 = index(substr(top, 2), "|")
+      width = (p2 > 3) ? p2 - 3 : 0
+      is_unrel = (cell == "unreleased (`main`)" || cell ~ /^[0-9]+\.[0-9]+\.[0-9]+ \(unreleased\)$/)
+      for (i = 1; i <= NR; i++) {
+        if (i == first) {
+          print set_cell(top, ver " (unreleased)", width)
+          if (!has_rel) print set_cell(ENVIRON["BASE_ROW"], rel, width)
+          if (!is_unrel) print top
+        } else {
+          print lines[i]
+        }
+      }
     }
-    { print }
-    END { if (!done) exit 1 }
   ' "$src" > "$dst"
 }
 

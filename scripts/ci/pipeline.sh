@@ -9,8 +9,8 @@ cargo_package_version() {
   awk '
     /^\[package\][[:space:]]*$/ { in_pkg = 1; next }
     /^\[/ { in_pkg = 0 }
-    in_pkg && /^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*(#.*)?$/ {
-      sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; found = 1; exit
+    in_pkg && !found && /^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*(#.*)?$/ {
+      sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; found = 1
     }
     END { if (!found) exit 1 }
   '

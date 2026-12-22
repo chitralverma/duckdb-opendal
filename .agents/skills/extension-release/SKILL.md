@@ -44,13 +44,11 @@ version PR) is the version to release.
    git push origin vX.Y.Z
    ```
    This starts `create-release-draft` (see
-   [MAINTAINING.md](../../../MAINTAINING.md#the-create-release-draft-job)). The
-   job fails if the tag is not `v` plus the `opendal/Cargo.toml` version at
-   `<release-sha>`. It attaches the per-platform binaries and
-   `THIRD_PARTY_NOTICES.txt` with notes generated from merged pull requests.
-   Curate the draft and publish it. Publishing the release triggers the next
-   version PR, which keeps `X.Y.Z` on the released matrix row and starts the
-   next unreleased row.
+   [MAINTAINING.md](../../../MAINTAINING.md#the-create-release-draft-job)). It
+   attaches the per-platform binaries and `THIRD_PARTY_NOTICES.txt` with notes
+   generated from merged pull requests. Curate the draft and publish it. Then
+   merge the next [version PR](../../../MAINTAINING.md#the-version-pr) when it
+   opens.
 5. **Update `extensions/opendal/description.yml`** in the `community-extensions`
    checkout. Set `version` to `X.Y.Z` (from `opendal/Cargo.toml` at tag
    `vX.Y.Z`) and `ref` to `<release-sha>`. Point the `THIRD_PARTY_NOTICES.txt`
