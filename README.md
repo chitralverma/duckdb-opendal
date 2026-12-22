@@ -158,6 +158,8 @@ User guides live in [docs/](docs/README.md):
   `opendal_copy`, and friends.
 - [Coexistence](docs/coexistence.md) — schemes that DuckDB core and its core
   extensions also serve.
+- [Observability](docs/observability.md) — `opendal_metrics()`, per-query
+  profiler stats, and DuckDB `HTTP` and `OpenDAL` logs.
 
 ---
 

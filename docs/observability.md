@@ -344,15 +344,15 @@ contain a URL or a header.
 
 An `OpenDAL` event has these values:
 
-| Field            | Value                                                                                                                |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `event`          | `retry`                                                                                                              |
-| `path`           | The URL of the DuckDB call: the source of an `opendal_copy`, and `NULL` for a delete of several files in one request |
-| `scheme`         | The URL's scheme, as in `opendal_metrics()`                                                                          |
-| `operation`      | The operation that failed, as in `opendal_metrics()`, such as `read` or `stat`                                       |
-| `attempt`        | The number of the retry: `1` for the first retry                                                                     |
-| `retry_after_ms` | The wait in milliseconds before the next attempt                                                                     |
-| `error_kind`     | The kind of the error that caused the retry, such as `Unexpected` or `RateLimited`                                   |
+| Field            | Value                                                                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event`          | `retry`                                                                                                                                                     |
+| `path`           | The URL of the DuckDB call: the source of an `opendal_copy`, and `NULL` for a delete of several files in one request                                        |
+| `scheme`         | The scheme of the URL that the retried operation used, as in `opendal_metrics()`. It can differ from `path`, for example on a write retry of `opendal_copy` |
+| `operation`      | The operation that failed, as in `opendal_metrics()`, such as `read` or `stat`                                                                              |
+| `attempt`        | The number of the retry: `1` for the first retry                                                                                                            |
+| `retry_after_ms` | The wait in milliseconds before the next attempt                                                                                                            |
+| `error_kind`     | The kind of the error that caused the retry, such as `Unexpected` or `RateLimited`                                                                          |
 
 Each read and write of an open file uses the query that opened the file, as
 DuckDB's `FileSystem` log does. Work outside a statement, such as the binding of
