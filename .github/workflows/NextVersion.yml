@@ -3,7 +3,7 @@ on:
   release:
     types: [published]
   push:
-    branches: [main]
+    branches: [throwaway/verify-next-version-base]
   workflow_dispatch:
 
 concurrency:
@@ -22,8 +22,8 @@ jobs:
       contents: write
       pull-requests: write
     env:
-      BASE_BRANCH: main
-      BRANCH: ci/next-version
+      BASE_BRANCH: throwaway/verify-next-version-base
+      BRANCH: throwaway/verify-next-version-pr
     steps:
       - uses: actions/checkout@v7
         with:
