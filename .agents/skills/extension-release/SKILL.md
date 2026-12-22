@@ -1,6 +1,6 @@
 ---
 name: extension-release
-description: Cut a duckdb-opendal release. Merge the open version PR, verify the compatibility matrix, wait for the passing main push run, tag it (promotes main binaries to a draft release), then open the DuckDB community-extensions PR with the tag. Use when the user asks to release, cut a version, tag a release, publish the extension, or update the community registry ref.
+description: Cut a duckdb-opendal release. Confirm main has the release version, verify the compatibility matrix, wait for the passing main push run, tag it (promotes main binaries to a draft release), then open the DuckDB community-extensions PR with the tag. Use when the user asks to release, cut a version, tag a release, publish the extension, or update the community registry ref.
 ---
 
 # Release duckdb-opendal
@@ -25,15 +25,12 @@ version PR) is the version to release.
 
 ## Workflow (do not skip ahead)
 
-1. **Merge the open version PR**, if one exists (see
-   [The version PR](../../../MAINTAINING.md#the-version-pr)). To release a
-   higher version, raise `version` in `opendal/Cargo.toml` on that PR before
-   merging. Do not edit `pyproject.toml` (that is the tooling venv, not the
-   extension).
-2. **Read the release version** `X.Y.Z` from `opendal/Cargo.toml` on `main`.
-   Check the DuckDB, OpenDAL `rev`, and services cells of the top row in the
-   `README.md` compatibility matrix. Fix any stale cell on `main` before
-   tagging.
+1. **Confirm the release version on `main`.** Check that no
+   [version PR](../../../MAINTAINING.md#the-version-pr) is open (merge it first
+   if one exists) and read `X.Y.Z` from `opendal/Cargo.toml`.
+2. **Verify the compatibility matrix.** Check the DuckDB, OpenDAL `rev`, and
+   services cells of the top row in `README.md`. Fix any stale cell on `main`
+   before tagging.
 3. **Wait for the green `main` `push` run** at the release commit `<release-sha>`:
    ```sh
    gh run list --workflow MainDistributionPipeline.yml --event push --branch main --commit <release-sha>

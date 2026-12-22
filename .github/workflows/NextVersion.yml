@@ -73,5 +73,4 @@ jobs:
             Starts version `${{ steps.plan.outputs.version }}` after `${{ steps.plan.outputs.base_tag }}` (${{ steps.plan.outputs.reason }}).
 
             - Close and reopen this PR so that `result` and `CodeQL` run before the merge.
-            - To release a higher version, raise `version` in `opendal/Cargo.toml` on this PR. Later runs keep it.
-            - See [The version PR](${{ github.server_url }}/${{ github.repository }}/blob/main/MAINTAINING.md#the-version-pr).
+            - See [The version PR](${{ github.server_url }}/${{ github.repository }}/blob/main/MAINTAINING.md#the-version-pr) to raise or drop this version.

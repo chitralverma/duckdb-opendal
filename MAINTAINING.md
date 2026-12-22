@@ -124,8 +124,16 @@ opens or updates the PR with `peter-evans/create-pull-request`. The PR sets:
 - the `X.Y.Z (unreleased)` row in the [compatibility matrix](README.md#compatibility) (after a release, the released row keeps its version and a new unreleased row starts);
 - the `vA.B.C...main` compare link in `CHANGELOG.md`.
 
+Merge the version PR when it opens so that `main` always names the version that
+it will release. Do the same when a breaking change or DuckDB minor upgrade
+opens a new version PR.
+
 To release a higher version, raise `version` in `opendal/Cargo.toml` on the open
-version PR. Later runs keep the higher version and update the other files.
+version PR, then run `gh workflow run NextVersion.yml` (or update
+`opendal/Cargo.lock`, `README.md`, and the PR title by hand). Later runs keep
+the higher version. To drop a higher version on the open PR (for example after
+reverting a breaking change), close the PR. The next run opens a new PR from the
+rule.
 
 The workflow uses `GITHUB_TOKEN`, so GitHub starts no CI on the PR. Close and
 reopen the PR so that `result` and `CodeQL` run before the merge. The repository
@@ -141,17 +149,17 @@ Preview the result locally with `bash scripts/ci/next_version.sh`, or pass
 See the [`extension-release`](.agents/skills/extension-release/SKILL.md) skill
 for the full checklist.
 
-1. Merge the open [version PR](#the-version-pr), if one exists. To release a
-   higher version, raise `version` in `opendal/Cargo.toml` on that PR first.
-2. Read `X.Y.Z` from `opendal/Cargo.toml` on `main`. Check the DuckDB, OpenDAL
-   and services cells of the top row in the
+1. Confirm that no [version PR](#the-version-pr) is open (merge it first if one
+   exists) and that `version` in `opendal/Cargo.toml` on `main` is the version
+   `X.Y.Z` to release.
+2. Check the DuckDB, OpenDAL and services cells of the top row in the
    [compatibility matrix](README.md#compatibility).
 3. Wait until the `main` `push` run for that commit succeeds. Record its commit
    SHA as the release commit.
 4. Tag `vX.Y.Z` at the release commit and push the tag. This starts
    [`create-release-draft`](#the-create-release-draft-job). Curate the
-   generated notes and publish the draft. Publishing the release starts the
-   next version PR.
+   generated notes and publish the draft. Publishing the release opens the next
+   version PR.
 5. Update `extensions/opendal/description.yml` in `duckdb/community-extensions`.
    Set `version` to the `opendal/Cargo.toml` version at the tag (`X.Y.Z`) and
    `ref` to the release commit. Point the `THIRD_PARTY_NOTICES.txt` link in
@@ -210,7 +218,7 @@ The job fails closed when:
 
 To recover:
 
-- If the tag does not match `opendal/Cargo.toml`, merge the open version PR (or bump `opendal/Cargo.toml` on `main`) so `main` has the target version, wait for its `main` `push` run, and tag that commit.
+- If the tag does not match `opendal/Cargo.toml`, merge the version PR (or bump `opendal/Cargo.toml` on `main`) so `main` has the target version, wait for its `main` `push` run, then move the tag with `git tag -f -a vX.Y.Z <new-sha> -m "vX.Y.Z"` and `git push --force origin vX.Y.Z`.
 - If the `main` `push` run is still running or failed, wait for it or rerun it. Then rerun the failed tag job (`gh run rerun <run-id> --failed`).
 - If no `main` `push` run exists for the commit or artifacts expired, push a new commit as the tip of `main` and wait for its `main` `push` run to succeed. Move the tag with `git tag -f -a vX.Y.Z <new-sha> -m "vX.Y.Z"` and `git push --force origin vX.Y.Z`. Use `<new-sha>` as `description.yml:ref`.
 
