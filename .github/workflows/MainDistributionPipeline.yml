@@ -594,7 +594,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            scripts/ci
+            opendal
       - id: resolve
         name: Resolve main push run
         env:

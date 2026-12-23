@@ -1,0 +1,76 @@
+name: Next version
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version-pr:
+    name: Open or update the version PR
+    if: github.repository == 'chitralverma/duckdb-opendal' && (github.event_name != 'release' || !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BASE_BRANCH: main
+      BRANCH: ci/next-version
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+          fetch-depth: 0
+
+      - name: Plan next version
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --base "$BASE_BRANCH" --state open --json number,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))[0].number // empty')
+          pr_ref=
+          if [ -n "$pr" ]; then
+            git fetch --no-tags origin "refs/heads/$BRANCH"
+            pr_ref=$(git rev-parse FETCH_HEAD)
+          fi
+          echo "pr_ref=$pr_ref" >> "$GITHUB_OUTPUT"
+          PR_REF="$pr_ref" bash scripts/ci/next_version.sh
+
+      - if: steps.plan.outputs.version != ''
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Update version files
+        if: steps.plan.outputs.version != ''
+        env:
+          PR_REF: ${{ steps.plan.outputs.pr_ref }}
+        run: bash scripts/ci/next_version.sh --write
+
+      - name: Create or update the version PR
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          base: ${{ env.BASE_BRANCH }}
+          branch: ${{ env.BRANCH }}
+          delete-branch: true
+          add-paths: |
+            opendal/Cargo.toml
+            opendal/Cargo.lock
+            README.md
+            CHANGELOG.md
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          commit-message: "chore: start version ${{ steps.plan.outputs.version }}"
+          title: "chore: start version ${{ steps.plan.outputs.version }}"
+          body: |
+            Starts version `${{ steps.plan.outputs.version }}` after `${{ steps.plan.outputs.base_tag }}` (${{ steps.plan.outputs.reason }}).
+
+            - Close and reopen this PR so that `result` and `CodeQL` run before the merge.
+            - See [The version PR](${{ github.server_url }}/${{ github.repository }}/blob/main/MAINTAINING.md#the-version-pr) to raise or drop this version.
