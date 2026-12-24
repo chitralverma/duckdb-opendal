@@ -49,11 +49,11 @@ version PR) is the version to release.
    generated from merged pull requests. Curate the draft and publish it. Then
    merge the next [version PR](../../../MAINTAINING.md#the-version-pr) when it
    opens.
-5. **Update `extensions/opendal/description.yml`** in the `community-extensions`
-   checkout. Set `version` to `X.Y.Z` (from `opendal/Cargo.toml` at tag
-   `vX.Y.Z`) and `ref` to `<release-sha>`. Point the `THIRD_PARTY_NOTICES.txt`
-   link in `docs.extended_description` to
-   `https://github.com/chitralverma/duckdb-opendal/releases/download/vX.Y.Z/THIRD_PARTY_NOTICES.txt`.
+5. **Update the registry files** in the `community-extensions` checkout. Set
+   `version` to `X.Y.Z` (from `opendal/Cargo.toml` at tag `vX.Y.Z`) and `ref`
+   to `<release-sha>`, and follow
+   [MAINTAINING.md step 5](../../../MAINTAINING.md#releasing) for the text,
+   link and function-description sync rules.
 6. **Open or update the `community-extensions` PR** with the tag. Community CI
    requires maintainer approval for fork PRs.
 7. **Verify deployment** after merge (the CDN serves one binary per DuckDB

@@ -162,7 +162,15 @@ for the full checklist.
 5. Update `extensions/opendal/description.yml` in `duckdb/community-extensions`.
    Set `version` to the `opendal/Cargo.toml` version at the tag (`X.Y.Z`) and
    `ref` to the release commit. Point the `THIRD_PARTY_NOTICES.txt` link in
-   `docs.extended_description` to tag `vX.Y.Z`.
+   `docs.extended_description` to tag `vX.Y.Z`. Keep the rest of the text equal
+   to `README.md`: `description` is the first text paragraph after the badges as
+   plain text, `hello_world` is the code block after "Try it with no account:",
+   and `extended_description` copies the shared README sections (second text
+   paragraph, "Use your own storage", "Services", "Features" and
+   "Documentation") with full GitHub URLs pinned to tag `vX.Y.Z`
+   (`blob/vX.Y.Z/...`) for repository links. Update
+   `extensions/opendal/docs/function_descriptions.csv` if registered functions
+   changed. Keep the GitHub repository description equal to `extension.description`.
 6. Open or update the `community-extensions` PR.
 
 > **Invariant:** the git tag, `description.yml` `ref`, and the deployed
