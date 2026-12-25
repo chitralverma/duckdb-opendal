@@ -5,7 +5,7 @@ GitHub generates release notes from merged pull requests. Tagging `vX.Y.Z` runs
 build into a draft GitHub release. Read the notes on the
 [releases page](https://github.com/chitralverma/duckdb-opendal/releases).
 
-- **Unreleased changes:** [`v0.2.0...main`](https://github.com/chitralverma/duckdb-opendal/compare/v0.2.0...main).
+- **Unreleased changes:** [`v0.3.0...main`](https://github.com/chitralverma/duckdb-opendal/compare/v0.3.0...main).
 - **Which services and versions a build has:** `FROM opendal_schemes();` and
   `SELECT opendal_version();`.
 - **Compatibility per release:** the matrix in the [README](README.md#compatibility).
