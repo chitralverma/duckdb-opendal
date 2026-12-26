@@ -4,15 +4,18 @@
 [![DuckDB community extension](https://img.shields.io/badge/DuckDB-community_extension-FFF000?logo=duckdb&logoColor=black)](https://duckdb.org/community_extensions/extensions/opendal)
 [![Release](https://img.shields.io/github/v/release/chitralverma/duckdb-opendal)](https://github.com/chitralverma/duckdb-opendal/releases)
 
-Query and write S3, GCS, Azure, Cloudflare R2, SFTP and local files, and read
-over HTTP and HTTPS, in DuckDB with one extension built on
-[Apache OpenDAL](https://opendal.apache.org/). Use one set of scoped secrets,
-table functions, read caching, retries and metrics across supported services.
+Query and write 10+ local and remote storage services with DuckDB SQL through
+one [Apache OpenDAL](https://opendal.apache.org/) extension. Caching, tuning and
+observability are built in.
 
-The `opendal` extension registers one DuckDB filesystem that serves every
-supported storage service. Use `read_parquet`, `read_csv`, `read_json`,
-`COPY ... TO` and globs with plain SQL wherever the service supports them. To
-switch services, change the URL and the secret.
+Access [supported services](docs/services/README.md) with plain SQL alongside
+DuckDB's [core extensions](docs/coexistence.md), and add a scoped secret when
+needed. Use
+[observability](docs/observability.md) to inspect operations, requests, errors
+and retries in `opendal_metrics()`, the query profiler and DuckDB logs. Tune
+concurrency, chunk sizes, retries, timeouts, hedged requests and
+[caching](docs/caching.md) globally or per secret with the
+[configuration guide](docs/configuration.md).
 
 ## Quick start
 
@@ -99,13 +102,9 @@ ORDER BY seconds DESC;
 
 ## Services
 
-`opendal` connects to Amazon S3 and S3-compatible stores, Google Cloud Storage,
-Azure Blob Storage, Cloudflare R2, SFTP, read-only HTTP and HTTPS, and local
-files, among others. Run `FROM opendal_schemes();` to see the schemes in your
-build.
-
-See the [service guides](docs/services/README.md) for the full list of
-supported services, URL formats and working `CREATE SECRET` examples.
+See the [service guides](docs/services/README.md) for the supported services,
+URL formats and working `CREATE SECRET` examples. Run `FROM opendal_schemes();`
+to list the schemes compiled into your build.
 
 ## Features
 
