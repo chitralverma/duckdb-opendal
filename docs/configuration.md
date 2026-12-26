@@ -268,7 +268,9 @@ When `io_timeout` stops a call that sends data to a file, or the close of that
 file, the call fails without a retry, because the service may already hold part
 of the data. A timed-out copy within one service is retried. A part
 that a multipart write uploads in the background has its own `io_timeout`. When
-that limit stops the part, a retry sends it again.
+that limit stops the part, a retry sends it again. With `write.concurrent` set
+to `1`, each part uploads inside the write call, so a timeout can fail the write
+without a retry.
 
 A copy within one service can be one call for the whole object. For a large
 copy, raise `io_timeout`, or set `chunk_size` in

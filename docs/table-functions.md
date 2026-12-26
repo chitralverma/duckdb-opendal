@@ -189,11 +189,11 @@ DuckDB's `read_*` functions, `glob()`, `opendal_ls`, `opendal_du` and
 `opendal_copy` expand a path that contains `*`, `[` or `{`. The fixed part of
 the path ends at the last `/` before the first wildcard. The extension lists
 from there. Without `start_after`, `versions` or `deleted`, a pattern such as
-`year=*/month=11/*.parquet` lists only the directories that can match. On an
-object store, each of these directories costs one list request for each page of
-entries in it. On services that list recursively, such as `s3`, `gcs` and
-`azblob`, a `**` component lists everything below it in one listing. This costs
-fewer requests on a tree of many small directories.
+`year=*/month=11/*.parquet` lists only the directories that can match, one at
+a time. On an object store, each of these directories costs one list request for
+each page of entries in it. On services that list recursively, such as `s3`,
+`gcs` and `azblob`, a `**` component lists everything below it in one listing.
+On a tree of many small directories, this costs fewer requests and less time.
 
 | Pattern            | Matches                                                                                                         |
 | ------------------ | --------------------------------------------------------------------------------------------------------------- |
