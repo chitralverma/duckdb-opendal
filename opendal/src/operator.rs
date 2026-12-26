@@ -68,7 +68,8 @@ impl From<AppliedSection> for OperatorSection {
 /// Construction goes through `Operator::from_uri((uri, extra_opts))`: OpenDAL's
 /// per-service URI parsing maps the authority to the right config key (bucket /
 /// container / …); `keys`/`values` are extra OpenDAL config (typically a
-/// SCOPE-matched secret) that override URI-parsed values.
+/// SCOPE-matched secret). They override URI-parsed values, except the key that
+/// the authority sets (bucket, container or endpoint): OpenDAL inserts it last.
 /// `option_keys`/`option_values` configure the cross-service option sections.
 /// `secret_name` names the matched secret, or is null. The operator records its
 /// metrics in `metrics`, labelled with its scheme, authority and secret name.
