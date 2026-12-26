@@ -264,8 +264,9 @@ The timeouts must be positive. To turn them off, set `enabled` to `false`.
 and writes share the link. On a slow link, raise `io_timeout`, or set smaller
 `chunk_size` and `concurrent` values in `io_config`.
 
-When `io_timeout` stops a call that writes or closes a file, the call fails
-without a retry, because the service may already hold part of the data. A part
+When `io_timeout` stops a call that sends data to a file, or the close of that
+file, the call fails without a retry, because the service may already hold part
+of the data. A timed-out copy within one service is retried. A part
 that a multipart write uploads in the background has its own `io_timeout`. When
 that limit stops the part, a retry sends it again.
 
