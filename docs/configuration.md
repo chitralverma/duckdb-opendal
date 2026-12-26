@@ -265,10 +265,9 @@ and writes share the link. On a slow link, raise `io_timeout`, or set smaller
 `chunk_size` and `concurrent` values in `io_config`.
 
 When `io_timeout` stops a call that writes or closes a file, the call fails
-without a retry, because the service may already hold part of the data. This
-applies to a file that is uploaded in one request, and to the end of a multipart
-write. A part that a multipart write uploads in the background has its own
-`io_timeout`. When that limit stops the part, a retry sends it again.
+without a retry, because the service may already hold part of the data. A part
+that a multipart write uploads in the background has its own `io_timeout`. When
+that limit stops the part, a retry sends it again.
 
 A copy within one service can be one call for the whole object. For a large
 copy, raise `io_timeout`, or set `chunk_size` in
