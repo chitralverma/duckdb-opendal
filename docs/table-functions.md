@@ -157,7 +157,7 @@ The sections are in a fixed order, the same for every service. From the service
 outwards, each section wraps the sections before it. So `timeout`, which comes
 after `hedge`, covers a request and its
 [hedges](configuration.md#hedge_config). And `retry`, which comes after
-`timeout`, retries an attempt that timed out. The keys of `io` are
+`timeout`, gives each attempt its own deadline. The keys of `io` are
 outside this order. The `read.*` and `write.*` keys split each file read or
 write into requests, and each request then passes through all sections. The
 parts of one write share one retry count, as
