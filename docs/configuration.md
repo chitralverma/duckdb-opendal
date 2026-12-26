@@ -267,10 +267,11 @@ and writes share the link. On a slow link, raise `io_timeout`, or set smaller
 A write that reaches `io_timeout` can fail without a retry, because the service
 may already hold part of the data. This can happen at any `write.concurrent`
 value. A file smaller than one part uploads when the file closes, and a timeout
-of that upload always fails the write. On a slow link, raise `io_timeout`. A
-timed-out copy within one service is retried.
+of that upload always fails the write. On a slow link, raise `io_timeout`.
 
-A copy within one service can be one call for the whole object. For a large
+A timed-out copy that [runs on the server](table-functions.md#opendal_copy) is
+retried. Any other copy is a write. A copy that runs on the server can be one
+call for the whole object. For a large
 copy, raise `io_timeout`, or set `chunk_size` in
 [`opendal_copy`](table-functions.md#opendal_copy). A `COPY` that replaces a
 file on `minio` or `azblob` also makes such a copy, and it has no `chunk_size`
