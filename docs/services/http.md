@@ -85,4 +85,4 @@ plain HTTP.
 - Caching helps most here; see [caching](../caching.md).
 - The server cannot list, so `opendal_stat` of a path that ends with `/`
   returns a directory, also for a missing one. With an `if_*` option, the stat
-  of a missing path fails.
+  fails for a missing path and for the root.
