@@ -262,6 +262,10 @@ The timeouts must be positive. To turn them off, set `enabled` to `false`.
 and writes share the link. On a slow link, raise `io_timeout`, or set smaller
 `chunk_size` and `concurrent` values in `io_config`.
 
+When a write reaches `io_timeout`, it fails without a retry, because the service
+may already hold part of the data. In a multipart write, each part has its own
+`io_timeout`, and a retry sends a timed-out part again.
+
 A copy within one service can be one call for the whole object. For a large
 copy, raise `io_timeout`, or set `chunk_size` in
 [`opendal_copy`](table-functions.md#opendal_copy). A `COPY` that replaces a
