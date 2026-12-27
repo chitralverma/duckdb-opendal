@@ -171,8 +171,8 @@ starts.
 
 HTTP metrics show each request that the extension sends to the service, with
 retries, [hedges](configuration.md#hedge_config), cache fills and the parts of
-a multipart write. `fs`, `memory` and `sftp` send no HTTP requests, so they
-have no HTTP metrics.
+a multipart write. `fs`, `memory`, `sftp` and `hdfs` (`hdfs://`,
+`hdfs-native://`) send no HTTP requests, so they have no HTTP metrics.
 
 | Metric                           | Kind      | Measures                                                                 |
 | -------------------------------- | --------- | ------------------------------------------------------------------------ |
@@ -270,8 +270,8 @@ SET tracked_metrics = ['opendal.http_requests', 'opendal.http_bytes_received'];
 ### Profiling limits
 
 - A query with no HTTP requests and no retries omits the `OpenDAL` box and the
-  `opendal.*` metrics. This includes `fs`, `memory`, cache hits and queries
-  that do not touch an `opendal` URL.
+  `opendal.*` metrics. This includes `fs`, `memory`, `sftp` and `hdfs` queries
+  without retries, cache hits and queries that do not touch an `opendal` URL.
 - A query that fails before DuckDB builds a plan, for example when a file is
   missing during bind, writes no profile metrics even if the extension sent
   requests while binding.

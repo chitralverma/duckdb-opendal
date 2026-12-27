@@ -16,6 +16,8 @@ FROM opendal_schemes();
 | Azure Blob, Data Lake Gen2, Files | `azblob://`, `azdls://`, `azfile://`                                        | [azure](azure.md)     |
 | HTTP servers (read-only)          | `http://`, `https://`                                                       | [http](http.md)       |
 | SFTP servers                      | `sftp://`                                                                   | [sftp](sftp.md)       |
+| HDFS                              | `hdfs://`, `hdfs-native://`                                                 | [hdfs](hdfs.md)       |
+| WebHDFS                           | `webhdfs://`                                                                | [webhdfs](webhdfs.md) |
 
 ## How every service works
 
@@ -40,18 +42,20 @@ CREATE SECRET <name> (
 );
 ```
 
-| Scheme                                               | Authority    | Usually required in `config`                                        |
-| ---------------------------------------------------- | ------------ | ------------------------------------------------------------------- |
-| `fs://`                                              | *(empty)*    | `root`                                                              |
-| `memory://`                                          | *(empty)*    | —                                                                   |
-| `s3://`                                              | bucket       | credentials, `region`                                               |
-| `minio://`, `r2://`, and other S3-compatible schemes | bucket       | varies by service; see [s3-like](s3-like.md#s3-compatible-services) |
-| `gcs://`                                             | bucket       | credentials                                                         |
-| `azblob://`                                          | container    | `endpoint`, credentials                                             |
-| `azdls://`                                           | account host | `filesystem`, credential                                            |
-| `azfile://`                                          | account host | `share_name`, credential                                            |
-| `http://`, `https://`                                | host         | — (credentials only if required)                                    |
-| `sftp://`                                            | host         | `user`, `password` or `key`                                         |
+| Scheme                                               | Authority           | Usually required in `config`                                        |
+| ---------------------------------------------------- | ------------------- | ------------------------------------------------------------------- |
+| `fs://`                                              | *(empty)*           | `root`                                                              |
+| `memory://`                                          | *(empty)*           | —                                                                   |
+| `s3://`                                              | bucket              | credentials, `region`                                               |
+| `minio://`, `r2://`, and other S3-compatible schemes | bucket              | varies by service; see [s3-like](s3-like.md#s3-compatible-services) |
+| `gcs://`                                             | bucket              | credentials                                                         |
+| `azblob://`                                          | container           | `endpoint`, credentials                                             |
+| `azdls://`                                           | account host        | `filesystem`, credential                                            |
+| `azfile://`                                          | account host        | `share_name`, credential                                            |
+| `http://`, `https://`                                | host                | — (credentials only if required)                                    |
+| `sftp://`                                            | host                | `user`, `password` or `key`                                         |
+| `hdfs://`, `hdfs-native://`                          | NameNode or cluster | — (or `name_node`, `options`, Kerberos)                             |
+| `webhdfs://`                                         | NameNode HTTP host  | `user_name` or `delegation`, `atomic_write_dir`                     |
 
 Things that hold for all of them:
 
