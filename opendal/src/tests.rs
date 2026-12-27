@@ -1353,6 +1353,19 @@ fn hdfs_schemes_use_hdfs_native_backend() {
     }
 }
 
+#[cfg(feature = "services-hdfs-native")]
+#[test]
+fn hdfs_operator_reuses_shared_runtime() {
+    init();
+    let op = build_operator("hdfs://127.0.0.1:9000", &[], &[])
+        .unwrap_or_else(|(_, message)| panic!("{message}"));
+    // Dropping an owned Tokio Runtime inside block_on panics; reusing the
+    // shared runtime handle drops cleanly.
+    crate::runtime::block_on(async {
+        drop(unsafe { Box::from_raw(op) });
+    });
+}
+
 #[cfg(feature = "services-webhdfs")]
 #[test]
 fn webhdfs_builds_operator_from_uri_and_config() {

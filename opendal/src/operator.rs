@@ -111,13 +111,23 @@ pub unsafe extern "C" fn od_operator_new(
         };
 
         // Service config + cross-service options from parallel arrays.
-        let cfg = match collect_pairs(keys, values, len) {
+        let mut cfg = match collect_pairs(keys, values, len) {
             Ok(v) => v,
             Err(msg) => {
                 set_error(err, OdErrorCode::InvalidInput, msg);
                 return std::ptr::null_mut();
             }
         };
+        let (uri_scheme, authority) = split_operator_uri(uri_str);
+        // OpenDAL sends `startAfter` instead of Hadoop's `startafter`, failing
+        // LISTSTATUS_BATCH past page 1. Default to LISTSTATUS unless explicitly set.
+        if uri_scheme == "webhdfs"
+            && !cfg
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case("disable_list_batch"))
+        {
+            cfg.push(("disable_list_batch".to_string(), "true".to_string()));
+        }
         let options = match collect_pairs(option_keys, option_values, option_len) {
             Ok(v) => v,
             Err(msg) => {
@@ -153,7 +163,6 @@ pub unsafe extern "C" fn od_operator_new(
             return std::ptr::null_mut();
         }
         let scheme = parsed.scheme().to_owned();
-        let (uri_scheme, authority) = split_operator_uri(uri_str);
         let labels = Labels {
             scheme: uri_scheme.to_string(),
             authority: authority.to_string(),
@@ -161,6 +170,8 @@ pub unsafe extern "C" fn od_operator_new(
         };
 
         crate::init_registry();
+        // Enter the shared runtime so services that capture Handle::try_current() reuse it.
+        let _runtime = crate::runtime::runtime().enter();
         match Operator::from_uri(parsed) {
             Ok(op) => {
                 let applied = config.apply_layers(op, uri_scheme, || (*metrics).metrics(&labels));
