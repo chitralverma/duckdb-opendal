@@ -49,18 +49,176 @@ poll_job() {
   done
 }
 
+CODE_TREE_JQ='map(select((.type == "blob" and (.mode == "100644" or .mode == "100755") and (.path | endswith(".md"))) | not)) | sort_by(.path) | map([.mode, .type, .sha, .path])'
+
+tree_digest_git() {
+  local rev=$1 canonical
+  canonical=$(git ls-tree -r -z "$rev" | jq -Rsc '
+    split("\u0000")[:-1]
+    | map(capture("^(?<mode>[0-7]+) (?<type>[^ ]+) (?<sha>[0-9a-f]+)\t(?<path>.*)$"; "s"))
+    | '"$CODE_TREE_JQ") || return 1
+  printf '%s\n' "$canonical" | sha256sum | awk '{print $1}'
+}
+
+tree_digest_api() {
+  local canonical
+  canonical=$(jq -sc '
+    if length != 1 then error("invalid tree") else .[0] end
+    | if .truncated != false or (.tree | type) != "array" then error("invalid tree") else .tree end
+    | map(if (.mode | type) != "string" or (.type | type) != "string" or (.sha | type) != "string" or (.path | type) != "string" then error("invalid tree entry") else . end)
+    | map(select(.type != "tree"))
+    | '"$CODE_TREE_JQ") || return 1
+  printf '%s\n' "$canonical" | sha256sum | awk '{print $1}'
+}
+
+config_doc_sha() {
+  local rev=$1 line mode type sha
+  line=$(git ls-tree "$rev" -- docs/configuration.md) || return 1
+  [ -n "$line" ] || { printf 'none\n'; return 0; }
+  read -r mode type sha _ <<<"$line"
+  if [ "$type" = blob ] && { [ "$mode" = 100644 ] || [ "$mode" = 100755 ]; }; then
+    printf '%s\n' "$sha"
+  else
+    printf 'none\n'
+  fi
+}
+
+pr_matrix_scope() {
+  local changed
+  # HEAD is the merge commit, so HEAD^1 is the base branch.
+  changed=$(git diff --no-renames --name-only HEAD^1 HEAD) || return 1
+  if grep -qxE "$BUILD_INPUTS" <<<"$changed"; then printf 'all\n'; else printf 'core\n'; fi
+}
+
+plan_pr_skip() {
+  local cur_tree cur_cfg cur_matrix base_sha merge_head cur_head_tree
+  local proof_artifact='' proof_json='' runs_json candidates
+  local cand_id cand_num cand_head arts_json proof_cfg cand_tree_json cand_head_tree
+  local server_url=${GITHUB_SERVER_URL:-https://github.com} cand_url skip_mode reason
+
+  out "rust_inputs=${RUST_INPUTS:-}"
+  base_sha=$(git rev-parse --verify -q HEAD^1) || { echo "Full run: HEAD has no base parent."; return 0; }
+  merge_head=$(git rev-parse --verify -q HEAD^2 || true)
+  cur_tree=$(tree_digest_git HEAD) || { echo "Full run: could not hash HEAD tree."; return 0; }
+  cur_cfg=$(config_doc_sha HEAD) || { echo "Full run: could not inspect docs/configuration.md."; return 0; }
+  cur_matrix=$(pr_matrix_scope) || { echo "Full run: could not determine PR target scope."; return 0; }
+
+  if [[ "${PR_NUMBER:-}" =~ ^[0-9]+$ ]] && [[ "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]] \
+    && [ "$merge_head" = "$HEAD_SHA" ]; then
+    proof_artifact="pr-proof-v1-$PR_NUMBER-$cur_matrix-$cur_tree-$cur_cfg"
+    proof_json=$(jq -cn \
+      --argjson pr "$PR_NUMBER" --arg matrix "$cur_matrix" --arg tree "$cur_tree" \
+      --arg config_doc "$cur_cfg" --arg head_sha "$HEAD_SHA" --arg base_sha "$base_sha" \
+      '{version: 1, pr: $pr, matrix: $matrix, tree: $tree, config_doc: $config_doc, head_sha: $head_sha, base_sha: $base_sha}')
+    out "proof_artifact=$proof_artifact" "proof_json=$proof_json"
+  fi
+
+  if [ "${RUN_ATTEMPT:-1}" != 1 ]; then
+    echo "Full run: rerun attempt ${RUN_ATTEMPT}."
+    return 0
+  fi
+  if [ -z "$proof_artifact" ] || ! [[ "${HEAD_REPO_ID:-}" =~ ^[0-9]+$ ]] \
+    || [ -z "${HEAD_BRANCH:-}" ] || ! [[ "${RUN_ID:-}" =~ ^[0-9]+$ ]]; then
+    echo "Full run: incomplete pull request metadata or mismatched merge parent."
+    return 0
+  fi
+  cur_head_tree=$(tree_digest_git "$merge_head") || { echo "Full run: could not hash PR head tree."; return 0; }
+
+  if ! runs_json=$(gh api -X GET "repos/$GH_REPO/actions/workflows/MainDistributionPipeline.yml/runs" \
+    -f event=pull_request -f status=success -f branch="$HEAD_BRANCH" -F per_page=100); then
+    echo "Full run: could not list earlier Pipeline runs."
+    return 0
+  fi
+  if ! candidates=$(jq -rs \
+    --arg run_id "$RUN_ID" --arg head_repo_id "$HEAD_REPO_ID" --arg head_branch "$HEAD_BRANCH" '
+    if length != 1 or (.[0].workflow_runs | type) != "array" then error("missing workflow_runs") else .[0].workflow_runs end
+    | map(select(
+        (.id | type == "number")
+        and (.run_number | type == "number")
+        and (.id | tostring) != $run_id
+        and .status == "completed"
+        and .conclusion == "success"
+        and .event == "pull_request"
+        and .path == ".github/workflows/MainDistributionPipeline.yml"
+        and (.head_repository.id? | type == "number")
+        and (.head_repository.id | tostring) == $head_repo_id
+        and .head_branch == $head_branch
+        and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
+      ))
+    | .[]
+    | [(.id | tostring), (.run_number | tostring), .head_sha] | @tsv
+  ' <<<"$runs_json"); then
+    echo "Full run: could not parse earlier Pipeline runs."
+    return 0
+  fi
+
+  while IFS=$'\t' read -r cand_id cand_num cand_head; do
+    [ -n "$cand_id" ] || continue
+    if ! arts_json=$(gh api "repos/$GH_REPO/actions/runs/$cand_id/artifacts?per_page=100" --paginate); then
+      echo "Full run: could not list artifacts for Pipeline run $cand_id."
+      return 0
+    fi
+    if ! proof_cfg=$(jq -rs \
+      --arg pr "$PR_NUMBER" --arg tree "$cur_tree" --arg matrix "$cur_matrix" --arg cfg "$cur_cfg" '
+      if length == 0 or (all(.[]; (.artifacts | type) == "array") | not) then error("missing artifacts") else . end
+      | [.[].artifacts[]
+         | select((.expired | not) and (.name | type == "string"))
+         | .name
+         | select(test("^pr-proof-v1-[0-9]+-(all|core)-[0-9a-f]{64}-([0-9a-f]{40}|none)$"))
+         | capture("^pr-proof-v1-(?<pr>[0-9]+)-(?<matrix>all|core)-(?<tree>[0-9a-f]{64})-(?<config_doc>[0-9a-f]{40}|none)$")
+         | select(.pr == $pr and .tree == $tree and (.matrix == "all" or $matrix == "core"))
+         | .config_doc]
+      | if index($cfg) then $cfg elif length > 0 then .[0] else "" end
+    ' <<<"$arts_json"); then
+      echo "Full run: could not parse artifacts for Pipeline run $cand_id."
+      return 0
+    fi
+    [ -n "$proof_cfg" ] || continue
+
+    # Verify the runs API head_sha matches HEAD^2 outside Markdown so an earlier tampered workflow cannot forge a proof.
+    if [ "$cand_head" != "$HEAD_SHA" ]; then
+      if ! cand_tree_json=$(gh api "repos/$GH_REPO/git/trees/$cand_head?recursive=1"); then
+        echo "Full run: could not read tree for commit $cand_head of Pipeline run $cand_id."
+        return 0
+      fi
+      if ! cand_head_tree=$(tree_digest_api <<<"$cand_tree_json"); then
+        echo "Full run: could not hash tree for commit $cand_head of Pipeline run $cand_id."
+        return 0
+      fi
+      if [ "$cand_head_tree" != "$cur_head_tree" ]; then
+        echo "Ignoring Pipeline run #$cand_num ($cand_id): head commit $cand_head differs outside Markdown."
+        continue
+      fi
+    fi
+
+    cand_url="$server_url/$GH_REPO/actions/runs/$cand_id"
+    # opendal/src/config/tests.rs embeds docs/configuration.md, so edits to it still run checks and Rust tests.
+    if [ "$proof_cfg" = "$cur_cfg" ]; then
+      skip_mode=true
+      reason="Non-Markdown merge tree matches passing Pipeline run #$cand_num ($cand_url, head ${cand_head:0:7})."
+    else
+      skip_mode=targets
+      reason="Non-Markdown merge tree matches passing Pipeline run #$cand_num ($cand_url, head ${cand_head:0:7}); docs/configuration.md changed, so checks and Rust tests still run."
+    fi
+    echo "$reason"
+    out "skip=$skip_mode" "reason=$reason"
+    return 0
+  done <<<"$candidates"
+
+  echo "Full run: no passing full Pipeline run of PR #$PR_NUMBER matches merge tree ${cur_tree:0:12}."
+}
+
 plan() {
   # WASM: tokio's net feature (via reqwest/hyper) pulls in mio, which does not build for wasm32-unknown-emscripten.
   # MinGW: the Rtools toolchain lacks libgcc_eh.a, which rustc needs for the gnu target. MSVC builds Windows.
-  local sub_sha tags version all=true changed exclude='wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw' opt_in='osx_amd64;windows_arm64' build_matrix dist
+  local sub_sha tags version all=true scope exclude='wasm_mvp;wasm_eh;wasm_threads;windows_amd64_mingw' opt_in='osx_amd64;windows_arm64' build_matrix dist
   sub_sha=$(git rev-parse HEAD:duckdb)
   tags=$(capture_retry git ls-remote --tags https://github.com/duckdb/duckdb) || die "Could not list tags from duckdb/duckdb."
   version=$(duckdb_release_tag "$sub_sha" "$tags")
   [ -n "$version" ] || die "The duckdb submodule is at $sub_sha, which has no DuckDB release tag."
   if [ "$EVENT" = pull_request ]; then
-    # HEAD is the merge commit, so HEAD^1 is the base branch.
-    changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
-    grep -qxE "$BUILD_INPUTS" <<<"$changed" || all=false
+    scope=$(pr_matrix_scope)
+    [ "$scope" = all ] || all=false
   fi
   if [ "$all" != true ]; then
     exclude="$exclude;linux_arm64"
@@ -393,7 +551,7 @@ result_gate() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
-    plan|plan_tailnet|check_tier_backend|drop_tags|setup_msvc|rust_cache_key|rust_built_version|run_tiers|load_release_cli|tier_backend_cli|tier_backend_serve|resolve_release|resolve_nightly|verify_artifacts|flatten_artifacts|publish_nightly|result_summary|result_gate) "$1" ;;
+    plan|plan_pr_skip|plan_tailnet|check_tier_backend|drop_tags|setup_msvc|rust_cache_key|rust_built_version|run_tiers|load_release_cli|tier_backend_cli|tier_backend_serve|resolve_release|resolve_nightly|verify_artifacts|flatten_artifacts|publish_nightly|result_summary|result_gate) "$1" ;;
     *) die "Unknown command: ${1:-}." ;;
   esac
 fi
