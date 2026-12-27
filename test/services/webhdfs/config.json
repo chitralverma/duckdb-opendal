@@ -1,0 +1,18 @@
+{
+  "description": "opendal common suite over webhdfs:// (MiniDFS WebHDFS)",
+  "init_script": "test/services/webhdfs/secret.sql",
+  "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
+  "test_env": [
+    { "env_name": "OPENDAL_BASE", "env_value": "webhdfs://${OPENDAL_TIER_ADDRESS}/odfs" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "webhdfs" },
+    { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "webhdfs://${OPENDAL_TIER_ADDRESS}/external" },
+    { "env_name": "OPENDAL_WEBHDFS_AUTHORITY", "env_value": "${OPENDAL_TIER_ADDRESS}" },
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "webhdfs://${OPENDAL_TIER_ADDRESS}/external/ext_big.parquet" }
+  ],
+  "skip_tests": [
+    {
+      "reason": "WebHDFS op=OPEN sends no identity headers, so the data cache cancels its first probe read and falls back to stat before caching.",
+      "paths": ["test/sql/cache.test"]
+    }
+  ]
+}

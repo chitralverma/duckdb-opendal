@@ -1,7 +1,7 @@
 use super::*;
 
 fn resolved(url: &str) -> Resolved {
-    opendal::init_default_registry();
+    crate::init_registry();
     let url = CString::new(url).unwrap();
     match unsafe { resolve(url.as_ptr(), true) } {
         Ok(parts) => parts,

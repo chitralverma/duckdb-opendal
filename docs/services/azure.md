@@ -90,3 +90,6 @@ for the Data Lake or Files endpoints — `azdls` and `azfile` need a real accoun
   `azblob://`, `azdls://` or `azfile://`.
 - On a hierarchical-namespace account, prefer `azdls://` over `azblob://`: it
   exposes real directories, directory rename and recursive delete.
+- `azfile://` does not support atomic conditional create (`if_not_exists`).
+  Exclusive file creation checks existence before writing, so concurrent writers
+  to the same new path can race.

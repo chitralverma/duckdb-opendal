@@ -181,7 +181,7 @@ fn remote_services_get_the_documented_retry_and_timeout() {
 
 #[test]
 fn local_services_get_no_retry_or_timeout() {
-    opendal::init_default_registry();
+    crate::init_registry();
     for op in [
         memory(),
         Operator::from_uri("fs:///tmp").unwrap(),
@@ -747,7 +747,7 @@ fn a_skipped_cache_is_not_listed() {
 
 #[test]
 fn file_urls_get_the_local_io_defaults() {
-    opendal::init_default_registry();
+    crate::init_registry();
     let op = Operator::from_uri("file:///tmp").unwrap();
     let config = parse(&[]).unwrap();
     assert!(config

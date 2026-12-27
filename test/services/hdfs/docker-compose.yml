@@ -1,0 +1,23 @@
+# MiniDFS test cluster with KMS and dynamic-port proxy for the `hdfs://` and
+# `hdfs-native://` test tier. `Main.java` seeds the fixtures, so this tier has
+# no `init` service.
+
+services:
+  minidfs:
+    build: ./minidfs
+    # Rebuild on every `up` (cached) so changes to `minidfs/` are picked up.
+    pull_policy: build
+    ports:
+      - "127.0.0.1::9000"
+      - "127.0.0.1::9866"
+      - "127.0.0.1::9600"
+      - "127.0.0.1::9870"
+    volumes:
+      - ../fixtures:/fixtures:ro
+    environment:
+      MINIDFS_PROXY: "true"
+      MINIDFS_DATANODES: "1"
+      MINIDFS_MKDIR: "/odfs"
+      MINIDFS_SEED_DIR: "/fixtures"
+      MINIDFS_SEED_TARGET: "/external"
+    command: ["kms"]

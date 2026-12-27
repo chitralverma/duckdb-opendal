@@ -30,6 +30,7 @@ default = [
   "services-exoscale",
   "services-fs",
   "services-gcs",
+  "services-hdfs-native",
   "services-hetzner",
   "services-http",
   "services-ibm-cos",
@@ -47,6 +48,7 @@ default = [
   "services-spaces",
   "services-tigris",
   "services-wasabi",
+  "services-webhdfs",
 ]
 services-akamai = ["opendal/services-akamai"]
 services-azblob = ["opendal/services-azblob"]
@@ -55,6 +57,10 @@ services-azfile = ["opendal/services-azfile"]
 services-exoscale = ["opendal/services-exoscale"]
 services-fs = ["opendal/services-fs"]
 services-gcs = ["opendal/services-gcs"]
+services-hdfs-native = [
+  "opendal/services-hdfs-native",
+  "dep:opendal-service-hdfs-native",
+]
 services-hetzner = ["opendal/services-hetzner"]
 services-http = ["opendal/services-http"]
 services-ibm-cos = ["opendal/services-ibm-cos"]
@@ -72,6 +78,10 @@ services-sftp = ["opendal/services-sftp"]
 services-spaces = ["opendal/services-spaces"]
 services-tigris = ["opendal/services-tigris"]
 services-wasabi = ["opendal/services-wasabi"]
+services-webhdfs = [
+  "opendal/services-webhdfs",
+  "dep:opendal-service-webhdfs",
+]
 
 [dependencies.opendal]
 default-features = false
@@ -104,6 +114,12 @@ opendal-http-transport-reqwest = { git = "https://github.com/apache/opendal.git"
 opendal-layer-observe-metrics-common = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca" }
 # The cache backend, used directly so it does not register a `foyer` scheme.
 opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca" }
+# Enable the KMS client with the rustls crypto provider that `od_init` installs.
+opendal-service-hdfs-native = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca", features = [
+  "kms-rustls-no-provider",
+], optional = true }
+# Register `swebhdfs://` alongside OpenDAL's built-in `webhdfs://` scheme.
+opendal-service-webhdfs = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca", optional = true }
 percent-encoding = "2"
 rustls = { version = "0.23.48", default-features = false, features = [
   "aws_lc_rs",
