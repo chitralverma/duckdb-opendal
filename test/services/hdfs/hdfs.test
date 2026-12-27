@@ -62,10 +62,10 @@ SELECT metadata.content_length FROM opendal_stat('hdfs://{OPENDAL_HDFS_AUTHORITY
 ----
 0
 
-# Both `TYPE hdfs` and `TYPE "hdfs-native"` secrets accept `root`, `name_node`, `user`, and `options`.
+# Both `TYPE hdfs` and `TYPE 'hdfs-native'` secrets accept `root`, `name_node`, `user`, and `options`.
 statement ok
 CREATE SECRET hdfs_native_root (
-    TYPE "hdfs-native", SCOPE 'hdfs-native://{OPENDAL_HDFS_AUTHORITY}/ext_seed.parquet',
+    TYPE 'hdfs-native', SCOPE 'hdfs-native://{OPENDAL_HDFS_AUTHORITY}/ext_seed.parquet',
     config MAP{'root': '/external'}
 );
 

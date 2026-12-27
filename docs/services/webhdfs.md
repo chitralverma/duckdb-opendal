@@ -23,9 +23,11 @@ To set a custom endpoint path (such as a Knox or HttpFS gateway path), set
 port keeps the secret `endpoint` (including its scheme and path prefix), or you
 can leave the URL authority empty (`swebhdfs:///path/to/file` or
 `webhdfs:///path/to/file`, three slashes) and scope the secret to
-`'swebhdfs:///'` or `'webhdfs:///'`. A mismatched URL authority fails with an
-error. `swebhdfs://` rejects non-HTTPS endpoints and requires either a URL
-authority or an `https://` `endpoint`.
+`'swebhdfs:///'` or `'webhdfs:///'`. Omitting a port uses the standard HTTP or
+HTTPS port (`80` or `443`), so include the port in the URL when `endpoint` uses
+a non-default port such as `9870` or `9871`. A mismatched URL authority fails
+with an error. `swebhdfs://` rejects non-HTTPS endpoints and requires either a
+URL authority or an `https://` `endpoint`.
 
 ## Secret
 
@@ -119,9 +121,9 @@ clients need only one host port.
   `USE_TMP_FILE false` to `COPY ... TO` when overwriting an existing file.
 - **Directory listing mode.** By default WebHDFS sets `disable_list_batch` to
   `'true'` and lists directories with `LISTSTATUS`, because `LISTSTATUS_BATCH`
-  fails past the first page on Hadoop WebHDFS. Set
-  `'disable_list_batch': 'false'` in `config` only if your server requires
-  batched listing and directories fit in one batch.
+  fails past the first page on Hadoop 3.5.0 WebHDFS. Set
+  `'disable_list_batch': 'false'` in `config` only if your server supports
+  batched listing or directories fit in one batch.
 - **Unsupported operations and options.** WebHDFS does not support server-side
   `rename`, `copy`, recursive listing, or atomic conditional create
   (`if_not_exists`). Exclusive file creation (`COPY ... TO` a new path) checks

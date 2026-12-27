@@ -51,8 +51,8 @@ SELECT * FROM read_parquet('hdfs://namenode.example.com:8020/events/2026.parquet
 ```
 
 Each scheme matches only secrets of its own type: `TYPE hdfs` serves `hdfs://`
-URLs, and `TYPE "hdfs-native"` serves `hdfs-native://` URLs. `TYPE "hdfs-native"`
-accepts the same `config` keys and needs double quotes because of the hyphen.
+URLs, and `TYPE 'hdfs-native'` serves `hdfs-native://` URLs. `TYPE 'hdfs-native'`
+accepts the same `config` keys and needs single quotes because of the hyphen.
 
 For all `config` keys, see the OpenDAL
 [`hdfs-native` configuration reference](https://opendal.apache.org/services/hdfs-native/#configuration-reference).
@@ -163,9 +163,11 @@ for the Hadoop properties the client uses.
 - **Wire encryption.** Set `hadoop.rpc.protection` and
   `dfs.data.transfer.protection` in `options` or in the Hadoop XML files.
 - **Local path restrictions.** When `enable_external_access = false`,
-  `config_dir`, `kerberos_keytab`, and `kerberos_cache` must stay inside
-  `allowed_directories` or `allowed_paths`. `MEMORY:` caches are still allowed
-  for `kerberos_cache`.
+  `config_dir`, `kerberos_keytab`, and `kerberos_cache` in a secret must stay
+  inside `allowed_directories` or `allowed_paths` (`MEMORY:` is still allowed
+  for `kerberos_cache`). This check covers secret keys only; process environment
+  variables such as `HADOOP_CONF_DIR` and the default credential cache stay
+  ambient host state.
 
 ## Emulator
 

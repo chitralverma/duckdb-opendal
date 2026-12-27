@@ -445,8 +445,8 @@ fn prepare_webhdfs_uri(
     if uri_scheme != "webhdfs" && uri_scheme != "swebhdfs" {
         return Ok(None);
     }
-    // OpenDAL sends `startAfter` on LISTSTATUS_BATCH, which fails past page 1 on Hadoop
-    // WebHDFS. Default to LISTSTATUS unless explicitly set.
+    // OpenDAL sends `startAfter` on LISTSTATUS_BATCH, which fails past page 1 on Hadoop 3.5.0
+    // WebHDFS (HDFS-18049). Default to LISTSTATUS unless explicitly set.
     if !cfg
         .iter()
         .any(|(key, _)| key.eq_ignore_ascii_case("disable_list_batch"))
