@@ -162,6 +162,10 @@ for the Hadoop properties the client uses.
   authenticate with SPNEGO.
 - **Wire encryption.** Set `hadoop.rpc.protection` and
   `dfs.data.transfer.protection` in `options` or in the Hadoop XML files.
+- **Local path restrictions.** When `enable_external_access = false`,
+  `config_dir`, `kerberos_keytab`, and `kerberos_cache` must stay inside
+  `allowed_directories` or `allowed_paths`. `MEMORY:` caches are still allowed
+  for `kerberos_cache`.
 
 ## Emulator
 
@@ -201,7 +205,9 @@ connect directly.
   (`dfs.client.failover.max.attempts`), so a wrong or unreachable NameNode
   address takes about two minutes to fail with an operation timeout. Set a lower
   `dfs.client.failover.max.attempts` in `options` (for example `"1"`) to fail
-  faster on single-NameNode clusters.
+  faster on single-NameNode clusters. When an unreachable NameNode drops packets
+  instead of refusing connections, also lower `timeout_config`
+  `operation_timeout` or `retry_config` `max_times`.
 - **No HTTP metrics.** HDFS uses the NameNode RPC and DataNode transfer
   protocols, not HTTP. `opendal_metrics()` reports operation metrics only,
   `HTTP` logs stay empty, and
@@ -213,4 +219,4 @@ connect directly.
   [data cache](../caching.md) (`cache_config`) instead.
 - **HTTP-only access.** When DuckDB cannot reach NameNode RPC or DataNode
   data-transfer ports, but can reach WebHDFS HTTP or HTTPS endpoints (or a
-  gateway such as Knox or HttpFS), use [`webhdfs://`](webhdfs.md).
+  gateway such as Knox or HttpFS), use [`webhdfs://` or `swebhdfs://`](webhdfs.md).

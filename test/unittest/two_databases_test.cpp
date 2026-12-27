@@ -4,6 +4,8 @@
 #include "duckdb.hpp"
 #include "duckdb/common/file_open_flags.hpp"
 #include "duckdb/main/client_context_file_opener.hpp"
+#include "duckdb/main/secret/secret.hpp"
+#include "duckdb/main/secret/secret_manager.hpp"
 #include "opendal_logging.hpp"
 #include "test_helpers.hpp"
 
@@ -189,6 +191,99 @@ TEST_CASE("Exclusive create rejects existing files when write_with_if_not_exists
 		handle->Close();
 		REQUIRE(create_calls.load() == 1);
 	});
+}
+
+static void AddConfigSecret(ClientContext &context, const string &name, const string &type, const string &scope,
+                            const vector<pair<string, string>> &config) {
+	CreateSecretInput input;
+	input.type = Identifier(type);
+	input.provider = "config";
+	input.name = Identifier(name);
+	input.scope = {scope};
+	input.persist_type = SecretPersistType::TEMPORARY;
+	input.on_conflict = OnCreateConflict::REPLACE_ON_CONFLICT;
+	vector<Value> keys, values;
+	for (const auto &entry : config) {
+		keys.emplace_back(entry.first);
+		values.emplace_back(entry.second);
+	}
+	input.options["config"] =
+	    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(keys), std::move(values));
+	context.RunFunctionInTransaction([&]() { SecretManager::Get(context).CreateSecret(context, input); });
+}
+
+TEST_CASE("HDFS local-path secret keys respect allowed_directories when external access is disabled", "[opendal]") {
+	OpenDalDatabase db;
+	auto &context = *db.GetConnection().context;
+	auto local_fs = FileSystem::CreateLocal();
+	auto base = local_fs->CanonicalizePath(TestDirectoryPath() + "/hdfs_acl_test");
+	auto allowed = base + "/allowed";
+	auto denied = base + "/denied";
+	local_fs->CreateDirectoriesRecursive(allowed);
+	local_fs->CreateDirectoriesRecursive(denied);
+	struct DirCleanup {
+		FileSystem &fs;
+		string path;
+		~DirCleanup() {
+			fs.RemoveDirectory(path);
+		}
+	} cleanup {*local_fs, base};
+
+	context.db->config.AddAllowedDirectory(allowed);
+	db.Run("SET allow_persistent_secrets = false");
+	db.Run("SET enable_external_access = false");
+
+	AddConfigSecret(context, "hdfs_bad_conf", "hdfs", "hdfs://127.0.0.1:9000/bad_conf",
+	                {{"CONFIG_DIR", allowed + "/../denied"}});
+	auto res = db.GetConnection().Query("FROM opendal_stat('hdfs://127.0.0.1:9000/bad_conf/a')");
+	REQUIRE(res->HasError());
+	REQUIRE(res->GetError().find("is not an allowed directory") != string::npos);
+
+	AddConfigSecret(context, "hdfs_ok_conf", "hdfs", "hdfs://127.0.0.1:9000/ok_conf", {{"config_dir", allowed}});
+	REQUIRE(db.Count("SELECT 1 FROM opendal_info('hdfs://127.0.0.1:9000/ok_conf/a') WHERE usable") == 1);
+
+	const string krb_opts = R"({"hadoop.security.authentication":"kerberos"})";
+	AddConfigSecret(context, "hdfs_bad_kt", "hdfs-native", "hdfs-native://127.0.0.1:9000/bad_kt",
+	                {{"config_dir", allowed},
+	                 {"options", krb_opts},
+	                 {"kerberos_principal", "alice@EXAMPLE.COM"},
+	                 {"kerberos_keytab", "FILE:" + denied + "/alice.keytab"}});
+	res = db.GetConnection().Query("FROM opendal_stat('hdfs-native://127.0.0.1:9000/bad_kt/a')");
+	REQUIRE(res->HasError());
+	REQUIRE(res->GetError().find("is not an allowed file") != string::npos);
+
+	AddConfigSecret(context, "hdfs_bad_cc", "hdfs", "hdfs://127.0.0.1:9000/bad_cc",
+	                {{"config_dir", allowed},
+	                 {"options", krb_opts},
+	                 {"kerberos_principal", "alice@EXAMPLE.COM"},
+	                 {"kerberos_cache", "KEYRING:persistent:1000"}});
+	res = db.GetConnection().Query("FROM opendal_stat('hdfs://127.0.0.1:9000/bad_cc/a')");
+	REQUIRE(res->HasError());
+	REQUIRE(res->GetError().find("is not allowed when external access is disabled") != string::npos);
+
+	AddConfigSecret(context, "hdfs_bad_dir_cc", "hdfs", "hdfs://127.0.0.1:9000/bad_dir_cc",
+	                {{"config_dir", allowed},
+	                 {"options", krb_opts},
+	                 {"kerberos_principal", "alice@EXAMPLE.COM"},
+	                 {"kerberos_cache", "DIR:" + denied}});
+	res = db.GetConnection().Query("FROM opendal_stat('hdfs://127.0.0.1:9000/bad_dir_cc/a')");
+	REQUIRE(res->HasError());
+	REQUIRE(res->GetError().find("is not an allowed directory") != string::npos);
+
+	AddConfigSecret(context, "hdfs_ok_mem", "hdfs", "hdfs://127.0.0.1:9000/ok_mem",
+	                {{"config_dir", allowed},
+	                 {"options", krb_opts},
+	                 {"kerberos_principal", "alice@EXAMPLE.COM"},
+	                 {"kerberos_keytab", "FILE:" + allowed + "/alice.keytab"},
+	                 {"kerberos_cache", "MEMORY:test"}});
+	REQUIRE(db.Count("SELECT 1 FROM opendal_info('hdfs://127.0.0.1:9000/ok_mem/a') WHERE usable") == 1);
+
+	AddConfigSecret(context, "hdfs_ok_dir_cc", "hdfs", "hdfs://127.0.0.1:9000/ok_dir_cc",
+	                {{"config_dir", allowed},
+	                 {"options", krb_opts},
+	                 {"kerberos_principal", "alice@EXAMPLE.COM"},
+	                 {"kerberos_cache", "DIR::" + allowed + "/tkt"}});
+	REQUIRE(db.Count("SELECT 1 FROM opendal_info('hdfs://127.0.0.1:9000/ok_dir_cc/a') WHERE usable") == 1);
 }
 
 } // namespace duckdb

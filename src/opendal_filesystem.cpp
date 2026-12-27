@@ -3,10 +3,12 @@
 #include "opendal_sections.hpp"
 
 #include "duckdb/common/exception.hpp"
+#include "duckdb/common/string_util.hpp"
 #include "duckdb/common/types/timestamp.hpp"
 #include "duckdb/logging/file_system_logger.hpp"
 #include "duckdb/logging/logger.hpp"
 #include "duckdb/main/database.hpp"
+#include "duckdb/main/settings.hpp"
 #include "duckdb/storage/buffer_manager.hpp"
 #include "duckdb/main/secret/secret.hpp"
 #include "duckdb/main/secret/secret_manager.hpp"
@@ -360,6 +362,88 @@ std::string OpenDalFileSystem::MatchedSecretName(optional_ptr<ClientContext> con
 	return ApplySecret(context, db, scheme, CanonicalSchemeUrl(url, scheme), config, options);
 }
 
+static std::string ResolveLocalPath(FileSystem &fs, const std::string &raw) {
+	auto path = fs.ExpandPath(raw);
+	if (!fs.IsPathAbsolute(path)) {
+		path = fs.JoinPath(FileSystem::GetWorkingDirectory(), path);
+	}
+	return fs.CanonicalizePath(path);
+}
+
+static void RequireAllowedLocalPath(DatabaseInstance &db, const char *option, const std::string &raw, FileType type,
+                                    std::string &resolved_out) {
+	if (raw.empty()) {
+		throw PermissionException("opendal: hdfs %s is empty and not allowed when external access is disabled", option);
+	}
+	auto path = ResolveLocalPath(db.GetFileSystem(), raw);
+	if (!db.config.CanAccessFile(path, type)) {
+		throw PermissionException("opendal: hdfs %s '%s' is not an allowed %s", option, path,
+		                          type == FileType::FILE_TYPE_DIR ? "directory" : "file");
+	}
+	resolved_out = std::move(path);
+}
+
+static bool SplitKerberosPrefix(const std::string &value, std::string &prefix, std::string &rest) {
+	auto colon = value.find(':');
+	if (colon == std::string::npos || colon <= 1 || value.find_first_of("/\\") < colon) {
+		return false;
+	}
+	prefix = value.substr(0, colon);
+	rest = value.substr(colon + 1);
+	return true;
+}
+
+static void ValidateHdfsLocalPaths(DatabaseInstance &db, std::map<std::string, std::string> &config) {
+	for (auto &entry : config) {
+		auto key = StringUtil::Lower(entry.first);
+		if (key == "config_dir") {
+			if (entry.second.empty()) {
+				continue;
+			}
+			RequireAllowedLocalPath(db, "config_dir", entry.second, FileType::FILE_TYPE_DIR, entry.second);
+		} else if (key == "kerberos_keytab") {
+			std::string prefix, rest, resolved;
+			if (SplitKerberosPrefix(entry.second, prefix, rest)) {
+				if (prefix != "FILE" && prefix != "WRFILE" && prefix != "SRVTAB") {
+					throw PermissionException(
+					    "opendal: hdfs kerberos_keytab type '%s' is not allowed when external access is disabled",
+					    prefix);
+				}
+				RequireAllowedLocalPath(db, "kerberos_keytab", rest, FileType::FILE_TYPE_REGULAR, resolved);
+				entry.second = prefix + ":" + resolved;
+			} else {
+				RequireAllowedLocalPath(db, "kerberos_keytab", entry.second, FileType::FILE_TYPE_REGULAR, entry.second);
+			}
+		} else if (key == "kerberos_cache") {
+			std::string prefix, rest, resolved;
+			if (SplitKerberosPrefix(entry.second, prefix, rest)) {
+				if (prefix == "MEMORY") {
+					continue;
+				}
+				if (prefix == "FILE") {
+					RequireAllowedLocalPath(db, "kerberos_cache", rest, FileType::FILE_TYPE_REGULAR, resolved);
+					entry.second = "FILE:" + resolved;
+				} else if (prefix == "DIR") {
+					if (!rest.empty() && rest[0] == ':') {
+						RequireAllowedLocalPath(db, "kerberos_cache", rest.substr(1), FileType::FILE_TYPE_REGULAR,
+						                        resolved);
+						entry.second = "DIR::" + resolved;
+					} else {
+						RequireAllowedLocalPath(db, "kerberos_cache", rest, FileType::FILE_TYPE_DIR, resolved);
+						entry.second = "DIR:" + resolved;
+					}
+				} else {
+					throw PermissionException(
+					    "opendal: hdfs kerberos_cache type '%s' is not allowed when external access is disabled",
+					    prefix);
+				}
+			} else {
+				RequireAllowedLocalPath(db, "kerberos_cache", entry.second, FileType::FILE_TYPE_REGULAR, entry.second);
+			}
+		}
+	}
+}
+
 OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const std::string &authority,
                                              const std::string &url, optional_ptr<ClientContext> context,
                                              optional_ptr<DatabaseInstance> db) {
@@ -380,16 +464,15 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 	// chain (env -> shared profile -> IMDS) via DefaultCredentialProvider.
 	// Injecting a partial subset here would only shadow that richer resolution.
 	std::string secret_name = ApplySecret(context, db, scheme, CanonicalSchemeUrl(url, scheme), config, options);
+	if (db && (scheme == "hdfs" || scheme == "hdfs-native") &&
+	    !Settings::Get<EnableExternalAccessSetting>(db->config)) {
+		ValidateHdfsLocalPaths(*db, config);
+	}
 	// The disk cache writes under disk_path: resolve it like a local DuckDB path,
 	// and require a directory DuckDB may access.
 	auto disk_path = options.find("cache.disk_path");
 	if (db && disk_path != options.end() && !disk_path->second.empty()) {
-		auto &fs = db->GetFileSystem();
-		auto path = fs.ExpandPath(disk_path->second);
-		if (!fs.IsPathAbsolute(path)) {
-			path = fs.JoinPath(FileSystem::GetWorkingDirectory(), path);
-		}
-		path = fs.CanonicalizePath(path);
+		auto path = ResolveLocalPath(db->GetFileSystem(), disk_path->second);
 		if (!db->config.CanAccessFile(path, FileType::FILE_TYPE_DIR)) {
 			throw PermissionException("opendal: cache.disk_path '%s' is not an allowed directory", path);
 		}
