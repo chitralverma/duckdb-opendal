@@ -177,7 +177,10 @@ pub(crate) enum Named {
 }
 
 fn from_opendal(error: opendal::Error) -> (OdErrorCode, String) {
-    (opendal_error_code(&error), error.to_string())
+    (
+        opendal_error_code(&error),
+        crate::error::format_opendal_error(&error),
+    )
 }
 
 pub(crate) fn named(
@@ -901,7 +904,10 @@ fn check_copy_options(
 fn abort_writer(writer: &mut opendal::Writer, primary: opendal::Error) -> opendal::Error {
     match block_on(writer.abort()) {
         Ok(()) => primary,
-        Err(abort) => primary.with_context("abort_error", abort.to_string()),
+        Err(abort) if abort.kind() == opendal::ErrorKind::Unsupported => primary,
+        Err(abort) => {
+            primary.with_context("abort_error", crate::error::format_opendal_error(&abort))
+        }
     }
 }
 

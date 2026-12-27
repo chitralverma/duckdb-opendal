@@ -12,7 +12,9 @@ use std::future::IntoFuture;
 use opendal::Writer;
 
 use crate::capability::require;
-use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
+use crate::error::{
+    format_opendal_error, set_error, set_ok, set_opendal_error, OdError, OdErrorCode,
+};
 use crate::ffi::{cstr, ffi_guard, free_handle};
 use crate::operator::OdOperator;
 use crate::runtime::block_on;
@@ -54,14 +56,18 @@ fn finish_abort_after_failure(
     primary: &opendal::Error,
     abort_result: opendal::Result<()>,
 ) -> (WriterState, String) {
+    let primary_message = format_opendal_error(primary);
     match abort_result {
-        Ok(()) => (WriterState::Aborted, primary.to_string()),
+        Ok(()) => (WriterState::Aborted, primary_message),
         Err(abort_error) if abort_error.kind() == opendal::ErrorKind::Unsupported => {
-            (WriterState::Failed, primary.to_string())
+            (WriterState::Failed, primary_message)
         }
         Err(abort_error) => (
             WriterState::Failed,
-            format!("{primary}; abort after failure also failed: {abort_error}"),
+            format!(
+                "{primary_message}; abort after failure also failed: {}",
+                format_opendal_error(&abort_error)
+            ),
         ),
     }
 }
