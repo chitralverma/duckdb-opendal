@@ -1385,3 +1385,23 @@ fn webhdfs_builds_operator_from_uri_and_config() {
         assert_eq!(backend, "webhdfs");
     }
 }
+
+#[cfg(feature = "services-webhdfs")]
+#[test]
+fn webhdfs_rejects_authority_with_endpoint() {
+    init();
+    let result = build_operator(
+        "webhdfs://namenode.example.com:9871",
+        &[("endpoint", "https://namenode.example.com:9871")],
+        &[],
+    );
+    let (code, message) = match result {
+        Ok(op) => {
+            unsafe { od_operator_free(op) };
+            panic!("expected InvalidInput when both URL authority and endpoint are set");
+        }
+        Err(err) => err,
+    };
+    assert_eq!(code as i32, OdErrorCode::InvalidInput as i32);
+    assert!(message.contains("endpoint"), "{message}");
+}

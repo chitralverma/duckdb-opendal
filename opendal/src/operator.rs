@@ -119,14 +119,29 @@ pub unsafe extern "C" fn od_operator_new(
             }
         };
         let (uri_scheme, authority) = split_operator_uri(uri_str);
-        // OpenDAL sends `startAfter` instead of Hadoop's `startafter`, failing
-        // LISTSTATUS_BATCH past page 1. Default to LISTSTATUS unless explicitly set.
-        if uri_scheme == "webhdfs"
-            && !cfg
+        if uri_scheme == "webhdfs" {
+            // OpenDAL overwrites `endpoint` with `http://<authority>` when a URL authority is set,
+            // which would silently downgrade an `https://` secret endpoint to cleartext HTTP.
+            if !authority.is_empty()
+                && cfg
+                    .iter()
+                    .any(|(key, value)| key.eq_ignore_ascii_case("endpoint") && !value.is_empty())
+            {
+                set_error(
+                    err,
+                    OdErrorCode::InvalidInput,
+                    "webhdfs: URL authority cannot be combined with secret 'endpoint'; use 'webhdfs:///...' with an empty authority",
+                );
+                return std::ptr::null_mut();
+            }
+            // OpenDAL sends `startAfter` on LISTSTATUS_BATCH, which fails past page 1 on Hadoop
+            // WebHDFS. Default to LISTSTATUS unless explicitly set.
+            if !cfg
                 .iter()
                 .any(|(key, _)| key.eq_ignore_ascii_case("disable_list_batch"))
-        {
-            cfg.push(("disable_list_batch".to_string(), "true".to_string()));
+            {
+                cfg.push(("disable_list_batch".to_string(), "true".to_string()));
+            }
         }
         let options = match collect_pairs(option_keys, option_values, option_len) {
             Ok(v) => v,
