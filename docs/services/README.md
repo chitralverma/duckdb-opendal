@@ -7,16 +7,20 @@ your build ships depends on how it was compiled:
 FROM opendal_schemes();
 ```
 
-| Service                           | Scheme                               | Guide                   |
-| --------------------------------- | ------------------------------------ | ----------------------- |
-| Local filesystem                  | `fs://`, `file://`                   | [fs](fs.md)             |
-| In-process memory                 | `memory://`                          | [memory](memory.md)     |
-| S3 and S3-compatible              | `s3://`                              | [s3-like](s3-like.md)   |
-| MinIO, Cloudflare R2              | `minio://`, `r2://`                  | [minio-r2](minio-r2.md) |
-| Google Cloud Storage              | `gcs://`                             | [gcs](gcs.md)           |
-| Azure Blob, Data Lake Gen2, Files | `azblob://`, `azdls://`, `azfile://` | [azure](azure.md)       |
-| HTTP servers (read-only)          | `http://`, `https://`                | [http](http.md)         |
-| SFTP servers                      | `sftp://`                            | [sftp](sftp.md)         |
+| Service                           | Scheme                                                                                                                                                                                                    | Guide                 |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Local filesystem                  | `fs://`, `file://`                                                                                                                                                                                        | [fs](fs.md)           |
+| In-process memory                 | `memory://`                                                                                                                                                                                               | [memory](memory.md)   |
+| S3 and S3-compatible              | `s3://`                                                                                                                                                                                                   | [s3](s3.md)           |
+| S3-compatible services            | `akamai://`, `exoscale://`, `hetzner://`, `ibm-cos://`, `idrive-e2://`, `ionos://`, `minio://`, `neon://`, `oci://`, `ovhcloud://`, `qingstor://`, `r2://`, `scaleway://`, `spaces://`, `tigris://`, `wasabi://` | [s3-like](s3-like.md) |
+| Google Cloud Storage              | `gcs://`                                                                                                                                                                                                  | [gcs](gcs.md)         |
+| Azure Blob, Data Lake Gen2, Files | `azblob://`, `azdls://`, `azfile://`                                                                                                                                                                      | [azure](azure.md)     |
+| HTTP servers (read-only)          | `http://`, `https://`                                                                                                                                                                                     | [http](http.md)       |
+| SFTP servers                      | `sftp://`                                                                                                                                                                                                 | [sftp](sftp.md)       |
+
+This project tests `minio://` against `pgsty/silo` and `r2://` against
+Miniflare. It tests the other 14 [S3-compatible services](s3-like.md) against
+Floci, a generic S3 server, not against each vendor.
 
 ## How every service works
 
@@ -41,19 +45,36 @@ CREATE SECRET <name> (
 );
 ```
 
-| Scheme                | Authority    | Usually required in `config`     |
-| --------------------- | ------------ | -------------------------------- |
-| `fs://`               | *(empty)*    | `root`                           |
-| `memory://`           | *(empty)*    | —                                |
-| `s3://`               | bucket       | credentials, `region`            |
-| `minio://`            | bucket       | `endpoint`, credentials          |
-| `r2://`               | bucket       | `account_id`, credentials        |
-| `gcs://`              | bucket       | credentials                      |
-| `azblob://`           | container    | `endpoint`, credentials          |
-| `azdls://`            | account host | `filesystem`, credential         |
-| `azfile://`           | account host | `share_name`, credential         |
-| `http://`, `https://` | host         | — (credentials only if required) |
-| `sftp://`             | host         | `user`, `password` or `key`      |
+Put single quotes around a hyphenated scheme in `TYPE`, such as `TYPE 'ibm-cos'`
+and `TYPE 'idrive-e2'`.
+
+| Scheme                | Authority    | Usually required in `config`        |
+| --------------------- | ------------ | ----------------------------------- |
+| `fs://`               | *(empty)*    | `root`                              |
+| `memory://`           | *(empty)*    | —                                   |
+| `s3://`               | bucket       | credentials, `region`               |
+| `akamai://`           | bucket       | `endpoint`, credentials             |
+| `exoscale://`         | bucket       | `zone`, credentials                 |
+| `hetzner://`          | bucket       | `location`, credentials             |
+| `ibm-cos://`          | bucket       | `endpoint`, credentials             |
+| `idrive-e2://`        | bucket       | `endpoint`, credentials             |
+| `ionos://`            | bucket       | `region`, credentials               |
+| `minio://`            | bucket       | `endpoint`, credentials             |
+| `neon://`             | bucket       | `endpoint`, credentials             |
+| `oci://`              | bucket       | `region`, `namespace`, credentials  |
+| `ovhcloud://`         | bucket       | `region`, credentials               |
+| `qingstor://`         | bucket       | `zone`, credentials                 |
+| `r2://`               | bucket       | `account_id`, credentials           |
+| `scaleway://`         | bucket       | `region`, credentials               |
+| `spaces://`           | bucket       | `datacenter`, credentials           |
+| `tigris://`           | bucket       | credentials                         |
+| `wasabi://`           | bucket       | `region`, credentials               |
+| `gcs://`              | bucket       | credentials                         |
+| `azblob://`           | container    | `endpoint`, credentials             |
+| `azdls://`            | account host | `filesystem`, credential            |
+| `azfile://`           | account host | `share_name`, credential            |
+| `http://`, `https://` | host         | — (credentials only if required)    |
+| `sftp://`             | host         | `user`, `password` or `key`         |
 
 Things that hold for all of them:
 
@@ -87,8 +108,8 @@ current:
 ## Notes                              gotchas, limits, scheme conflicts
 ```
 
-Add extra sections where a service earns them (`s3-like` has one per compatible
-provider), but keep the order and the names above.
+Add extra sections where a service earns them (`s3` has one for S3-compatible
+services), but keep the order and the names above.
 
 If the service has a [counterpart](../coexistence.md#terms) in DuckDB core or a
 core extension, the first bullet in **Notes** is `**Counterpart:**`, linked to

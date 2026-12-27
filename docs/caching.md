@@ -88,7 +88,10 @@ DuckDB keeps byte ranges of remote files in memory. It is on by default.
 - It decides from the URL alone whether a file is remote: the
   [claimed schemes](coexistence.md#claimed-schemes) of `httpfs` and `azure` are
   remote, except `abfs://`. So it does not cache `azblob`, `azdls`, `azfile`,
-  `minio`, `sftp` and `fs` URLs. `SET cache_local_files = true` caches them
+  `sftp`, `fs`, or the non-claimed [S3-compatible services](services/s3-like.md)
+  (`akamai`, `exoscale`, `hetzner`, `ibm-cos`, `idrive-e2`, `ionos`, `minio`,
+  `neon`, `oci`, `ovhcloud`, `qingstor`, `scaleway`, `spaces`, `tigris`,
+  `wasabi`). `SET cache_local_files = true` caches them
   too, but also every local file.
 - It keeps data in DuckDB's buffer pool, within the memory limit, and drops
   data when memory is low. It writes nothing to disk, so a restart empties it.

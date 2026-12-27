@@ -1014,6 +1014,24 @@ fn scheme_membership_reads_registry() {
     assert!(sup("s3"));
     assert!(sup("minio"));
     assert!(sup("r2"));
+    for scheme in [
+        "akamai",
+        "exoscale",
+        "hetzner",
+        "ibm-cos",
+        "idrive-e2",
+        "ionos",
+        "neon",
+        "oci",
+        "ovhcloud",
+        "qingstor",
+        "scaleway",
+        "spaces",
+        "tigris",
+        "wasabi",
+    ] {
+        assert!(sup(scheme), "expected scheme '{scheme}'");
+    }
     assert!(!sup("definitely_not_a_scheme"));
 
     let mut err = OdError::ok();
