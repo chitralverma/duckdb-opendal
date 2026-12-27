@@ -1,0 +1,89 @@
+name: Nightly proof
+on:
+  push:
+    branches: [t3/nightly-recreate-release]
+
+permissions:
+  contents: read
+
+env:
+  ARTIFACT_NAME_RE: '^opendal-(?<version>v[0-9]+\.[0-9]+\.[0-9]+)-extension-(?<arch>[a-z0-9_]+)$'
+  RELEASE_ASSET_FILTER: 'capture(env.ARTIFACT_NAME_RE) | "opendal.\(.version).\(.arch).duckdb_extension"'
+
+jobs:
+  proof-replace:
+    runs-on: ubuntu-latest
+    concurrency: {group: publish-nightly, cancel-in-progress: false}
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+      - name: Snapshot before publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "=== BEFORE RELEASES ==="
+          gh api "repos/$GH_REPO/releases?per_page=20" --paginate --jq '.[] | select(.tag_name == "nightly") | {id, draft, prerelease, published_at, target_commitish, assets: [.assets[].name]}'
+          echo "=== BEFORE TAG ==="
+          gh api "repos/$GH_REPO/git/matching-refs/tags/nightly" --jq '.[] | {ref, sha: .object.sha}'
+      - id: resolve
+        name: Resolve newest green main push run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/ci/pipeline.sh resolve_nightly
+      - name: Verify main run artifacts
+        if: steps.resolve.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ steps.resolve.outputs.run_id }}
+        run: bash scripts/ci/pipeline.sh verify_artifacts
+      - name: Download artifacts from main run
+        if: steps.resolve.outputs.should_publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          pattern: 'opendal-*-extension-*'
+          path: raw-dist
+      - name: Download third-party notices from main run
+        if: steps.resolve.outputs.should_publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          name: THIRD_PARTY_NOTICES
+          path: dist
+      - name: Rename and flatten artifacts
+        if: steps.resolve.outputs.should_publish == 'true'
+        run: bash scripts/ci/pipeline.sh flatten_artifacts
+      - name: Publish nightly pre-release
+        if: steps.resolve.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ steps.resolve.outputs.commit }}
+          RUN_URL: ${{ steps.resolve.outputs.url }}
+        run: bash scripts/ci/pipeline.sh publish_nightly
+      - name: Verify after publish and idempotent rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "=== AFTER RELEASES ==="
+          gh api "repos/$GH_REPO/releases?per_page=20" --paginate --jq '.[] | select(.tag_name == "nightly") | {id, draft, prerelease, created_at, published_at, target_commitish, body, assets: [.assets[] | {name, state, content_type, size}]}'
+          echo "=== AFTER TAG ==="
+          gh api "repos/$GH_REPO/git/matching-refs/tags/nightly" --jq '.[] | {ref, sha: .object.sha}'
+          echo "=== LATEST RELEASE ==="
+          gh api "repos/$GH_REPO/releases/latest" --jq '{id, tag_name}'
+          echo "=== RERUN RESOLVE ==="
+          out_file=$(mktemp)
+          GITHUB_OUTPUT="$out_file" bash scripts/ci/pipeline.sh resolve_nightly
+          echo "rerun GITHUB_OUTPUT: $(cat "$out_file")"
+          test ! -s "$out_file"
+          rm -f "$out_file"
