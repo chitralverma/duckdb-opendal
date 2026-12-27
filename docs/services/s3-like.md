@@ -5,9 +5,10 @@ S3-compatible providers also have their own URL scheme and secret type with
 provider defaults and narrower config validation. For another S3-compatible
 store, or options a dedicated service omits, use `s3://`.
 
-This project tests `s3://` against Floci, `r2://` against Miniflare, and
-`minio://` plus the other 14 S3-compatible services against `pgsty/silo` (a
-maintained MinIO fork), not against each hosted vendor's live service.
+This project tests `s3://` against Floci (`test/services/s3/`), `r2://` against
+Miniflare (`test/services/r2/`), and `minio://` plus the 14 hosted
+S3-compatible services against `pgsty/silo`, a maintained MinIO fork
+(`test/services/s3-like/`), not against each hosted vendor's live service.
 
 ## URL
 
@@ -162,8 +163,7 @@ CREATE SECRET r2_lake (
   ```
 
   Miniflare enforces equal-size multipart parts and only answers requests
-  addressed to `localhost` or `127.0.0.1`. The `r2` test tier runs on Miniflare
-  (`test/services/r2/`).
+  addressed to `localhost` or `127.0.0.1`.
 
 ### IBM Cloud Object Storage
 
@@ -224,8 +224,6 @@ CREATE SECRET minio_lake (
   not combine it with direct credentials.
 - Uses path-style addressing by default. Set `enable_virtual_host_style` to
   `'true'` when MinIO serves buckets through `MINIO_DOMAIN`.
-- The `s3-like` test tier (`test/services/s3-like/`) runs `minio://` and the 14
-  hosted S3-compatible services against `pgsty/silo`, a maintained MinIO fork.
 
 ### Neon Object Storage
 

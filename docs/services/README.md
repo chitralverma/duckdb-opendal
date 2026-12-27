@@ -17,11 +17,6 @@ FROM opendal_schemes();
 | HTTP servers (read-only)          | `http://`, `https://`                                                       | [http](http.md)       |
 | SFTP servers                      | `sftp://`                                                                   | [sftp](sftp.md)       |
 
-This project tests `s3://` against Floci, `r2://` against Miniflare, and
-`minio://` plus the 14 hosted
-[S3-compatible services](s3-like.md#s3-compatible-services) against `pgsty/silo`,
-not against each vendor's live service.
-
 ## How every service works
 
 URLs always look the same:
