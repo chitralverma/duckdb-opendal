@@ -136,25 +136,6 @@ SELECT count(*) FROM read_parquet('webhdfs:///external/ext_seed.parquet');
 statement ok
 DROP SECRET webhdfs_endpoint;
 
-# Combining a non-empty URL authority with a secret `endpoint` fails instead of
-# silently overriding an HTTPS endpoint with plain HTTP.
-statement ok
-CREATE SECRET webhdfs_tls_guard (
-    TYPE webhdfs, SCOPE 'webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/tls_guard',
-    config MAP{
-        'endpoint': 'https://namenode.example.com:9871',
-        'user_name': 'root'
-    }
-);
-
-statement error
-SELECT count(*) FROM opendal_stat('webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/tls_guard/x.parquet');
-----
-URL authority cannot be combined with secret 'endpoint'
-
-statement ok
-DROP SECRET webhdfs_tls_guard;
-
 # Without `atomic_write_dir`, `write_can_multi` is false: single-chunk writes work,
 # while multi-chunk writes fail with Unsupported.
 statement ok

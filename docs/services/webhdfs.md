@@ -85,6 +85,9 @@ clients need only one host port.
   (`if_not_exists`). Exclusive file creation (`COPY ... TO` a new path) checks
   existence before writing, so concurrent writers to the same new path can race.
   `opendal_copy` streams data through DuckDB and rejects `if_not_exists := true`.
+- **Missing `root` directory.** If a secret sets `root` to a directory that does
+  not exist, the first access creates it with `MKDIRS`, even for a read. Create
+  `root` ahead of time for read-only accounts.
 - **Observability and caching.** WebHDFS uses HTTP, so HTTP metrics, query
   profiling, `HTTP` logs, and
   [`concurrent_limit`](../configuration.md#io_config) apply. On a cold

@@ -1330,21 +1330,27 @@ fn a_fifo_is_an_entry_and_a_broken_link_names_nothing_on_fs() {
 #[test]
 fn hdfs_schemes_use_hdfs_native_backend() {
     init();
-    for (uri, config, expected_scheme) in [
-        ("hdfs://127.0.0.1:9000", &[][..], "hdfs"),
-        ("hdfs-native://127.0.0.1:9000", &[][..], "hdfs-native"),
+    let conf_dir = tempfile::tempdir().unwrap();
+    let conf = conf_dir.path().to_str().unwrap();
+    for (uri, extra, expected_scheme) in [
+        ("hdfs://127.0.0.1:9000", None, "hdfs"),
+        ("hdfs-native://127.0.0.1:9000", None, "hdfs-native"),
         (
             "hdfs://",
-            &[("name_node", "hdfs://127.0.0.1:9000")][..],
+            Some(("name_node", "hdfs://127.0.0.1:9000")),
             "hdfs",
         ),
         (
             "hdfs-native://",
-            &[("name_node", "hdfs://127.0.0.1:9000")][..],
+            Some(("name_node", "hdfs://127.0.0.1:9000")),
             "hdfs-native",
         ),
     ] {
-        let op = build_operator(uri, config, &[])
+        let mut config = vec![("config_dir", conf)];
+        if let Some(pair) = extra {
+            config.push(pair);
+        }
+        let op = build_operator(uri, &config, &[])
             .unwrap_or_else(|(_, message)| panic!("{uri}: {message}"));
         let (scheme, backend) = unsafe { ((*op).scheme.clone(), (*op).op.info().scheme()) };
         unsafe { od_operator_free(op) };
@@ -1357,7 +1363,9 @@ fn hdfs_schemes_use_hdfs_native_backend() {
 #[test]
 fn hdfs_operator_reuses_shared_runtime() {
     init();
-    let op = build_operator("hdfs://127.0.0.1:9000", &[], &[])
+    let conf_dir = tempfile::tempdir().unwrap();
+    let conf = conf_dir.path().to_str().unwrap();
+    let op = build_operator("hdfs://127.0.0.1:9000", &[("config_dir", conf)], &[])
         .unwrap_or_else(|(_, message)| panic!("{message}"));
     // Dropping an owned Tokio Runtime inside block_on panics; reusing the
     // shared runtime handle drops cleanly.
