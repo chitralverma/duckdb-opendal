@@ -49,13 +49,22 @@ poll_job() {
   done
 }
 
-CODE_TREE_JQ='map(select((.type == "blob" and (.mode == "100644" or .mode == "100755") and (.path | endswith(".md"))) | not)) | sort_by(.path) | map([.mode, .type, .sha, .path])'
+CODE_TREE_JQ='map(if (.path | contains("\n")) then error("newline in path") else . end) | map(select((.type == "blob" and (.mode == "100644" or .mode == "100755") and (.path | endswith(".md"))) | not)) | sort_by(.path) | map([.mode, .type, .sha, .path])'
 
 tree_digest_git() {
   local rev=$1 canonical
   canonical=$(git ls-tree -r -z "$rev" | jq -Rsc '
-    split("\u0000")[:-1]
-    | map(capture("^(?<mode>[0-7]+) (?<type>[^ ]+) (?<sha>[0-9a-f]+)\t(?<path>.*)$"; "s"))
+    if . == "" then []
+    elif endswith("\u0000") then split("\u0000")[:-1]
+    else error("unterminated ls-tree output")
+    end
+    | map(
+        (index("\t") // error("invalid ls-tree entry")) as $tab
+        | (.[$tab + 1:]) as $path
+        | if ($path | length) == 0 then error("empty path") else .[:$tab] end
+        | (capture("\\A(?<mode>[0-7]+) (?<type>[a-z]+) (?<sha>[0-9a-f]+)\\z") // error("invalid ls-tree entry"))
+        | . + {path: $path}
+      )
     | '"$CODE_TREE_JQ") || return 1
   printf '%s\n' "$canonical" | sha256sum | awk '{print $1}'
 }
@@ -143,7 +152,7 @@ plan_pr_skip() {
         and (.head_repository.id? | type == "number")
         and (.head_repository.id | tostring) == $head_repo_id
         and .head_branch == $head_branch
-        and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
+        and (.head_sha | type == "string" and test("\\A[0-9a-f]{40}\\z"))
       ))
     | .[]
     | [(.id | tostring), (.run_number | tostring), .head_sha] | @tsv
@@ -164,8 +173,8 @@ plan_pr_skip() {
       | [.[].artifacts[]
          | select((.expired | not) and (.name | type == "string"))
          | .name
-         | select(test("^pr-proof-v1-[0-9]+-(all|core)-[0-9a-f]{64}-([0-9a-f]{40}|none)$"))
-         | capture("^pr-proof-v1-(?<pr>[0-9]+)-(?<matrix>all|core)-(?<tree>[0-9a-f]{64})-(?<config_doc>[0-9a-f]{40}|none)$")
+         | select(test("\\Apr-proof-v1-[0-9]+-(all|core)-[0-9a-f]{64}-([0-9a-f]{40}|none)\\z"))
+         | capture("\\Apr-proof-v1-(?<pr>[0-9]+)-(?<matrix>all|core)-(?<tree>[0-9a-f]{64})-(?<config_doc>[0-9a-f]{40}|none)\\z")
          | select(.pr == $pr and .tree == $tree and (.matrix == "all" or $matrix == "core"))
          | .config_doc]
       | if index($cfg) then $cfg elif length > 0 then .[0] else "" end
