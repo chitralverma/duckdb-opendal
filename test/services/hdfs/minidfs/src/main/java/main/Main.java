@@ -162,10 +162,7 @@ public class Main {
         if (flags.contains("rbf")) {
             routerDfs = new StateStoreDFSCluster(false, 2);
 
-            Configuration routerOverrides = new RouterConfigBuilder()
-                .stateStore()
-                .rpc()
-                .build();
+            Configuration routerOverrides = new RouterConfigBuilder().stateStore().rpc().build();
 
             routerDfs.addRouterOverrides(routerOverrides);
             routerDfs.startCluster(hdfsConf);
@@ -184,11 +181,11 @@ public class Main {
             MiniDFSNNTopology nnTopology = generateTopology(flags, hdfsConf);
 
             dfs = new MiniDFSCluster.Builder(hdfsConf)
-                .nameNodePort(proxyMode ? 0 : nnPort)
-                .nameNodeHttpPort(proxyMode ? 0 : httpPort)
-                .nnTopology(nnTopology)
-                .numDataNodes(numDataNodes)
-                .build();
+                      .nameNodePort(proxyMode ? 0 : nnPort)
+                      .nameNodeHttpPort(proxyMode ? 0 : httpPort)
+                      .nnTopology(nnTopology)
+                      .numDataNodes(numDataNodes)
+                      .build();
 
             if (flags.contains("viewfs")) {
                 hdfsConf.set(FS_DEFAULT_NAME_KEY, "viewfs://minidfs-viewfs");
@@ -234,9 +231,9 @@ public class Main {
             if (flags.contains("kms")) {
                 KeyProvider keyProvider = fs.getClient().getKeyProvider();
                 KeyProvider.Options keyOpts = new KeyProvider.Options(hdfsConf)
-                    .setBitLength(128)
-                    .setCipher("AES/CTR/NoPadding")
-                    .setDescription("hdfs-native test key");
+                                                  .setBitLength(128)
+                                                  .setCipher("AES/CTR/NoPadding")
+                                                  .setDescription("hdfs-native test key");
                 keyProvider.createKey("test-key", keyOpts);
                 keyProvider.flush();
 
@@ -288,23 +285,12 @@ public class Main {
                 List<DataNode> nodes = dfs.getDataNodes();
                 for (int i = 0; i < nodes.size(); i++) {
                     DataNode dn = nodes.get(i);
-                    dnTargets.add(new ClusterProxy.DataNodeTarget(
-                        i,
-                        dn.getXferPort(),
-                        dn.getInfoPort(),
-                        dnPortBase + i
-                    ));
+                    dnTargets.add(
+                        new ClusterProxy.DataNodeTarget(i, dn.getXferPort(), dn.getInfoPort(), dnPortBase + i));
                 }
-                proxy = new ClusterProxy(
-                    nnPort,
-                    internalNnRpcPort,
-                    httpPort,
-                    internalNnHttpPort,
-                    kmsPort,
-                    internalKmsPort,
-                    dnTargets,
-                    parseInitialAdvertise(advertiseDatanodes, advertiseKms)
-                );
+                proxy =
+                    new ClusterProxy(nnPort, internalNnRpcPort, httpPort, internalNnHttpPort, kmsPort, internalKmsPort,
+                                     dnTargets, parseInitialAdvertise(advertiseDatanodes, advertiseKms));
                 proxy.start();
             }
         }
@@ -315,12 +301,8 @@ public class Main {
         try (FileOutputStream fos = new FileOutputStream(tmpConf)) {
             hdfsConf.writeXml(fos);
         }
-        Files.move(
-            tmpConf.toPath(),
-            new File(targetDir, "core-site.xml").toPath(),
-            StandardCopyOption.REPLACE_EXISTING,
-            StandardCopyOption.ATOMIC_MOVE
-        );
+        Files.move(tmpConf.toPath(), new File(targetDir, "core-site.xml").toPath(), StandardCopyOption.REPLACE_EXISTING,
+                   StandardCopyOption.ATOMIC_MOVE);
 
         final ClusterProxy shutdownProxy = proxy;
         final MiniDFSCluster shutdownDfs = dfs;
@@ -400,9 +382,8 @@ public class Main {
                 }
             }
         }
-        ClusterProxy.HostPort kmsAddr = (kms != null && !kms.isEmpty())
-            ? ClusterProxy.HostPort.parse(kms.trim())
-            : null;
+        ClusterProxy.HostPort kmsAddr =
+            (kms != null && !kms.isEmpty()) ? ClusterProxy.HostPort.parse(kms.trim()) : null;
         return new ClusterProxy.AdvertiseConfig(dnList, kmsAddr);
     }
 
@@ -421,8 +402,7 @@ public class Main {
                 continue;
             }
             Path dest = new Path(targetDir, file.getName());
-            try (InputStream in = new FileInputStream(file);
-                 FSDataOutputStream out = fs.create(dest, true)) {
+            try (InputStream in = new FileInputStream(file); FSDataOutputStream out = fs.create(dest, true)) {
                 int n;
                 while ((n = in.read(buf)) >= 0) {
                     out.write(buf, 0, n);
@@ -441,18 +421,13 @@ public class Main {
         }
 
         Configuration kmsConf = new Configuration(false);
-        kmsConf.set(
-            "hadoop.kms.key.provider.uri",
-            "jceks://file@" + keystoreFile.toURI().getPath()
-        );
+        kmsConf.set("hadoop.kms.key.provider.uri", "jceks://file@" + keystoreFile.toURI().getPath());
         if (kdc != null) {
             kmsConf.set("hadoop.kms.authentication.type", "kerberos");
             kmsConf.set("hadoop.kms.authentication.kerberos.keytab",
-                new File("target/test/hdfs.keytab").getAbsolutePath());
-            kmsConf.set("hadoop.kms.authentication.kerberos.principal",
-                "HTTP/localhost@" + kdc.getRealm());
-            kmsConf.set("hadoop.kms.authentication.kerberos.name.rules",
-                "RULE:[2:$1]\nDEFAULT");
+                        new File("target/test/hdfs.keytab").getAbsolutePath());
+            kmsConf.set("hadoop.kms.authentication.kerberos.principal", "HTTP/localhost@" + kdc.getRealm());
+            kmsConf.set("hadoop.kms.authentication.kerberos.name.rules", "RULE:[2:$1]\nDEFAULT");
         } else {
             kmsConf.set("hadoop.kms.authentication.type", "simple");
         }
@@ -466,8 +441,7 @@ public class Main {
             new Configuration(false).writeXml(fos);
         }
         Configuration aclsConf = new Configuration(false);
-        for (String op : new String[] {
-                "MANAGEMENT", "GENERATE_EEK", "DECRYPT_EEK", "READ", "ALL"}) {
+        for (String op : new String[] {"MANAGEMENT", "GENERATE_EEK", "DECRYPT_EEK", "READ", "ALL"}) {
             aclsConf.set("default.key.acl." + op, "*");
             aclsConf.set("whitelist.key.acl." + op, "*");
         }
@@ -475,9 +449,7 @@ public class Main {
             aclsConf.writeXml(fos);
         }
 
-        MiniKMS kms = new MiniKMS.Builder()
-            .setKmsConfDir(kmsDir)
-            .build();
+        MiniKMS kms = new MiniKMS.Builder().setKmsConfDir(kmsDir).build();
         kms.start();
         return kms;
     }
@@ -486,8 +458,10 @@ public class Main {
         MiniDFSNNTopology nnTopology = null;
         if (flags.contains("viewfs")) {
             nnTopology = MiniDFSNNTopology.simpleHAFederatedTopology(2);
-            conf.set(HdfsClientConfigKeys.Failover.PROXY_PROVIDER_KEY_PREFIX + ".ns0", "org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider");
-            conf.set(HdfsClientConfigKeys.Failover.PROXY_PROVIDER_KEY_PREFIX + ".ns1", "org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider");
+            conf.set(HdfsClientConfigKeys.Failover.PROXY_PROVIDER_KEY_PREFIX + ".ns0",
+                     "org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider");
+            conf.set(HdfsClientConfigKeys.Failover.PROXY_PROVIDER_KEY_PREFIX + ".ns1",
+                     "org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider");
             conf.set(DFSConfigKeys.DFS_NAMENODE_STATE_CONTEXT_ENABLED_KEY, "true");
             conf.set(DFSConfigKeys.DFS_HA_TAILEDITS_INPROGRESS_KEY, "true");
             conf.set(DFSConfigKeys.DFS_HA_TAILEDITS_PERIOD_KEY, "0ms");
@@ -495,7 +469,8 @@ public class Main {
             conf.set(CONFIG_VIEWFS_PREFIX + ".minidfs-viewfs.linkFallback", "hdfs://ns1/nested");
         } else if (flags.contains("ha")) {
             nnTopology = MiniDFSNNTopology.simpleHATopology(3);
-            conf.set(HdfsClientConfigKeys.Failover.PROXY_PROVIDER_KEY_PREFIX + ".minidfs-ns", "org.apache.hadoop.hdfs.server.namenode.ha.ObserverReadProxyProvider");
+            conf.set(HdfsClientConfigKeys.Failover.PROXY_PROVIDER_KEY_PREFIX + ".minidfs-ns",
+                     "org.apache.hadoop.hdfs.server.namenode.ha.ObserverReadProxyProvider");
             conf.set(DFSConfigKeys.DFS_NAMENODE_STATE_CONTEXT_ENABLED_KEY, "true");
             conf.set(DFSConfigKeys.DFS_HA_TAILEDITS_INPROGRESS_KEY, "true");
             conf.set(DFSConfigKeys.DFS_HA_TAILEDITS_PERIOD_KEY, "0ms");

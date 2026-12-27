@@ -60,19 +60,9 @@ final class ClusterProxy implements AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int DATA_TRANSFER_VERSION = 28;
     private static final int OP_WRITE_BLOCK = 80;
-    private static final Set<String> HOP_BY_HOP = Set.of(
-        "connection",
-        "keep-alive",
-        "proxy-authenticate",
-        "proxy-authorization",
-        "te",
-        "trailer",
-        "transfer-encoding",
-        "upgrade",
-        "host",
-        "content-length",
-        "expect"
-    );
+    private static final Set<String> HOP_BY_HOP =
+        Set.of("connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
+               "transfer-encoding", "upgrade", "host", "content-length", "expect");
 
     static final class HostPort {
         final String host;
@@ -147,16 +137,8 @@ final class ClusterProxy implements AutoCloseable {
     private volatile AdvertiseConfig advertise;
     private HttpServer httpServer;
 
-    ClusterProxy(
-        int nnPort,
-        int internalNnRpcPort,
-        int httpPort,
-        int internalNnHttpPort,
-        int kmsPort,
-        int internalKmsPort,
-        List<DataNodeTarget> datanodes,
-        AdvertiseConfig initialAdvertise
-    ) {
+    ClusterProxy(int nnPort, int internalNnRpcPort, int httpPort, int internalNnHttpPort, int kmsPort,
+                 int internalKmsPort, List<DataNodeTarget> datanodes, AdvertiseConfig initialAdvertise) {
         this.nnPort = nnPort;
         this.internalNnRpcPort = internalNnRpcPort;
         this.httpPort = httpPort;
@@ -300,37 +282,37 @@ final class ClusterProxy implements AutoCloseable {
         }
         MessageLite rewritten;
         switch (method) {
-            case "addBlock":
-                AddBlockRequestProto.Builder addReq = AddBlockRequestProto.parseDelimitedFrom(in).toBuilder();
-                boolean changed = false;
-                for (DatanodeInfoProto.Builder dn : addReq.getExcludeNodesBuilderList()) {
-                    changed |= reverseDatanodeInfo(dn);
-                }
-                rewritten = changed ? addReq.build() : null;
-                break;
-            case "updatePipeline":
-                UpdatePipelineRequestProto.Builder updReq = UpdatePipelineRequestProto.parseDelimitedFrom(in).toBuilder();
-                boolean updChanged = false;
-                for (DatanodeIDProto.Builder dn : updReq.getNewNodesBuilderList()) {
-                    updChanged |= reverseDatanodeId(dn);
-                }
-                rewritten = updChanged ? updReq.build() : null;
-                break;
-            case "getAdditionalDatanode":
-                GetAdditionalDatanodeRequestProto.Builder moreReq =
-                    GetAdditionalDatanodeRequestProto.parseDelimitedFrom(in).toBuilder();
-                boolean moreChanged = false;
-                for (DatanodeInfoProto.Builder dn : moreReq.getExistingsBuilderList()) {
-                    moreChanged |= reverseDatanodeInfo(dn);
-                }
-                for (DatanodeInfoProto.Builder dn : moreReq.getExcludesBuilderList()) {
-                    moreChanged |= reverseDatanodeInfo(dn);
-                }
-                rewritten = moreChanged ? moreReq.build() : null;
-                break;
-            default:
-                rewritten = null;
-                break;
+        case "addBlock":
+            AddBlockRequestProto.Builder addReq = AddBlockRequestProto.parseDelimitedFrom(in).toBuilder();
+            boolean changed = false;
+            for (DatanodeInfoProto.Builder dn : addReq.getExcludeNodesBuilderList()) {
+                changed |= reverseDatanodeInfo(dn);
+            }
+            rewritten = changed ? addReq.build() : null;
+            break;
+        case "updatePipeline":
+            UpdatePipelineRequestProto.Builder updReq = UpdatePipelineRequestProto.parseDelimitedFrom(in).toBuilder();
+            boolean updChanged = false;
+            for (DatanodeIDProto.Builder dn : updReq.getNewNodesBuilderList()) {
+                updChanged |= reverseDatanodeId(dn);
+            }
+            rewritten = updChanged ? updReq.build() : null;
+            break;
+        case "getAdditionalDatanode":
+            GetAdditionalDatanodeRequestProto.Builder moreReq =
+                GetAdditionalDatanodeRequestProto.parseDelimitedFrom(in).toBuilder();
+            boolean moreChanged = false;
+            for (DatanodeInfoProto.Builder dn : moreReq.getExistingsBuilderList()) {
+                moreChanged |= reverseDatanodeInfo(dn);
+            }
+            for (DatanodeInfoProto.Builder dn : moreReq.getExcludesBuilderList()) {
+                moreChanged |= reverseDatanodeInfo(dn);
+            }
+            rewritten = moreChanged ? moreReq.build() : null;
+            break;
+        default:
+            rewritten = null;
+            break;
         }
         if (rewritten == null) {
             return frame;
@@ -342,107 +324,103 @@ final class ClusterProxy implements AutoCloseable {
         return out.toByteArray();
     }
 
-    private byte[] rewriteRpcResponse(
-        byte[] frame,
-        ConcurrentHashMap<Integer, String> pendingMethods,
-        String fallbackHost
-    ) throws IOException {
+    private byte[] rewriteRpcResponse(byte[] frame, ConcurrentHashMap<Integer, String> pendingMethods,
+                                      String fallbackHost) throws IOException {
         ByteArrayInputStream in = new ByteArrayInputStream(frame);
         RpcResponseHeaderProto respHeader = RpcResponseHeaderProto.parseDelimitedFrom(in);
         if (respHeader == null) {
             return frame;
         }
         String method = pendingMethods.remove(respHeader.getCallId());
-        if (method == null
-            || respHeader.getStatus() != RpcResponseHeaderProto.RpcStatusProto.SUCCESS
-            || in.available() == 0) {
+        if (method == null || respHeader.getStatus() != RpcResponseHeaderProto.RpcStatusProto.SUCCESS ||
+            in.available() == 0) {
             return frame;
         }
         MessageLite rewritten;
         switch (method) {
-            case "getBlockLocations": {
-                GetBlockLocationsResponseProto.Builder b =
-                    GetBlockLocationsResponseProto.parseDelimitedFrom(in).toBuilder();
-                if (!b.hasLocations() || !rewriteLocatedBlocks(b.getLocationsBuilder(), fallbackHost)) {
-                    return frame;
-                }
-                rewritten = b.build();
-                break;
+        case "getBlockLocations": {
+            GetBlockLocationsResponseProto.Builder b =
+                GetBlockLocationsResponseProto.parseDelimitedFrom(in).toBuilder();
+            if (!b.hasLocations() || !rewriteLocatedBlocks(b.getLocationsBuilder(), fallbackHost)) {
+                return frame;
             }
-            case "addBlock": {
-                AddBlockResponseProto.Builder b = AddBlockResponseProto.parseDelimitedFrom(in).toBuilder();
-                if (!b.hasBlock() || !rewriteLocatedBlock(b.getBlockBuilder(), fallbackHost)) {
-                    return frame;
-                }
-                rewritten = b.build();
-                break;
+            rewritten = b.build();
+            break;
+        }
+        case "addBlock": {
+            AddBlockResponseProto.Builder b = AddBlockResponseProto.parseDelimitedFrom(in).toBuilder();
+            if (!b.hasBlock() || !rewriteLocatedBlock(b.getBlockBuilder(), fallbackHost)) {
+                return frame;
             }
-            case "append": {
-                AppendResponseProto.Builder b = AppendResponseProto.parseDelimitedFrom(in).toBuilder();
-                boolean changed = false;
-                if (b.hasBlock()) {
-                    changed |= rewriteLocatedBlock(b.getBlockBuilder(), fallbackHost);
-                }
-                if (b.hasStat() && b.getStatBuilder().hasLocations()) {
-                    changed |= rewriteLocatedBlocks(b.getStatBuilder().getLocationsBuilder(), fallbackHost);
-                }
-                if (!changed) {
-                    return frame;
-                }
-                rewritten = b.build();
-                break;
+            rewritten = b.build();
+            break;
+        }
+        case "append": {
+            AppendResponseProto.Builder b = AppendResponseProto.parseDelimitedFrom(in).toBuilder();
+            boolean changed = false;
+            if (b.hasBlock()) {
+                changed |= rewriteLocatedBlock(b.getBlockBuilder(), fallbackHost);
             }
-            case "updateBlockForPipeline": {
-                UpdateBlockForPipelineResponseProto.Builder b =
-                    UpdateBlockForPipelineResponseProto.parseDelimitedFrom(in).toBuilder();
-                if (!b.hasBlock() || !rewriteLocatedBlock(b.getBlockBuilder(), fallbackHost)) {
-                    return frame;
-                }
-                rewritten = b.build();
-                break;
+            if (b.hasStat() && b.getStatBuilder().hasLocations()) {
+                changed |= rewriteLocatedBlocks(b.getStatBuilder().getLocationsBuilder(), fallbackHost);
             }
-            case "getAdditionalDatanode": {
-                GetAdditionalDatanodeResponseProto.Builder b =
-                    GetAdditionalDatanodeResponseProto.parseDelimitedFrom(in).toBuilder();
-                if (!b.hasBlock() || !rewriteLocatedBlock(b.getBlockBuilder(), fallbackHost)) {
-                    return frame;
-                }
-                rewritten = b.build();
-                break;
+            if (!changed) {
+                return frame;
             }
-            case "getListing": {
-                GetListingResponseProto.Builder b = GetListingResponseProto.parseDelimitedFrom(in).toBuilder();
-                boolean changed = false;
-                if (b.hasDirList()) {
-                    for (HdfsFileStatusProto.Builder entry : b.getDirListBuilder().getPartialListingBuilderList()) {
-                        if (entry.hasLocations()) {
-                            changed |= rewriteLocatedBlocks(entry.getLocationsBuilder(), fallbackHost);
-                        }
+            rewritten = b.build();
+            break;
+        }
+        case "updateBlockForPipeline": {
+            UpdateBlockForPipelineResponseProto.Builder b =
+                UpdateBlockForPipelineResponseProto.parseDelimitedFrom(in).toBuilder();
+            if (!b.hasBlock() || !rewriteLocatedBlock(b.getBlockBuilder(), fallbackHost)) {
+                return frame;
+            }
+            rewritten = b.build();
+            break;
+        }
+        case "getAdditionalDatanode": {
+            GetAdditionalDatanodeResponseProto.Builder b =
+                GetAdditionalDatanodeResponseProto.parseDelimitedFrom(in).toBuilder();
+            if (!b.hasBlock() || !rewriteLocatedBlock(b.getBlockBuilder(), fallbackHost)) {
+                return frame;
+            }
+            rewritten = b.build();
+            break;
+        }
+        case "getListing": {
+            GetListingResponseProto.Builder b = GetListingResponseProto.parseDelimitedFrom(in).toBuilder();
+            boolean changed = false;
+            if (b.hasDirList()) {
+                for (HdfsFileStatusProto.Builder entry : b.getDirListBuilder().getPartialListingBuilderList()) {
+                    if (entry.hasLocations()) {
+                        changed |= rewriteLocatedBlocks(entry.getLocationsBuilder(), fallbackHost);
                     }
                 }
-                if (!changed) {
-                    return frame;
-                }
-                rewritten = b.build();
-                break;
             }
-            case "getServerDefaults": {
-                GetServerDefaultsResponseProto.Builder b =
-                    GetServerDefaultsResponseProto.parseDelimitedFrom(in).toBuilder();
-                if (!b.hasServerDefaults() || !b.getServerDefaultsBuilder().hasKeyProviderUri()) {
-                    return frame;
-                }
-                String orig = b.getServerDefaultsBuilder().getKeyProviderUri();
-                String mapped = rewriteKmsUri(orig, fallbackHost);
-                if (mapped.equals(orig)) {
-                    return frame;
-                }
-                b.getServerDefaultsBuilder().setKeyProviderUri(mapped);
-                rewritten = b.build();
-                break;
-            }
-            default:
+            if (!changed) {
                 return frame;
+            }
+            rewritten = b.build();
+            break;
+        }
+        case "getServerDefaults": {
+            GetServerDefaultsResponseProto.Builder b =
+                GetServerDefaultsResponseProto.parseDelimitedFrom(in).toBuilder();
+            if (!b.hasServerDefaults() || !b.getServerDefaultsBuilder().hasKeyProviderUri()) {
+                return frame;
+            }
+            String orig = b.getServerDefaultsBuilder().getKeyProviderUri();
+            String mapped = rewriteKmsUri(orig, fallbackHost);
+            if (mapped.equals(orig)) {
+                return frame;
+            }
+            b.getServerDefaultsBuilder().setKeyProviderUri(mapped);
+            rewritten = b.build();
+            break;
+        }
+        default:
+            return frame;
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream(frame.length + 64);
         respHeader.writeDelimitedTo(out);
@@ -477,9 +455,8 @@ final class ClusterProxy implements AutoCloseable {
             return false;
         }
         AdvertiseConfig adv = advertise;
-        HostPort mapped = (target.index < adv.datanodes.size())
-            ? adv.datanodes.get(target.index)
-            : new HostPort(fallbackHost, target.proxyXferPort);
+        HostPort mapped = (target.index < adv.datanodes.size()) ? adv.datanodes.get(target.index)
+                                                                : new HostPort(fallbackHost, target.proxyXferPort);
         id.setIpAddr(mapped.host);
         id.setHostName(mapped.host);
         id.setXferPort(mapped.port);
@@ -611,14 +588,8 @@ final class ClusterProxy implements AutoCloseable {
                             client.setTcpNoDelay(true);
                             upstream = new Socket("127.0.0.1", targetPort);
                             upstream.setTcpNoDelay(true);
-                            bridgeRaw(
-                                client,
-                                upstream,
-                                client.getInputStream(),
-                                client.getOutputStream(),
-                                upstream.getInputStream(),
-                                upstream.getOutputStream()
-                            );
+                            bridgeRaw(client, upstream, client.getInputStream(), client.getOutputStream(),
+                                      upstream.getInputStream(), upstream.getOutputStream());
                         } catch (IOException ignored) {
                         } finally {
                             closeQuietly(upstream);
@@ -635,14 +606,8 @@ final class ClusterProxy implements AutoCloseable {
         });
     }
 
-    private void bridgeRaw(
-        Socket client,
-        Socket upstream,
-        InputStream clientIn,
-        OutputStream clientOut,
-        InputStream upstreamIn,
-        OutputStream upstreamOut
-    ) throws IOException {
+    private void bridgeRaw(Socket client, Socket upstream, InputStream clientIn, OutputStream clientOut,
+                           InputStream upstreamIn, OutputStream upstreamOut) throws IOException {
         pool.submit(() -> {
             try {
                 copyStream(clientIn, upstreamOut);
@@ -734,8 +699,7 @@ final class ClusterProxy implements AutoCloseable {
             toDataNode = true;
         }
 
-        String targetUrl = "http://127.0.0.1:" + targetPort + targetRawPath
-            + (rawQuery != null ? "?" + rawQuery : "");
+        String targetUrl = "http://127.0.0.1:" + targetPort + targetRawPath + (rawQuery != null ? "?" + rawQuery : "");
         HttpURLConnection conn = (HttpURLConnection) new URL(targetUrl).openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod(method);
@@ -814,11 +778,8 @@ final class ClusterProxy implements AutoCloseable {
             }
         }
 
-        boolean maybeLocationJson = !toDataNode
-            && (status == 200 || status == 201)
-            && contentType != null
-            && contentType.toLowerCase(Locale.ROOT).contains("json")
-            && respStream != null;
+        boolean maybeLocationJson = !toDataNode && (status == 200 || status == 201) && contentType != null &&
+                                    contentType.toLowerCase(Locale.ROOT).contains("json") && respStream != null;
 
         try {
             if (maybeLocationJson) {
@@ -858,9 +819,8 @@ final class ClusterProxy implements AutoCloseable {
             }
             String rawPath = uri.getRawPath();
             String rawQuery = uri.getRawQuery();
-            return "http://" + hostHeader + "/_dn/" + target.index
-                + (rawPath != null ? rawPath : "")
-                + (rawQuery != null ? "?" + rawQuery : "");
+            return "http://" + hostHeader + "/_dn/" + target.index + (rawPath != null ? rawPath : "") +
+                (rawQuery != null ? "?" + rawQuery : "");
         } catch (IllegalArgumentException e) {
             return location;
         }
