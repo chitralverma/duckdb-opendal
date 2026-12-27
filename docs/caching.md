@@ -90,7 +90,7 @@ DuckDB keeps byte ranges of remote files in memory. It is on by default.
   remote, except `abfs://`. Among `opendal` services, it caches `http://`,
   `https://`, `s3://`, `gcs://` and `r2://`, and skips every other scheme (such
   as `azblob://`, `minio://`, `sftp://` and the other
-  [S3-compatible services](services/s3.md#s3-compatible-services)).
+  [S3-compatible services](services/s3-like.md#s3-compatible-services)).
   `SET cache_local_files = true` caches them too, but also every local file.
 - It keeps data in DuckDB's buffer pool, within the memory limit, and drops
   data when memory is low. It writes nothing to disk, so a restart empties it.
