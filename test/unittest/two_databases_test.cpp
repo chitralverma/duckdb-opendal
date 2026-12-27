@@ -1,9 +1,14 @@
 #include "catch.hpp"
+#include "httplib.hpp"
 
 #include "duckdb.hpp"
+#include "duckdb/common/file_open_flags.hpp"
 #include "duckdb/main/client_context_file_opener.hpp"
 #include "opendal_logging.hpp"
 #include "test_helpers.hpp"
+
+#include <atomic>
+#include <thread>
 
 namespace duckdb {
 
@@ -127,6 +132,59 @@ TEST_CASE("Log scopes respect log-type and file-flag filters", "[opendal]") {
 
 	db.Run("SET enable_logging = false");
 	REQUIRE(!OpenDalLogBuffer::For(context, "s3://bucket/a").scope);
+}
+
+TEST_CASE("Exclusive create rejects existing files when write_with_if_not_exists is unsupported", "[opendal]") {
+	std::atomic<int> create_calls {0};
+	duckdb_httplib::Server server;
+	int port = 0;
+	server.Get(R"(/webhdfs/v1/+existing\.txt)", [](const duckdb_httplib::Request &, duckdb_httplib::Response &res) {
+		res.status = 200;
+		res.set_content(R"({"FileStatus":{"type":"FILE","length":5,"modificationTime":0,"pathSuffix":""}})",
+		                "application/json");
+	});
+	server.Get(R"(/webhdfs/v1/+missing\.txt)", [](const duckdb_httplib::Request &, duckdb_httplib::Response &res) {
+		res.status = 404;
+		res.set_content(R"({"RemoteException":{"exception":"FileNotFoundException","message":"not found"}})",
+		                "application/json");
+	});
+	server.Put(R"(/webhdfs/v1/.*)", [&](const duckdb_httplib::Request &req, duckdb_httplib::Response &res) {
+		if (req.get_param_value("op") == "MKDIRS") {
+			res.status = 200;
+			res.set_content(R"({"boolean":true})", "application/json");
+			return;
+		}
+		create_calls++;
+		res.status = 200;
+		res.set_content(R"({"Location":"http://127.0.0.1:)" + to_string(port) + R"(/upload"})", "application/json");
+	});
+	server.Put("/upload", [](const duckdb_httplib::Request &, duckdb_httplib::Response &res) { res.status = 201; });
+	port = server.bind_to_any_port("127.0.0.1");
+	REQUIRE(port > 0);
+	std::thread listener([&]() { server.listen_after_bind(); });
+	duckdb_httplib::detail::scope_exit cleanup([&]() {
+		server.stop();
+		listener.join();
+	});
+	server.wait_until_ready();
+
+	OpenDalDatabase db;
+	auto &context = *db.GetConnection().context;
+	auto &fs = FileSystem::GetFileSystem(context);
+	auto exclusive = FileOpenFlags::FILE_FLAGS_WRITE | FileOpenFlags::FILE_FLAGS_FILE_CREATE_NEW |
+	                 FileOpenFlags::FILE_FLAGS_EXCLUSIVE_CREATE;
+
+	const string base = "webhdfs://127.0.0.1:" + to_string(port);
+	context.RunFunctionInTransaction([&]() {
+		REQUIRE_THROWS_WITH(fs.OpenFile(OpenFileInfo(base + "/existing.txt"), exclusive),
+		                    Catch::Contains("already exists"));
+		REQUIRE(create_calls.load() == 0);
+
+		auto handle = fs.OpenFile(OpenFileInfo(base + "/missing.txt"), exclusive);
+		REQUIRE(handle != nullptr);
+		handle->Close();
+		REQUIRE(create_calls.load() == 1);
+	});
 }
 
 } // namespace duckdb

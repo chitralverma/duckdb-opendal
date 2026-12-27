@@ -639,10 +639,22 @@ unique_ptr<FileHandle> OpenDalFileSystem::OpenFileExtended(const OpenFileInfo &f
 		if (!flags.OverwriteExistingFile()) {
 			throw IOException("opendal: open: write opens must explicitly overwrite the destination: " + path);
 		}
-		// DuckDB COPY sets ExclusiveCreate on new targets whose scheme is not in
-		// FileSystem::IsRemoteFile; skip if_not_exists when the service lacks it.
-		const uint8_t if_not_exists =
-		    flags.ExclusiveCreate() && OperatorSupports(op, "write_with_if_not_exists") ? 1 : 0;
+		uint8_t if_not_exists = 0;
+		if (flags.ExclusiveCreate()) {
+			if (OperatorSupports(op, "write_with_if_not_exists")) {
+				if_not_exists = 1;
+			} else {
+				OdError eerr = {};
+				int8_t exists = od_exists(op, rel.c_str(), &eerr);
+				if (exists < 0) {
+					ThrowIfError(eerr, "opendal: open (write): " + path);
+				}
+				ClearError(eerr);
+				if (exists == 1) {
+					throw IOException("opendal: open (write): file already exists: " + path);
+				}
+			}
+		}
 		OdError werr = {};
 		OdWriter *writer = od_writer_open(op, rel.c_str(), if_not_exists, &werr);
 		if (!writer) {
