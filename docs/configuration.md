@@ -13,7 +13,7 @@ Queries themselves stay plain SQL.
 Create one secret per service and scope. `TYPE` is the URL scheme; `SCOPE` is a
 URL prefix (optional, but recommended — without it the secret matches every URL
 of that type). Put single quotes around a hyphenated scheme in `TYPE`, such as
-`TYPE 'ibm-cos'` and `TYPE 'idrive-e2'`.
+`TYPE 'ibm-cos'`.
 
 ```sql
 CREATE SECRET warehouse (

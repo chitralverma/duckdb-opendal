@@ -21,8 +21,8 @@ or `r2://warehouse/events/2026.parquet`).
 
 ## Common secret options
 
-Create one secret per bucket or prefix. Put single quotes around a hyphenated
-scheme in `TYPE`, such as `TYPE 'ibm-cos'` and `TYPE 'idrive-e2'`.
+Put single quotes around a hyphenated scheme in `TYPE` (`TYPE 'ibm-cos'`,
+`TYPE 'idrive-e2'`).
 
 These keys work in `config` across `s3` and the S3-compatible services:
 
@@ -96,9 +96,6 @@ CREATE SECRET generic_s3 (
 
 ## S3-compatible services
 
-Each dedicated service applies provider defaults and rejects `config` keys that
-do not apply to it.
-
 | Scheme | Provider | Required in `config` | Default endpoint | Signing region | Default addressing | Reference |
 | ------ | -------- | -------------------- | ---------------- | -------------- | ------------------ | --------- |
 | `akamai://` | [Akamai Cloud Object Storage](https://techdocs.akamai.com/cloud-computing/docs/endpoint-types#supported-endpoint-types-by-region) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | virtual-hosted | [`akamai`](https://opendal.apache.org/services/akamai/#configuration-reference) |
@@ -118,8 +115,7 @@ do not apply to it.
 | `tigris://` | [Tigris](https://www.tigrisdata.com/docs/sdks/s3/) | *(none)* | `https://t3.storage.dev` | `auto` (`region` overrides) | virtual-hosted | [`tigris`](https://opendal.apache.org/services/tigris/#configuration-reference) |
 | `wasabi://` | [Wasabi Object Storage](https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions) | `region` | `https://s3.<region>.wasabisys.com` | `region` | path | [`wasabi`](https://opendal.apache.org/services/wasabi/#configuration-reference) |
 
-Services marked `path only` reject `enable_virtual_host_style`. The other 11
-services accept `enable_virtual_host_style` (`'true'` or `'false'`).
+Services marked `path only` reject `enable_virtual_host_style`.
 
 ### Cloudflare R2
 
@@ -140,8 +136,7 @@ CREATE SECRET r2_lake (
 - Set either `account_id` or `endpoint`, not both.
 - `jurisdiction` (`eu`, `fedramp`, or `us`) combines with `account_id` to build
   `https://<account_id>.<jurisdiction>.r2.cloudflarestorage.com`.
-- Accepts `session_token` for temporary credentials together with
-  `access_key_id` and `secret_access_key`.
+- Accepts `session_token` for temporary credentials.
 - **Multipart uploads.** R2 requires equal-size parts, so `r2://` writes 8 MiB
   parts by default unless `io_config` sets `write.chunk_size`. When connecting
   to R2 through `s3://`, set `write.chunk_size` yourself or large writes fail
@@ -166,32 +161,6 @@ CREATE SECRET r2_lake (
   Miniflare enforces equal-size multipart parts and only answers requests
   addressed to `localhost` or `127.0.0.1`.
 
-### IBM Cloud Object Storage
-
-Scheme: `ibm-cos://`
-
-```sql
-CREATE SECRET ibm_lake (
-    TYPE 'ibm-cos',
-    SCOPE 'ibm-cos://warehouse',
-    config MAP{
-        'endpoint': 'https://s3.us.cloud-object-storage.appdomain.cloud',
-        'access_key_id': '...',
-        'secret_access_key': '...'
-    }
-);
-```
-
-- Quote the hyphenated scheme name in `TYPE 'ibm-cos'`.
-- Signing region defaults to `us-standard`; set `region` to override it.
-
-### IDrive e2
-
-Scheme: `idrive-e2://`
-
-- Quote the hyphenated scheme name in `TYPE 'idrive-e2'`.
-- Requires `endpoint` and uses `path only` addressing.
-
 ### IONOS Cloud Object Storage
 
 Scheme: `ionos://`
@@ -199,7 +168,6 @@ Scheme: `ionos://`
 - Maps `de` to `eu-central-1` and builds endpoints for `eu-central-2`,
   `eu-central-3`, `eu-central-4`, `eu-south-2`, and `us-central-1`. Set
   `endpoint` for any other region or alias.
-- Uses `path only` addressing.
 
 ### MinIO
 
@@ -217,14 +185,11 @@ CREATE SECRET minio_lake (
 );
 ```
 
-- Requires `endpoint`. Signing region defaults to `auto`; set `region` to
-  override it.
-- Accepts `session_token` for temporary credentials together with
-  `access_key_id` and `secret_access_key`.
+- Accepts `session_token` for temporary credentials.
 - Accepts `skip_signature` (`'true'` or `'false'`) for unsigned requests. Do
   not combine it with direct credentials.
-- Uses path-style addressing by default. Set `enable_virtual_host_style` to
-  `'true'` when MinIO serves buckets through `MINIO_DOMAIN`.
+- Set `enable_virtual_host_style` to `'true'` when MinIO serves buckets through
+  `MINIO_DOMAIN`.
 
 ### Neon Object Storage
 
@@ -233,15 +198,13 @@ Scheme: `neon://`
 - Reads the signing region from a standard
   `https://<branch>.storage.<cell>.<region>.aws.neon.tech` URL, and requires
   `region` for any other endpoint.
-- Uses `path only` addressing.
 
 ### Oracle Cloud Infrastructure Object Storage
 
 Scheme: `oci://`
 
-- Derives the commercial OC1 path-style endpoint from `region` and `namespace`.
-  Set `endpoint` for another realm (`namespace` is then optional).
-- Uses `path only` addressing. For OCI's virtual-hosted endpoint, use `s3://`.
+- Derives the commercial OC1 path-style endpoint. Set `endpoint` for another
+  realm. For OCI's virtual-hosted endpoint, use `s3://`.
 
 ### Tigris
 
@@ -258,9 +221,7 @@ CREATE SECRET tigris_lake (
 );
 ```
 
-- Uses `https://t3.storage.dev` and virtual-hosted addressing by default.
-- Accepts `session_token` for temporary credentials together with
-  `access_key_id` and `secret_access_key`.
+- Accepts `session_token` for temporary credentials.
 
 ### Wasabi Object Storage
 
@@ -280,5 +241,4 @@ CREATE SECRET wasabi_lake (
 
 - Builds endpoints for Wasabi's documented regions. Set `endpoint` for any
   other region or alias.
-- Accepts `session_token` for temporary credentials together with
-  `access_key_id` and `secret_access_key`.
+- Accepts `session_token` for temporary credentials.

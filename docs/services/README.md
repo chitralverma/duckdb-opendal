@@ -40,9 +40,6 @@ CREATE SECRET <name> (
 );
 ```
 
-Put single quotes around a hyphenated scheme in `TYPE`, such as `TYPE 'ibm-cos'`
-and `TYPE 'idrive-e2'`.
-
 | Scheme                                               | Authority    | Usually required in `config`                                        |
 | ---------------------------------------------------- | ------------ | ------------------------------------------------------------------- |
 | `fs://`                                              | *(empty)*    | `root`                                                              |
