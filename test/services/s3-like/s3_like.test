@@ -1,0 +1,171 @@
+# name: test/services/s3-like/s3_like.test
+# description: 15 S3-compatible services work against pgsty/silo through their own scheme and secret type
+# group: [s3-like]
+
+# Only the s3-like config sets OPENDAL_S3_LIKE_ENDPOINT, so other configs skip this file.
+# The tests run against pgsty/silo (a maintained MinIO fork), not against each hosted vendor.
+# Cloudflare R2 runs separately in test/services/r2/ on Miniflare to enforce equal-size multipart uploads.
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_S3_LIKE_ENDPOINT
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+query I
+SELECT list_sort(list(scheme))
+FROM opendal_schemes()
+WHERE scheme IN (
+    'akamai', 'exoscale', 'hetzner', 'ibm-cos', 'idrive-e2', 'ionos',
+    'minio', 'neon', 'oci', 'ovhcloud', 'qingstor', 'scaleway', 'spaces',
+    'tigris', 'wasabi'
+);
+----
+[akamai, exoscale, hetzner, ibm-cos, idrive-e2, ionos, minio, neon, oci, ovhcloud, qingstor, scaleway, spaces, tigris, wasabi]
+
+# Missing-secret hints quote hyphenated secret types so the suggested SQL parses.
+query IIII
+SELECT scheme, supported, usable, message LIKE '%TYPE ''ibm-cos''%'
+FROM opendal_info('ibm-cos://{OPENDAL_S3_LIKE_BUCKET}/s3-like/unconfigured.parquet');
+----
+ibm-cos	true	false	true
+
+# Service config validation rejects missing required keys and generic S3 keys.
+statement ok
+CREATE SECRET minio_no_endpoint (TYPE minio, SCOPE 'minio://no-endpoint', config MAP{});
+
+query II
+SELECT usable, message LIKE '%endpoint is required for MinIO%'
+FROM opendal_info('minio://no-endpoint/a.parquet');
+----
+false	true
+
+statement ok
+CREATE SECRET minio_s3_key (
+    TYPE minio, SCOPE 'minio://s3-key',
+    config MAP{'endpoint': '{OPENDAL_S3_LIKE_ENDPOINT}', 'disable_ec2_metadata': 'true'}
+);
+
+query II
+SELECT usable, message LIKE '%unknown field `disable_ec2_metadata`%'
+FROM opendal_info('minio://s3-key/a.parquet');
+----
+false	true
+
+# DuckDB writes an existing non-claimed S3-compatible file to a temp object, then moves it over the target.
+# The S3 API has no rename, so the move copies the object and deletes the temp object.
+statement ok
+COPY (SELECT 1 AS x) TO 'minio://{OPENDAL_S3_LIKE_BUCKET}/svc/ow/data.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS x FROM range(5)) TO 'minio://{OPENDAL_S3_LIKE_BUCKET}/svc/ow/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('minio://{OPENDAL_S3_LIKE_BUCKET}/svc/ow/data.parquet');
+----
+5
+
+query I
+SELECT count(*) FROM glob('minio://{OPENDAL_S3_LIKE_BUCKET}/svc/ow/*');
+----
+1
+
+foreach scheme akamai exoscale hetzner ibm-cos idrive-e2 ionos minio neon oci ovhcloud qingstor scaleway spaces tigris wasabi
+
+statement ok
+CREATE SECRET (
+    TYPE '{scheme}',
+    SCOPE '{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}',
+    config map_concat(
+        MAP{
+            'endpoint': '{OPENDAL_S3_LIKE_ENDPOINT}',
+            'access_key_id': '{OPENDAL_S3_LIKE_ACCESS_KEY_ID}',
+            'secret_access_key': '{OPENDAL_S3_LIKE_SECRET_ACCESS_KEY}',
+            'disable_config_load': 'true'
+        },
+        CASE '{scheme}'
+            WHEN 'akamai' THEN MAP{'enable_virtual_host_style': 'false'}
+            WHEN 'exoscale' THEN MAP{'zone': '{OPENDAL_S3_LIKE_REGION}'}
+            WHEN 'hetzner' THEN MAP{'region': '{OPENDAL_S3_LIKE_REGION}', 'enable_virtual_host_style': 'false'}
+            WHEN 'ibm-cos' THEN MAP{}
+            WHEN 'idrive-e2' THEN MAP{}
+            WHEN 'ionos' THEN MAP{'region': '{OPENDAL_S3_LIKE_REGION}'}
+            WHEN 'minio' THEN MAP{}
+            WHEN 'neon' THEN MAP{'region': '{OPENDAL_S3_LIKE_REGION}'}
+            WHEN 'oci' THEN MAP{'region': '{OPENDAL_S3_LIKE_REGION}'}
+            WHEN 'ovhcloud' THEN MAP{'region': '{OPENDAL_S3_LIKE_REGION}', 'enable_virtual_host_style': 'false'}
+            WHEN 'qingstor' THEN MAP{'zone': '{OPENDAL_S3_LIKE_REGION}'}
+            WHEN 'scaleway' THEN MAP{'region': '{OPENDAL_S3_LIKE_REGION}'}
+            WHEN 'spaces' THEN MAP{'enable_virtual_host_style': 'false'}
+            WHEN 'tigris' THEN MAP{'enable_virtual_host_style': 'false'}
+            WHEN 'wasabi' THEN MAP{'region': '{OPENDAL_S3_LIKE_REGION}'}
+        END
+    )
+);
+
+query III
+SELECT scheme = '{scheme}', supported, usable
+FROM opendal_info('{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/a.parquet');
+----
+true	true	true
+
+statement ok
+COPY (SELECT range AS id, range * 2 AS v FROM range(5))
+TO '{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/a.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range + 5 AS id, (range + 5) * 2 AS v FROM range(5))
+TO '{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/sub/b.parquet' (FORMAT parquet);
+
+query III
+SELECT count(*), sum(id), sum(v)
+FROM read_parquet('{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/a.parquet');
+----
+5	10	20
+
+query I
+SELECT list(file) = [
+    '{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/a.parquet',
+    '{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/sub/b.parquet'
+]
+FROM (
+    SELECT file
+    FROM glob('{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/**/*.parquet')
+    ORDER BY file
+);
+----
+true
+
+query III
+SELECT count(*), sum(id), sum(v)
+FROM read_parquet('{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/**/*.parquet');
+----
+10	45	90
+
+query II
+SELECT
+    list(path) = [
+        's3-like/{scheme}/a.parquet',
+        's3-like/{scheme}/sub/b.parquet'
+    ],
+    bool_and(metadata.content_length > 0)
+FROM (
+    SELECT path, metadata
+    FROM opendal_ls('{scheme}://{OPENDAL_S3_LIKE_BUCKET}/s3-like/{scheme}/', recursive := true)
+    WHERE metadata.mode = 'file'
+    ORDER BY path
+);
+----
+true	true
+
+query I
+SELECT coalesce(sum(count), 0) > 0
+FROM opendal_metrics()
+WHERE scheme = '{scheme}' AND metric = 'http_request_duration_seconds';
+----
+true
+
+endloop

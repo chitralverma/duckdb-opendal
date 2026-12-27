@@ -1,4 +1,4 @@
-# pgsty/silo for the `minio://` test tier.
+# pgsty/silo for the S3-compatible services test tier (minio:// and 14 hosted services).
 # MinIO publishes no community images. pgsty/silo is the maintained MinIO fork that OpenDAL CI uses.
 # The image also ships `mc`, so `init` uses the same image.
 
@@ -6,7 +6,7 @@ x-silo-image: &silo-image
   docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46
 
 services:
-  minio:
+  silo:
     image: *silo-image
     ports:
       - "127.0.0.1::9000"
@@ -24,11 +24,11 @@ services:
     image: *silo-image
     profiles: ["init"]
     depends_on:
-      minio:
+      silo:
         condition: service_healthy
     volumes:
       - ../fixtures:/fixtures:ro
       - ./init.sh:/init.sh:ro
     environment:
-      ENDPOINT: http://minio:9000
+      ENDPOINT: http://silo:9000
     entrypoint: ["/bin/sh", "/init.sh"]

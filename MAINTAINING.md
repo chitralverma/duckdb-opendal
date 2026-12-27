@@ -151,7 +151,7 @@ for the full checklist.
 1. Confirm that no [version PR](#the-version-pr) is open (merge it first if one
    exists) and that `version` in `opendal/Cargo.toml` on `main` is the version
    `X.Y.Z` to release.
-2. Check the DuckDB, OpenDAL and services cells of the top row in the
+2. Check the DuckDB and OpenDAL cells of the top row in the
    [compatibility matrix](README.md#compatibility).
 3. Wait until the `main` `push` run for that commit succeeds. Record its commit
    SHA as the release commit.
