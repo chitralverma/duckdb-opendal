@@ -1,19 +1,60 @@
-# `s3://` — S3 and S3-compatible storage
+# S3 and S3-compatible services
 
-Amazon S3, and anything else that speaks the S3 API — MinIO, Cloudflare R2,
-Ceph, Wasabi, and so on. They all use the `s3` secret type; only the endpoint
-and addressing style differ. MinIO and R2 also have their own schemes, see
-[minio-r2](minio-r2.md).
+`s3://` connects to Amazon S3 and any store that speaks the S3 API. Sixteen
+S3-compatible providers also have their own URL scheme and secret type with
+provider defaults and narrower config validation. For another S3-compatible
+store, or options a dedicated service omits, use `s3://`.
+
+This project tests `s3://` against Floci (`test/services/s3/`), `r2://` against
+Miniflare (`test/services/r2/`), and `minio://` plus the 14 hosted
+S3-compatible services against `pgsty/silo`, a maintained MinIO fork
+(`test/services/s3-like/`), not against each hosted vendor's live service.
 
 ## URL
 
 ```text
-s3://bucket/path/to/object
+<scheme>://bucket/path/to/object
 ```
 
-The authority is the **bucket**.
+The authority is the **bucket** (for example `s3://warehouse/events/2026.parquet`
+or `r2://warehouse/events/2026.parquet`).
 
-## Secret
+## Common secret options
+
+Put single quotes around a hyphenated scheme in `TYPE` (`TYPE 'ibm-cos'`,
+`TYPE 'idrive-e2'`).
+
+These keys work in `config` across `s3` and the S3-compatible services:
+
+- `access_key_id` and `secret_access_key` must be set together. Without them,
+  each service falls back to `AWS_*` environment variables and the shared AWS
+  credentials file (`s3://` also checks AWS IAM credential providers).
+- `disable_config_load` (`'true'` or `'false'`) turns off `AWS_*` environment
+  variables and shared credential files. On the 16 S3-compatible services, set
+  both `access_key_id` and `secret_access_key` when `'true'` (unless `minio`
+  sets `skip_signature`).
+- `endpoint` sets an explicit HTTP(S) base URL.
+- `root` sets a prefix inside the bucket. The default is `/`.
+- `enable_virtual_host_style` (`'true'` or `'false'`) chooses virtual-hosted
+  or path-style URLs on services that allow it. Virtual-hosted addressing
+  requires a DNS endpoint and a lowercase DNS-label bucket name. When pointing
+  a virtual-hosted service at an IP address or local server, set
+  `enable_virtual_host_style` to `'false'`.
+
+## Notes
+
+- **Counterpart:** [`httpfs`](../coexistence.md#claimed-schemes) for `s3://`
+  and all 16 S3-compatible services. `s3://` and `r2://` are
+  [shared schemes](../coexistence.md#terms). `httpfs` serves the other 15
+  services through `s3://`, and none of those 15 schemes are claimed by DuckDB
+  core or a core extension.
+- **Multipart uploads.** Large writes use multipart uploads. Tune concurrency
+  and part size with `io_config` (see
+  [configuration](../configuration.md#io_config)).
+- **Signature errors.** If a service rejects requests with a signature error,
+  check `region` and `enable_virtual_host_style`.
+
+## Amazon S3 (`s3://`)
 
 ```sql
 CREATE SECRET warehouse (
@@ -32,14 +73,11 @@ SELECT * FROM read_parquet('s3://warehouse/events/2026.parquet');
 For all `config` keys, see the OpenDAL
 [`s3` configuration reference](https://opendal.apache.org/services/s3/#configuration-reference).
 
-## S3-compatible services
-
-Point `endpoint` at the service. Self-hosted ones usually also need path-style
-addressing:
+To connect another S3-compatible store through `s3://`, point `endpoint` at the
+service. Self-hosted gateways usually need path-style addressing:
 
 ```sql
--- MinIO (and most self-hosted gateways)
-CREATE SECRET minio (
+CREATE SECRET generic_s3 (
     TYPE s3,
     SCOPE 's3://warehouse',
     config MAP{
@@ -50,28 +88,157 @@ CREATE SECRET minio (
         'enable_virtual_host_style': 'false'
     }
 );
+```
 
--- Cloudflare R2: one endpoint per account, region is always `auto`
-CREATE SECRET r2 (
-    TYPE s3,
-    SCOPE 's3://warehouse',
+- `httpfs` also serves `s3a://`, `s3n://`, and URLs with query parameters such
+  as `versionId` or a pre-signed signature. `s3://` in this extension rejects
+  query strings.
+
+## S3-compatible services
+
+| Scheme | Provider | Required in `config` | Default endpoint | Signing region | Default addressing | Reference |
+| ------ | -------- | -------------------- | ---------------- | -------------- | ------------------ | --------- |
+| `akamai://` | [Akamai Cloud Object Storage](https://techdocs.akamai.com/cloud-computing/docs/endpoint-types#supported-endpoint-types-by-region) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | virtual-hosted | [`akamai`](https://opendal.apache.org/services/akamai/#configuration-reference) |
+| `exoscale://` | [Exoscale Simple Object Storage](https://community.exoscale.com/product/storage/object-storage/quick-start/) | `zone` | `https://sos-<zone>.exo.io` | `zone` | path | [`exoscale`](https://opendal.apache.org/services/exoscale/#configuration-reference) |
+| `hetzner://` | [Hetzner Object Storage](https://docs.hetzner.com/storage/object-storage/getting-started/using-s3-api-tools/) | `location` (or `endpoint` and `region`) | `https://<location>.your-objectstorage.com` | `location` (`region` overrides) | virtual-hosted | [`hetzner`](https://opendal.apache.org/services/hetzner/#configuration-reference) |
+| `ibm-cos://` | [IBM Cloud Object Storage](https://cloud.ibm.com/docs/cloud-object-storage?topic=cloud-object-storage-endpoints) | `endpoint` | *(none)* | `us-standard` (`region` overrides) | path | [`ibm-cos`](https://opendal.apache.org/services/ibm-cos/#configuration-reference) |
+| `idrive-e2://` | [IDrive e2](https://www.idrive.com/s3-storage-e2/region-endpoints) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | path only | [`idrive-e2`](https://opendal.apache.org/services/idrive-e2/#configuration-reference) |
+| `ionos://` | [IONOS Cloud Object Storage](https://docs.ionos.com/cloud/backup-and-storage/ionos-object-storage/endpoints) | `region` | `https://s3.<region>.ionoscloud.com` | `region` | path only | [`ionos`](https://opendal.apache.org/services/ionos/#configuration-reference) |
+| `minio://` | MinIO | `endpoint` | *(none)* | `auto` (`region` overrides) | path | [`minio`](https://opendal.apache.org/services/minio/#configuration-reference) |
+| `neon://` | [Neon Object Storage](https://neon.com/docs/storage/get-started) | `endpoint` (`region` for custom `endpoint`) | *(none)* | from branch URL (`region` overrides) | path only | [`neon`](https://opendal.apache.org/services/neon/#configuration-reference) |
+| `oci://` | [Oracle Cloud Infrastructure Object Storage](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/s3compatibleapi.htm) | `region`, `namespace` (`namespace` optional with `endpoint`) | `https://<namespace>.compat.objectstorage.<region>.oci.customer-oci.com` | `region` | path only | [`oci`](https://opendal.apache.org/services/oci/#configuration-reference) |
+| `ovhcloud://` | [OVHcloud Object Storage](https://docs.ovhcloud.com/en/guides/storage-and-backup/object-storage/s3-location) | `region` | `https://s3.<region>.io.cloud.ovh.net` | `region` | virtual-hosted | [`ovhcloud`](https://opendal.apache.org/services/ovhcloud/#configuration-reference) |
+| `qingstor://` | [QingStor Object Storage](https://docsv4.qingcloud.com/user_guide/storage/object_storage/s3/intro/) | `zone` | `https://s3.<zone>.qsstor.com` | `zone` | path | [`qingstor`](https://opendal.apache.org/services/qingstor/#configuration-reference) |
+| `r2://` | [Cloudflare R2](https://developers.cloudflare.com/r2/api/s3/api/) | `account_id` (or `endpoint`) | `https://<account_id>.r2.cloudflarestorage.com` | `auto` | path only | [`r2`](https://opendal.apache.org/services/r2/#configuration-reference) |
+| `scaleway://` | [Scaleway Object Storage](https://github.com/scaleway/docs-content/blob/main/pages/object-storage/api-clients/cli-tools-and-clients.mdx) | `region` | `https://s3.<region>.scw.cloud` | `region` | path | [`scaleway`](https://opendal.apache.org/services/scaleway/#configuration-reference) |
+| `spaces://` | [DigitalOcean Spaces](https://docs.digitalocean.com/products/spaces/reference/aws-sdks/) | `datacenter` (optional with `endpoint`) | `https://<datacenter>.digitaloceanspaces.com` | `us-east-1` (`region` overrides) | virtual-hosted | [`spaces`](https://opendal.apache.org/services/spaces/#configuration-reference) |
+| `tigris://` | [Tigris](https://www.tigrisdata.com/docs/sdks/s3/) | *(none)* | `https://t3.storage.dev` | `auto` (`region` overrides) | virtual-hosted | [`tigris`](https://opendal.apache.org/services/tigris/#configuration-reference) |
+| `wasabi://` | [Wasabi Object Storage](https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions) | `region` | `https://s3.<region>.wasabisys.com` | `region` | path | [`wasabi`](https://opendal.apache.org/services/wasabi/#configuration-reference) |
+
+Services marked `path only` reject `enable_virtual_host_style`.
+
+### Cloudflare R2
+
+Scheme: `r2://`
+
+```sql
+CREATE SECRET r2_lake (
+    TYPE r2,
+    SCOPE 'r2://warehouse',
     config MAP{
+        'account_id': '<account-id>',
         'access_key_id': '...',
-        'secret_access_key': '...',
-        'region': 'auto',
-        'endpoint': 'https://<account-id>.r2.cloudflarestorage.com'
+        'secret_access_key': '...'
     }
 );
 ```
 
-If a service rejects requests with a signature error, the usual culprits are the
-region and `enable_virtual_host_style`.
+- Set either `account_id` or `endpoint`, not both.
+- `jurisdiction` (`eu`, `fedramp`, or `us`) combines with `account_id` to build
+  `https://<account_id>.<jurisdiction>.r2.cloudflarestorage.com`.
+- Accepts `session_token` for temporary credentials.
+- **Multipart uploads.** R2 requires equal-size parts, so `r2://` writes 8 MiB
+  parts by default unless `io_config` sets `write.chunk_size`. When connecting
+  to R2 through `s3://`, set `write.chunk_size` yourself or large writes fail
+  at completion.
+- **Local emulator.** Cloudflare's
+  [Miniflare](https://developers.cloudflare.com/r2/local-development/) (what
+  `wrangler dev` runs) serves a local R2 bucket over the S3 API once the
+  binding has S3 credentials. Point `endpoint` at `/cdn-cgi/local/r2/s3`:
 
-## Notes
+  ```sql
+  CREATE SECRET r2_local (
+      TYPE r2,
+      SCOPE 'r2://warehouse',
+      config MAP{
+          'endpoint': 'http://127.0.0.1:8787/cdn-cgi/local/r2/s3',
+          'access_key_id': 'local-access-key-id',
+          'secret_access_key': 'local-secret-access-key'
+      }
+  );
+  ```
 
-- **Counterpart:** [`httpfs`](../coexistence.md#claimed-schemes). `s3://` is a
-  [shared scheme](../coexistence.md#terms). `httpfs` also serves `s3a://` and
-  `s3n://`, and URLs with query parameters such as `versionId` or a pre-signed
-  signature. This service rejects query strings.
-- Large writes use multipart uploads; tune concurrency and part size with
-  `io_config` (see [configuration](../configuration.md)).
+  Miniflare enforces equal-size multipart parts and only answers requests
+  addressed to `localhost` or `127.0.0.1`.
+
+### IONOS Cloud Object Storage
+
+Scheme: `ionos://`
+
+- Maps `de` to `eu-central-1` and builds endpoints for `eu-central-2`,
+  `eu-central-3`, `eu-central-4`, `eu-south-2`, and `us-central-1`. Set
+  `endpoint` for any other region or alias.
+
+### MinIO
+
+Scheme: `minio://`
+
+```sql
+CREATE SECRET minio_lake (
+    TYPE minio,
+    SCOPE 'minio://warehouse',
+    config MAP{
+        'endpoint': 'http://127.0.0.1:9000',
+        'access_key_id': 'minioadmin',
+        'secret_access_key': 'minioadmin'
+    }
+);
+```
+
+- Accepts `session_token` for temporary credentials.
+- Accepts `skip_signature` (`'true'` or `'false'`) for unsigned requests. Do
+  not combine it with direct credentials.
+- Set `enable_virtual_host_style` to `'true'` when MinIO serves buckets through
+  `MINIO_DOMAIN`.
+
+### Neon Object Storage
+
+Scheme: `neon://`
+
+- Reads the signing region from a standard
+  `https://<branch>.storage.<cell>.<region>.aws.neon.tech` URL, and requires
+  `region` for any other endpoint.
+
+### Oracle Cloud Infrastructure Object Storage
+
+Scheme: `oci://`
+
+- Derives the commercial OC1 path-style endpoint. Set `endpoint` for another
+  realm. For OCI's virtual-hosted endpoint, use `s3://`.
+
+### Tigris
+
+Scheme: `tigris://`
+
+```sql
+CREATE SECRET tigris_lake (
+    TYPE tigris,
+    SCOPE 'tigris://warehouse',
+    config MAP{
+        'access_key_id': '...',
+        'secret_access_key': '...'
+    }
+);
+```
+
+- Accepts `session_token` for temporary credentials.
+
+### Wasabi Object Storage
+
+Scheme: `wasabi://`
+
+```sql
+CREATE SECRET wasabi_lake (
+    TYPE wasabi,
+    SCOPE 'wasabi://warehouse',
+    config MAP{
+        'region': 'eu-west-2',
+        'access_key_id': '...',
+        'secret_access_key': '...'
+    }
+);
+```
+
+- Builds endpoints for Wasabi's documented regions. Set `endpoint` for any
+  other region or alias.
+- Accepts `session_token` for temporary credentials.

@@ -28,8 +28,8 @@ version PR) is the version to release.
 1. **Confirm the release version on `main`.** Check that no
    [version PR](../../../MAINTAINING.md#the-version-pr) is open (merge it first
    if one exists) and read `X.Y.Z` from `opendal/Cargo.toml`.
-2. **Verify the compatibility matrix.** Check the DuckDB, OpenDAL `rev`, and
-   services cells of the top row in `README.md`. Fix any stale cell on `main`
+2. **Verify the compatibility matrix.** Check the DuckDB and OpenDAL `rev`
+   cells of the top row in `README.md`. Fix any stale cell on `main`
    before tagging.
 3. **Wait for the green `main` `push` run** at the release commit `<release-sha>`:
    ```sh

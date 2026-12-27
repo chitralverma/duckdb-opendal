@@ -1,0 +1,17 @@
+{
+  "description": "opendal common suite over minio:// and 14 S3-compatible services (pgsty/silo)",
+  "init_script": "test/services/s3-like/secret.sql",
+  "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
+  "test_env": [
+    { "env_name": "OPENDAL_BASE", "env_value": "minio://warehouse/odfs-minio" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "minio" },
+    { "env_name": "OPENDAL_VERSIONED_BASE", "env_value": "minio://versioned/odfs-minio" },
+    { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "minio://warehouse/external" },
+    { "env_name": "OPENDAL_S3_LIKE_BUCKET", "env_value": "warehouse" },
+    { "env_name": "OPENDAL_S3_LIKE_ENDPOINT", "env_value": "http://${OPENDAL_TIER_ADDRESS}" },
+    { "env_name": "OPENDAL_S3_LIKE_ACCESS_KEY_ID", "env_value": "minioadmin" },
+    { "env_name": "OPENDAL_S3_LIKE_SECRET_ACCESS_KEY", "env_value": "minioadmin" },
+    { "env_name": "OPENDAL_S3_LIKE_REGION", "env_value": "us-east-1" },
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "minio://warehouse/external/ext_big.parquet" }
+  ]
+}

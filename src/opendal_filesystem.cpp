@@ -36,6 +36,15 @@ static bool SchemeIsOverridden(const std::string &scheme) {
 	return g_override_schemes.find(scheme) != g_override_schemes.end();
 }
 
+static std::string FormatSecretType(const std::string &scheme) {
+	for (unsigned char c : scheme) {
+		if (!std::isalnum(c) && c != '_') {
+			return "'" + scheme + "'";
+		}
+	}
+	return scheme;
+}
+
 void OpenDalFileSystem::SetOverrideSchemes(const std::string &csv) {
 	std::unordered_set<std::string> set;
 	std::string cur;
@@ -433,8 +442,8 @@ OdOperator *OpenDalFileSystem::BuildOperator(const std::string &scheme, const st
 		// config (fs 'root', s3 creds/region); point the user at CREATE SECRET.
 		if (secret_name.empty() && err.code != OdErrorCode::InvalidOption) {
 			message += "\nhint: no secret is configured for scheme '" + scheme +
-			           "'. Provide required settings via CREATE SECRET (TYPE " + scheme + ", SCOPE '" + uri +
-			           "', config MAP{...}).";
+			           "'. Provide required settings via CREATE SECRET (TYPE " + FormatSecretType(scheme) +
+			           ", SCOPE '" + uri + "', config MAP{...}).";
 		}
 		throw IOException(message);
 	}
