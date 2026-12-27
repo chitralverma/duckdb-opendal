@@ -26,8 +26,7 @@ CREATE SECRET webhdfs_warehouse (
     SCOPE 'webhdfs://namenode.example.com:9870',
     config MAP{
         'user_name': 'analytics',
-        'atomic_write_dir': '/tmp/opendal',
-        'disable_list_batch': 'true'
+        'atomic_write_dir': '/tmp/opendal'
     }
 );
 
@@ -43,8 +42,7 @@ CREATE SECRET webhdfs_tls (
     config MAP{
         'endpoint': 'https://namenode.example.com:9871',
         'delegation': '<token>',
-        'atomic_write_dir': '/tmp/opendal',
-        'disable_list_batch': 'true'
+        'atomic_write_dir': '/tmp/opendal'
     }
 );
 
@@ -64,30 +62,30 @@ clients need only one host port.
 ## Notes
 
 - **Set `atomic_write_dir` for large writes.** Without `atomic_write_dir`,
-  `write_can_multi` is `false` and multi-chunk writes fail with `Unsupported`.
-  Set `atomic_write_dir` to a writable staging directory on HDFS (such as
-  `'/tmp/opendal'`). The writer uploads each block there, joins them with
-  `op=CONCAT`, and renames the file into place.
-- **Overwriting an existing file with `COPY ... TO`.** OpenDAL's `webhdfs`
-  backend supports neither `rename` nor `copy`. When overwriting an existing
-  file on a scheme outside DuckDB's built-in remote list, DuckDB writes to a
-  temporary file and moves it onto the target, which fails on `webhdfs://`.
-  Pass `USE_TMP_FILE false` to `COPY ... TO` when overwriting an existing file.
-- **Directories with more than 1,000 entries.** By default OpenDAL lists
-  directories with `LISTSTATUS_BATCH` (requires HDFS 2.8 or newer). In OpenDAL
-  `bb5000b`, `LISTSTATUS_BATCH` sends `startAfter` instead of Hadoop's
-  lowercase `startafter`, so listings that span more than one batch (default
-  1,000 entries) fail on the second page. Set `'disable_list_batch': 'true'` in
-  `config` to list with `LISTSTATUS`.
-- **Unsupported operations and options.** `webhdfs` does not support
-  server-side `rename`, `copy`, recursive listing, or `write_with_if_not_exists`.
-  `opendal_copy` streams data through DuckDB and rejects `if_not_exists := true`.
-- **Observability and caching.** WebHDFS sends HTTP requests through OpenDAL,
-  so HTTP metrics, query profiling, `HTTP` logs, and
+  multi-chunk writes fail with `Unsupported` (`capabilities['write_can_multi']`
+  is `false` in `opendal_info`). Set `atomic_write_dir` to a writable staging
+  directory on HDFS (such as `'/tmp/opendal'`). The writer uploads each block
+  there, joins them with `op=CONCAT`, and renames the file into place.
+- **Overwriting an existing file with `COPY ... TO`.** `webhdfs://` supports
+  neither server-side `rename` nor `copy`. When overwriting an existing file on
+  a scheme outside DuckDB's built-in remote list, DuckDB writes to a temporary
+  file and moves it onto the target, which fails on `webhdfs://`. Pass
+  `USE_TMP_FILE false` to `COPY ... TO` when overwriting an existing file.
+- **Directory listing mode.** By default `webhdfs://` sets `disable_list_batch`
+  to `'true'` and lists directories with `LISTSTATUS`, because
+  `LISTSTATUS_BATCH` fails past the first batch. Set
+  `'disable_list_batch': 'false'` in `config` only if your server requires
+  batched listing and directories stay within one batch.
+- **Unsupported operations and options.** `webhdfs://` does not support
+  server-side `rename`, `copy`, recursive listing, or conditional create
+  (`if_not_exists`). `opendal_copy` streams data through DuckDB and rejects
+  `if_not_exists := true`.
+- **Observability and caching.** WebHDFS uses HTTP, so HTTP metrics, query
+  profiling, `HTTP` logs, and
   [`concurrent_limit`](../configuration.md#io_config) apply. On a cold
-  [data cache](../caching.md) read, WebHDFS `op=OPEN` returns no ETag or
-  `Content-Range` header. The cache layer cancels one initial probe request
-  (`http_connection_errors_total` increases by 1), calls `GETFILESTATUS`, and
-  then caches the chunk. DuckDB's
+  [data cache](../caching.md) (`cache_config`) read, WebHDFS `op=OPEN` returns
+  no ETag or `Content-Range` header. The data cache cancels one initial read
+  probe (`http_connection_errors_total` increases by 1), calls `GETFILESTATUS`,
+  and then caches the chunk. DuckDB's
   [external file cache](../caching.md#duckdbs-external-file-cache) does not
   keep `webhdfs://` data by default.

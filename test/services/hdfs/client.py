@@ -79,7 +79,12 @@ def main() -> int:
         with open(site_path, "w", encoding="utf-8") as handle:
             handle.write(HDFS_SITE_TEMPLATE.format(namenode=escape(nn_addr)))
         env = {**os.environ, "HADOOP_CONF_DIR": conf_dir, "HADOOP_USER_NAME": "root"}
-        return subprocess.run(sys.argv[1:], env=env, check=False).returncode
+        cmd = list(sys.argv[1:])
+        if os.name == "nt":
+            cmd[0] = os.path.normpath(cmd[0])
+            if not os.path.exists(cmd[0]) and os.path.exists(cmd[0] + ".exe"):
+                cmd[0] += ".exe"
+        return subprocess.run(cmd, env=env, check=False).returncode
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@
   ],
   "skip_tests": [
     {
-      "reason": "WebHDFS op=OPEN sends no identity headers, so the cache layer cancels its first probe read and falls back to stat before caching.",
+      "reason": "WebHDFS op=OPEN sends no identity headers, so the data cache cancels its first probe read and falls back to stat before caching.",
       "paths": ["test/sql/cache.test"]
     }
   ]

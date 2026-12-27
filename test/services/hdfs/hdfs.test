@@ -184,3 +184,50 @@ query II
 SELECT count(*), max(id) FROM read_parquet('hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/big.parquet');
 ----
 250000	249999
+
+# Data cache serves repeated and ranged reads without duplicating into DuckDB's
+# external file cache, and emits no HTTP metrics.
+statement ok
+SET cache_local_files = true;
+
+statement ok
+CREATE SECRET hdfs_cached (
+    TYPE hdfs, SCOPE 'hdfs://{OPENDAL_HDFS_AUTHORITY}/external/ext_big.parquet',
+    cache_config MAP{'memory_size': '64 MiB'}
+);
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT num_rows FROM parquet_file_metadata('hdfs://{OPENDAL_HDFS_AUTHORITY}/external/ext_big.parquet');
+----
+250000
+
+query I
+SELECT num_rows FROM parquet_file_metadata('hdfs://{OPENDAL_HDFS_AUTHORITY}/external/ext_big.parquet');
+----
+250000
+
+query II
+SELECT count(*), sum(id) FROM read_parquet('hdfs://{OPENDAL_HDFS_AUTHORITY}/external/ext_big.parquet');
+----
+250000	31249875000
+
+query I
+SELECT count(*) FROM duckdb_external_file_cache()
+WHERE path = 'hdfs://{OPENDAL_HDFS_AUTHORITY}/external/ext_big.parquet';
+----
+0
+
+query I
+SELECT count(*) FROM opendal_metrics()
+WHERE secret_name = 'hdfs_cached' AND metric LIKE 'http_%';
+----
+0
+
+statement ok
+DROP SECRET hdfs_cached;
+
+statement ok
+SET cache_local_files = false;

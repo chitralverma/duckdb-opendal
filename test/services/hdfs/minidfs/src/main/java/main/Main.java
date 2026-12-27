@@ -74,6 +74,7 @@ public class Main {
         String seedDir = strOpt(opts, "seed-dir", "MINIDFS_SEED_DIR");
         String seedTarget = strOpt(opts, "seed-target", "MINIDFS_SEED_TARGET");
         String mkdirList = strOpt(opts, "mkdir", "MINIDFS_MKDIR");
+        String extraConf = strOpt(opts, "conf", "MINIDFS_CONF");
 
         MiniKdc kdc = null;
 
@@ -83,6 +84,14 @@ public class Main {
         Configuration conf = new Configuration();
         conf.set("dfs.blocksize", "16777216"); // 16 MiB instead of 128 MiB
         conf.setBoolean(DFSConfigKeys.DFS_NAMENODE_DELEGATION_TOKEN_ALWAYS_USE_KEY, true);
+        if (extraConf != null && !extraConf.isEmpty()) {
+            for (String entry : extraConf.split(",")) {
+                int eq = entry.indexOf('=');
+                if (eq > 0) {
+                    conf.set(entry.substring(0, eq).trim(), entry.substring(eq + 1).trim());
+                }
+            }
+        }
         if (flags.contains("trash")) {
             conf.set(FS_TRASH_INTERVAL_KEY, "60");
         }

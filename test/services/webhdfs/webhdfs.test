@@ -169,20 +169,30 @@ write multi is not supported when atomic is not set
 statement ok
 DROP SECRET webhdfs_no_atomic;
 
-# Default `LISTSTATUS_BATCH` (`disable_list_batch = false`) lists directories up to one batch.
+# Multi-page directory listing (> dfs.ls.limit = 10): default LISTSTATUS succeeds,
+# while explicit LISTSTATUS_BATCH (`disable_list_batch = false`) fails on page 2.
+statement ok
+COPY (SELECT range AS id FROM range(15))
+TO 'webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/batch' (FORMAT csv, PARTITION_BY (id), WRITE_PARTITION_COLUMNS, OVERWRITE_OR_IGNORE);
+
+query I
+SELECT count(*) FROM opendal_ls('webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/batch/');
+----
+15
+
 statement ok
 CREATE SECRET webhdfs_batch (
-    TYPE webhdfs, SCOPE 'webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/dir',
+    TYPE webhdfs, SCOPE 'webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/batch',
     config MAP{
         'user_name': 'root',
         'disable_list_batch': 'false'
     }
 );
 
-query I
-SELECT count(*) FROM opendal_ls('webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/dir/');
+statement error
+SELECT count(*) FROM opendal_ls('webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/batch/');
 ----
-1
+webhdfs LISTSTATUS_BATCH did not advance startAfter token
 
 statement ok
 DROP SECRET webhdfs_batch;

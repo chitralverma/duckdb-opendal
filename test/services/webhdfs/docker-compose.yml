@@ -16,8 +16,4 @@ services:
       MINIDFS_MKDIR: "/odfs,/tmp/atomic"
       MINIDFS_SEED_DIR: "/fixtures"
       MINIDFS_SEED_TARGET: "/external"
-    healthcheck:
-      test: ["CMD", "test", "-f", "/minidfs/target/test/core-site.xml"]
-      interval: 2s
-      timeout: 5s
-      retries: 60
+      MINIDFS_CONF: "dfs.ls.limit=10"

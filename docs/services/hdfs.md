@@ -100,8 +100,8 @@ The client reads `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and
 `mapred-site.xml` from one directory, in this order:
 
 1. `config_dir` in the secret. Setting `config_dir` stops the client from
-   reading `HADOOP_CONF_DIR` and `HADOOP_HOME`. Building the operator fails
-   with `ConfigInvalid` if `config_dir` is not an existing directory.
+   reading `HADOOP_CONF_DIR` and `HADOOP_HOME`. Opening a path fails with
+   `ConfigInvalid` if `config_dir` is not an existing directory.
 2. `HADOOP_CONF_DIR`.
 3. `$HADOOP_HOME/etc/hadoop`.
 
@@ -181,9 +181,13 @@ connect directly.
   See its
   [supported feature list](https://github.com/Kimahriman/hdfs-native#supported-hdfs-features)
   for details.
+- **Aborted writes.** HDFS writes do not support server-side abort. Default
+  `COPY ... TO` stages through a temporary file and removes it on error; a
+  failed or cancelled in-place write (`USE_TMP_FILE false`) can leave a partial
+  file.
 - **No HTTP metrics.** HDFS uses the NameNode RPC and DataNode transfer
-  protocols, not HTTP through OpenDAL. `opendal_metrics()` reports operation
-  metrics only, `HTTP` logs stay empty, and
+  protocols, not HTTP. `opendal_metrics()` reports operation metrics only,
+  `HTTP` logs stay empty, and
   [`concurrent_limit`](../configuration.md#io_config) does not cap RPC or
   DataNode connections.
 - **Caching.** DuckDB's
