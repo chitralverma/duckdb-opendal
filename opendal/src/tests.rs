@@ -1038,7 +1038,10 @@ fn scheme_membership_reads_registry() {
         assert!(sup("hdfs-native"));
     }
     #[cfg(feature = "services-webhdfs")]
-    assert!(sup("webhdfs"));
+    {
+        assert!(sup("webhdfs"));
+        assert!(sup("swebhdfs"));
+    }
     assert!(!sup("definitely_not_a_scheme"));
 
     let mut err = OdError::ok();
@@ -1375,41 +1378,143 @@ fn hdfs_operator_reuses_shared_runtime() {
 }
 
 #[cfg(feature = "services-webhdfs")]
-#[test]
-fn webhdfs_builds_operator_from_uri_and_config() {
-    init();
-    for (uri, config) in [
-        ("webhdfs://127.0.0.1:9870", &[][..]),
-        (
-            "webhdfs://",
-            &[("endpoint", "https://webhdfs.example.com:9871")][..],
-        ),
-    ] {
-        let op = build_operator(uri, config, &[])
-            .unwrap_or_else(|(_, message)| panic!("{uri}: {message}"));
-        let (scheme, backend) = unsafe { ((*op).scheme.clone(), (*op).op.info().scheme()) };
-        unsafe { od_operator_free(op) };
-        assert_eq!(scheme, "webhdfs");
-        assert_eq!(backend, "webhdfs");
+#[derive(Clone, Default)]
+struct CapturedUri(Arc<Mutex<Option<String>>>);
+
+#[cfg(feature = "services-webhdfs")]
+impl opendal::HttpTransport for CapturedUri {
+    async fn fetch(
+        &self,
+        req: http::Request<opendal::Buffer>,
+    ) -> opendal::Result<http::Response<opendal::HttpBody>> {
+        *self.0.lock().unwrap() = Some(req.uri().to_string());
+        Err(opendal::Error::new(
+            opendal::ErrorKind::Unexpected,
+            "request captured",
+        ))
     }
 }
 
 #[cfg(feature = "services-webhdfs")]
 #[test]
-fn webhdfs_rejects_authority_with_endpoint() {
+fn webhdfs_and_swebhdfs_resolve_scheme_and_endpoint() {
     init();
-    let result = build_operator(
-        "webhdfs://namenode.example.com:9871",
-        &[("endpoint", "https://namenode.example.com:9871")],
-        &[],
-    );
-    let (code, message) = match result {
-        Ok(op) => {
-            unsafe { od_operator_free(op) };
-            panic!("expected InvalidInput when both URL authority and endpoint are set");
-        }
-        Err(err) => err,
-    };
-    assert_eq!(code as i32, OdErrorCode::InvalidInput as i32);
-    assert!(message.contains("endpoint"), "{message}");
+    for (uri, config, expected_scheme, expected_prefix) in [
+        (
+            "webhdfs://127.0.0.1:9870",
+            &[][..],
+            "webhdfs",
+            "http://127.0.0.1:9870/webhdfs/v1/",
+        ),
+        (
+            "webhdfs://",
+            &[("endpoint", "https://webhdfs.example.com:9871")][..],
+            "webhdfs",
+            "https://webhdfs.example.com:9871/webhdfs/v1/",
+        ),
+        (
+            "webhdfs://WebHDFS.Example.com:9871",
+            &[(
+                "endpoint",
+                "https://webhdfs.example.com:9871/gateway/default",
+            )][..],
+            "webhdfs",
+            "https://webhdfs.example.com:9871/gateway/default/webhdfs/v1/",
+        ),
+        (
+            "swebhdfs://namenode.example.com:9871",
+            &[][..],
+            "swebhdfs",
+            "https://namenode.example.com:9871/webhdfs/v1/",
+        ),
+        (
+            "swebhdfs://",
+            &[("endpoint", "https://knox.example.com:8443/gateway/default")][..],
+            "swebhdfs",
+            "https://knox.example.com:8443/gateway/default/webhdfs/v1/",
+        ),
+        (
+            "swebhdfs://knox.example.com",
+            &[("endpoint", "https://knox.example.com:443/gateway/default")][..],
+            "swebhdfs",
+            "https://knox.example.com:443/gateway/default/webhdfs/v1/",
+        ),
+    ] {
+        let op = build_operator(uri, config, &[("retry.enabled", "false")])
+            .unwrap_or_else(|(_, message)| panic!("{uri}: {message}"));
+        let (scheme, backend, inner) = unsafe {
+            (
+                (*op).scheme.clone(),
+                (*op).op.info().scheme(),
+                (*op).op.clone(),
+            )
+        };
+        unsafe { od_operator_free(op) };
+        assert_eq!(scheme, expected_scheme);
+        assert_eq!(backend, "webhdfs");
+
+        let captured = CapturedUri::default();
+        let ctx = inner
+            .context()
+            .with_http_transport(opendal::HttpTransporter::new(captured.clone()));
+        let _ = crate::runtime::block_on(inner.with_context(ctx).stat("a.parquet"));
+        let request_uri = captured.0.lock().unwrap().clone().unwrap_or_default();
+        assert!(
+            request_uri.starts_with(expected_prefix),
+            "{uri}: expected prefix '{expected_prefix}', got '{request_uri}'"
+        );
+    }
+}
+
+#[cfg(feature = "services-webhdfs")]
+#[test]
+fn webhdfs_and_swebhdfs_reject_invalid_authority_and_endpoint() {
+    init();
+    for (uri, config, expected_fragment) in [
+        (
+            "webhdfs://other.example.com:9871",
+            &[("endpoint", "https://namenode.example.com:9871")][..],
+            "does not match secret 'endpoint'",
+        ),
+        (
+            "webhdfs://namenode.example.com:9870",
+            &[("endpoint", "https://namenode.example.com:9871")][..],
+            "does not match secret 'endpoint'",
+        ),
+        (
+            "swebhdfs://namenode.example.com:9871",
+            &[("endpoint", "http://namenode.example.com:9871")][..],
+            "must use 'https://'",
+        ),
+        (
+            "swebhdfs://",
+            &[("endpoint", "namenode.example.com:9871")][..],
+            "must use 'https://'",
+        ),
+        (
+            "swebhdfs://",
+            &[][..],
+            "URL authority or an 'https://' secret 'endpoint' is required",
+        ),
+        (
+            "swebhdfs://other.example.com:9871",
+            &[("endpoint", "https://namenode.example.com:9871")][..],
+            "does not match secret 'endpoint'",
+        ),
+    ] {
+        let result = build_operator(uri, config, &[]);
+        let (code, message) = match result {
+            Ok(op) => {
+                unsafe { od_operator_free(op) };
+                panic!("{uri}: expected InvalidInput");
+            }
+            Err(err) => err,
+        };
+        assert_eq!(
+            code as i32,
+            OdErrorCode::InvalidInput as i32,
+            "{uri}: {message}"
+        );
+        assert!(message.contains(expected_fragment), "{uri}: {message}");
+    }
 }

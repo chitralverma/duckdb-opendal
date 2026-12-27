@@ -119,30 +119,14 @@ pub unsafe extern "C" fn od_operator_new(
             }
         };
         let (uri_scheme, authority) = split_operator_uri(uri_str);
-        if uri_scheme == "webhdfs" {
-            // OpenDAL overwrites `endpoint` with `http://<authority>` when a URL authority is set,
-            // which would silently downgrade an `https://` secret endpoint to cleartext HTTP.
-            if !authority.is_empty()
-                && cfg
-                    .iter()
-                    .any(|(key, value)| key.eq_ignore_ascii_case("endpoint") && !value.is_empty())
-            {
-                set_error(
-                    err,
-                    OdErrorCode::InvalidInput,
-                    "webhdfs: URL authority cannot be combined with secret 'endpoint'; use 'webhdfs:///...' with an empty authority",
-                );
+        let operator_uri = match prepare_webhdfs_uri(uri_scheme, authority, &mut cfg) {
+            Ok(Some(rewritten)) => rewritten,
+            Ok(None) => uri_str.to_string(),
+            Err(msg) => {
+                set_error(err, OdErrorCode::InvalidInput, msg);
                 return std::ptr::null_mut();
             }
-            // OpenDAL sends `startAfter` on LISTSTATUS_BATCH, which fails past page 1 on Hadoop
-            // WebHDFS. Default to LISTSTATUS unless explicitly set.
-            if !cfg
-                .iter()
-                .any(|(key, _)| key.eq_ignore_ascii_case("disable_list_batch"))
-            {
-                cfg.push(("disable_list_batch".to_string(), "true".to_string()));
-            }
-        }
+        };
         let options = match collect_pairs(option_keys, option_values, option_len) {
             Ok(v) => v,
             Err(msg) => {
@@ -161,7 +145,7 @@ pub unsafe extern "C" fn od_operator_new(
 
         // Parse the URI once (folding the secret config in as extra options),
         // then reuse it for both the scheme and operator construction.
-        let parsed = match OperatorUri::new(uri_str, cfg) {
+        let parsed = match OperatorUri::new(&operator_uri, cfg) {
             Ok(p) => p,
             Err(e) => {
                 set_opendal_error(err, &e);
@@ -393,6 +377,127 @@ pub unsafe extern "C" fn od_operator_sections_option(
         1
     }))
     .unwrap_or(0)
+}
+
+fn parse_webhdfs_endpoint(
+    endpoint: &str,
+    uri_scheme: &str,
+) -> Result<(&'static str, String, u16), String> {
+    let (scheme, normalized) = match endpoint.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => {
+            ("https", format!("https://{rest}"))
+        }
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => {
+            ("http", format!("http://{rest}"))
+        }
+        Some(_) => {
+            return Err(format!(
+                "{uri_scheme}: secret 'endpoint' must use 'http://' or 'https://'"
+            ));
+        }
+        None => ("http", format!("http://{endpoint}")),
+    };
+    let parsed: http::Uri = normalized
+        .parse()
+        .map_err(|_| format!("{uri_scheme}: secret 'endpoint' is not a valid URI"))?;
+    if parsed.query().is_some() {
+        return Err(format!(
+            "{uri_scheme}: secret 'endpoint' cannot contain a query string"
+        ));
+    }
+    let auth = parsed
+        .authority()
+        .filter(|auth| !auth.as_str().contains('@'))
+        .ok_or_else(|| format!("{uri_scheme}: secret 'endpoint' must include a valid host"))?;
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    let port = auth.port_u16().unwrap_or(default_port);
+    Ok((scheme, auth.host().to_ascii_lowercase(), port))
+}
+
+fn webhdfs_authority_matches(
+    authority: &str,
+    endpoint_scheme: &str,
+    endpoint_host: &str,
+    endpoint_port: u16,
+) -> bool {
+    let Ok(parsed) = format!("{endpoint_scheme}://{authority}").parse::<http::Uri>() else {
+        return false;
+    };
+    if parsed.query().is_some() || !matches!(parsed.path(), "" | "/") {
+        return false;
+    }
+    let Some(auth) = parsed.authority() else {
+        return false;
+    };
+    if auth.as_str().contains('@') {
+        return false;
+    }
+    let default_port = if endpoint_scheme == "https" { 443 } else { 80 };
+    auth.host().eq_ignore_ascii_case(endpoint_host)
+        && auth.port_u16().unwrap_or(default_port) == endpoint_port
+}
+
+fn prepare_webhdfs_uri(
+    uri_scheme: &str,
+    authority: &str,
+    cfg: &mut Vec<(String, String)>,
+) -> Result<Option<String>, String> {
+    if uri_scheme != "webhdfs" && uri_scheme != "swebhdfs" {
+        return Ok(None);
+    }
+    // OpenDAL sends `startAfter` on LISTSTATUS_BATCH, which fails past page 1 on Hadoop
+    // WebHDFS. Default to LISTSTATUS unless explicitly set.
+    if !cfg
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("disable_list_batch"))
+    {
+        cfg.push(("disable_list_batch".to_string(), "true".to_string()));
+    }
+    let endpoint = cfg
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case("endpoint"))
+        .map(|(_, value)| value.clone())
+        .filter(|value| !value.is_empty());
+
+    match endpoint {
+        Some(endpoint) => {
+            let (ep_scheme, ep_host, ep_port) = parse_webhdfs_endpoint(&endpoint, uri_scheme)?;
+            if uri_scheme == "swebhdfs" && ep_scheme != "https" {
+                return Err("swebhdfs: secret 'endpoint' must use 'https://'".to_string());
+            }
+            if !authority.is_empty()
+                && !webhdfs_authority_matches(authority, ep_scheme, &ep_host, ep_port)
+            {
+                return Err(format!(
+                    "{uri_scheme}: URL authority '{authority}' does not match secret 'endpoint'"
+                ));
+            }
+            cfg.retain(|(key, _)| !key.eq_ignore_ascii_case("endpoint"));
+            cfg.push(("endpoint".to_string(), endpoint));
+            // OpenDAL overwrites `endpoint` with `http://<authority>` when a URL authority is set.
+            Ok(Some(format!("{uri_scheme}://")))
+        }
+        None if uri_scheme == "swebhdfs" => {
+            if authority.is_empty() {
+                return Err(
+                    "swebhdfs: URL authority or an 'https://' secret 'endpoint' is required"
+                        .to_string(),
+                );
+            }
+            let synthesized = format!("https://{authority}");
+            let (ep_scheme, ep_host, ep_port) = parse_webhdfs_endpoint(&synthesized, uri_scheme)?;
+            if !webhdfs_authority_matches(authority, ep_scheme, &ep_host, ep_port) {
+                return Err(format!(
+                    "swebhdfs: URL authority '{authority}' is not a valid host"
+                ));
+            }
+            cfg.retain(|(key, _)| !key.eq_ignore_ascii_case("endpoint"));
+            cfg.push(("endpoint".to_string(), synthesized));
+            Ok(Some("swebhdfs://".to_string()))
+        }
+        None => Ok(None),
+    }
 }
 
 /// Reject the option keys that `OperatorRegistry::load` turns into layers and contexts.

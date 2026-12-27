@@ -17,7 +17,7 @@ FROM opendal_schemes();
 | HTTP servers (read-only)          | `http://`, `https://`                                                       | [http](http.md)       |
 | SFTP servers                      | `sftp://`                                                                   | [sftp](sftp.md)       |
 | HDFS                              | `hdfs://`, `hdfs-native://`                                                 | [hdfs](hdfs.md)       |
-| WebHDFS                           | `webhdfs://`                                                                | [webhdfs](webhdfs.md) |
+| WebHDFS                           | `webhdfs://`, `swebhdfs://`                                                 | [webhdfs](webhdfs.md) |
 
 ## How every service works
 
@@ -55,7 +55,7 @@ CREATE SECRET <name> (
 | `http://`, `https://`                                | host                | — (credentials only if required)                                    |
 | `sftp://`                                            | host                | `user`, `password` or `key`                                         |
 | `hdfs://`, `hdfs-native://`                          | NameNode or cluster | — (or `name_node`, `options`, Kerberos)                             |
-| `webhdfs://`                                         | NameNode HTTP host  | `user_name` or `delegation`, `atomic_write_dir`                     |
+| `webhdfs://`, `swebhdfs://`                          | NameNode HTTP host  | `user_name` or `delegation`, `atomic_write_dir`                     |
 
 Things that hold for all of them:
 

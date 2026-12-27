@@ -37,7 +37,8 @@ From DuckDB v2.0 core and its core extensions:
 - Shared schemes are in bold. With DuckDB core and its core extensions, they are
   `file://`, `http://`, `https://`, `s3://`, `gcs://` and `r2://`.
 - `memory`, `azfile`, `sftp`, `hdfs` (`hdfs://`, `hdfs-native://`) and
-  `webhdfs` have no counterpart in DuckDB core or a core extension.
+  `webhdfs` (`webhdfs://`, `swebhdfs://`) have no counterpart in DuckDB core or
+  a core extension.
 - **Filesystem** is the name that `disabled_filesystems` and the DuckDB
   `FileSystem` log use. `opendal` is `OpenDalFileSystem`.
 - No other core extension registers a filesystem.

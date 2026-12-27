@@ -118,7 +118,8 @@ FROM opendal_info('webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/dir/file.parqu
 ----
 true	true	true
 
-# `endpoint` in the secret works with `SCOPE 'webhdfs:///'` and an empty URL authority.
+# `endpoint` in the secret works with an empty URL authority or a matching authority,
+# and rejects a mismatched authority.
 statement ok
 CREATE SECRET webhdfs_endpoint (
     TYPE webhdfs, SCOPE 'webhdfs:///',
@@ -135,6 +136,61 @@ SELECT count(*) FROM read_parquet('webhdfs:///external/ext_seed.parquet');
 
 statement ok
 DROP SECRET webhdfs_endpoint;
+
+statement ok
+CREATE SECRET webhdfs_matching_endpoint (
+    TYPE webhdfs, SCOPE 'webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/external',
+    config MAP{
+        'endpoint': 'http://{OPENDAL_WEBHDFS_AUTHORITY}',
+        'user_name': 'root'
+    }
+);
+
+query I
+SELECT count(*) FROM read_parquet('webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/external/ext_seed.parquet');
+----
+100
+
+statement ok
+DROP SECRET webhdfs_matching_endpoint;
+
+statement ok
+CREATE SECRET webhdfs_mismatched_endpoint (
+    TYPE webhdfs, SCOPE 'webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/mismatch',
+    config MAP{
+        'endpoint': 'https://other.example.com:9871',
+        'user_name': 'root'
+    }
+);
+
+statement error
+FROM opendal_stat('webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/mismatch/a');
+----
+does not match secret 'endpoint'
+
+statement ok
+DROP SECRET webhdfs_mismatched_endpoint;
+
+# `swebhdfs://` is registered for HTTPS WebHDFS and rejects cleartext `http://` endpoints.
+query III
+SELECT scheme, supported, usable
+FROM opendal_info('swebhdfs://namenode.example.com:9871/data/events.parquet');
+----
+swebhdfs	true	true
+
+statement ok
+CREATE SECRET swebhdfs_http_endpoint (
+    TYPE swebhdfs, SCOPE 'swebhdfs://namenode.example.com:9871/bad',
+    config MAP{'endpoint': 'http://namenode.example.com:9871'}
+);
+
+statement error
+FROM opendal_stat('swebhdfs://namenode.example.com:9871/bad/a');
+----
+must use 'https://'
+
+statement ok
+DROP SECRET swebhdfs_http_endpoint;
 
 # Without `atomic_write_dir`, `write_can_multi` is false: single-chunk writes work,
 # while multi-chunk writes fail with Unsupported.

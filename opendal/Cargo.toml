@@ -78,7 +78,10 @@ services-sftp = ["opendal/services-sftp"]
 services-spaces = ["opendal/services-spaces"]
 services-tigris = ["opendal/services-tigris"]
 services-wasabi = ["opendal/services-wasabi"]
-services-webhdfs = ["opendal/services-webhdfs"]
+services-webhdfs = [
+  "opendal/services-webhdfs",
+  "dep:opendal-service-webhdfs",
+]
 
 [dependencies.opendal]
 default-features = false
@@ -115,6 +118,8 @@ opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "
 opendal-service-hdfs-native = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca", features = [
   "kms-rustls-no-provider",
 ], optional = true }
+# Register `swebhdfs://` alongside OpenDAL's built-in `webhdfs://` scheme.
+opendal-service-webhdfs = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca", optional = true }
 percent-encoding = "2"
 rustls = { version = "0.23.48", default-features = false, features = [
   "aws_lc_rs",

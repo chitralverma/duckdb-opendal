@@ -769,6 +769,7 @@ dependencies = [
  "opendal-layer-observe-metrics-common",
  "opendal-service-foyer",
  "opendal-service-hdfs-native",
+ "opendal-service-webhdfs",
  "percent-encoding",
  "rsa",
  "rustls",

@@ -200,6 +200,8 @@ pub(crate) fn init_registry() {
         #[cfg(feature = "services-hdfs-native")]
         opendal::OperatorRegistry::get()
             .register::<opendal_service_hdfs_native::HdfsNative>("hdfs");
+        #[cfg(feature = "services-webhdfs")]
+        opendal::OperatorRegistry::get().register::<opendal_service_webhdfs::Webhdfs>("swebhdfs");
     });
 }
 
