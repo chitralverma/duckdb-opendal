@@ -157,7 +157,7 @@ The sections are in a fixed order, the same for every service. From the service
 outwards, each section wraps the sections before it. So `timeout`, which comes
 after `hedge`, covers a request and its
 [hedges](configuration.md#hedge_config). And `retry`, which comes after
-`timeout`, retries an attempt that timed out. The keys of `io` are
+`timeout`, gives each attempt its own deadline. The keys of `io` are
 outside this order. The `read.*` and `write.*` keys split each file read or
 write into requests, and each request then passes through all sections. The
 parts of one write share one retry count, as
@@ -189,15 +189,11 @@ DuckDB's `read_*` functions, `glob()`, `opendal_ls`, `opendal_du` and
 `opendal_copy` expand a path that contains `*`, `[` or `{`. The fixed part of
 the path ends at the last `/` before the first wildcard. The extension lists
 from there. Without `start_after`, `versions` or `deleted`, a pattern such as
-`year=*/month=11/*.parquet` lists only the directories that can match. On an
-object store, each of these directories costs one list request for each page of
-entries in it. On `s3`, `minio` and `r2`, such a pattern first reads one page
-of the listing of everything below the fixed part. If that page holds the whole
-listing, the glob costs one request. Otherwise the glob lists the directories
-after that page arrives, so it costs one request more, and on a large prefix it
-waits for that page. On services that list recursively, such as `s3`, `gcs` and
-`azblob`, a `**` component lists everything below it in one listing. This costs
-fewer requests on a tree of many small directories.
+`year=*/month=11/*.parquet` lists only the directories that can match, one at
+a time. On an object store, each of these directories costs one list request for
+each page of entries in it. On services that list recursively, such as `s3`,
+`gcs` and `azblob`, a `**` component lists everything below it in one listing.
+On a tree of many small directories, this costs fewer requests and less time.
 
 | Pattern            | Matches                                                                                                         |
 | ------------------ | --------------------------------------------------------------------------------------------------------------- |

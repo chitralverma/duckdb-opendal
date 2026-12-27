@@ -84,4 +84,5 @@ plain HTTP.
   `206 Partial Content` fails rather than return the wrong bytes.
 - Caching helps most here; see [caching](../caching.md).
 - The server cannot list, so `opendal_stat` of a path that ends with `/`
-  returns a directory, also for a missing one.
+  returns a directory, also for a missing one. With an `if_*` option, a `404`
+  or `403` answer fails, and so does the root.

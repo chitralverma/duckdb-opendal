@@ -28,7 +28,7 @@ statement ok
 SET threads = 16;
 
 # A temp table scans across row groups in parallel (35 row groups = 2100 chunks).
-# 2100 flat files exceed one scan chunk (2048 rows) and one 1000-key glob probe page.
+# 2100 flat files exceed one scan chunk (2048 rows) and one 1000-key listing page on S3 and GCS.
 statement ok
 CREATE TEMP TABLE seed_listed AS SELECT 1::TINYINT AS x FROM range(2100 * 2048);
 
@@ -79,7 +79,7 @@ FROM read_csv('{OPENDAL_BASE}/concurrent_limit/listing.csv');
 ----
 true	true
 
-# On object stores, a glob lists several directories at the same time.
+# A glob lists several directories, one at a time.
 query I
 SELECT count(*) FROM glob('{OPENDAL_BASE}/concurrent_limit/listed/id=1*/*.csv');
 ----

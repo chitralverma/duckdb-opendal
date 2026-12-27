@@ -28,15 +28,6 @@ targets = [
     "aarch64-pc-windows-msvc",
 ]
 
-# Git checkout root contains 100+ subcrate `LICENSE` files; pin the root `LICENSE`.
-[opendal.clarify]
-license = "Apache-2.0"
-
-[[opendal.clarify.files]]
-path = "LICENSE"
-license = "Apache-2.0"
-checksum = "132aa705aeb94a1386cb18af8dbd954d1f6b4d3a177611ccb7ab24d20b070d4d"
-
 # Combined Apache-2.0 + ISC `LICENSE` file with Amazon copyright notice.
 [aws-lc-rs.clarify]
 license = "ISC AND (Apache-2.0 OR ISC)"
