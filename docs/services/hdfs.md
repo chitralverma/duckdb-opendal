@@ -181,10 +181,15 @@ connect directly.
   See its
   [supported feature list](https://github.com/Kimahriman/hdfs-native#supported-hdfs-features)
   for details.
-- **Aborted writes.** HDFS writes do not support server-side abort. Default
-  `COPY ... TO` stages through a temporary file and removes it on error; a
-  failed or cancelled in-place write (`USE_TMP_FILE false`) can leave a partial
-  file.
+- **Aborted writes.** HDFS writes do not support server-side abort. Overwriting
+  an existing file with `COPY ... TO` stages through a temporary file by
+  default, while writing a new file or using `USE_TMP_FILE false` writes in
+  place; a crash or failed in-place overwrite can leave a partial file.
+- **Retries and timeouts.** Default
+  [`retry_config`](../configuration.md#retry_config) and
+  [`timeout_config`](../configuration.md#timeout_config) apply. Write timeouts
+  fail without retrying, so blocks are not written twice; read errors retry as
+  configured.
 - **No HTTP metrics.** HDFS uses the NameNode RPC and DataNode transfer
   protocols, not HTTP. `opendal_metrics()` reports operation metrics only,
   `HTTP` logs stay empty, and

@@ -12,11 +12,14 @@ webhdfs://namenode.example.com:9870/path/to/file
 ```
 
 The authority is the WebHDFS NameNode host and port. The extension turns a
-non-empty URL authority into `http://<authority>`, which overrides `endpoint`
-in a secret. The rest of the URL is the path.
+non-empty URL authority into `http://<authority>`. The rest of the URL is the
+path.
 
-To use HTTPS or a custom endpoint path, set `endpoint` in the secret and leave
-the URL authority empty (`webhdfs:///path/to/file`, three slashes).
+To use HTTPS or a custom endpoint path, set `endpoint` in the secret, scope it
+to `'webhdfs:///'`, and leave the URL authority empty (`webhdfs:///path/to/file`,
+three slashes). Combining a non-empty URL authority with a secret that sets
+`endpoint` fails with an error so an HTTPS endpoint cannot be downgraded to
+HTTP.
 
 ## Secret
 
@@ -33,12 +36,13 @@ CREATE SECRET webhdfs_warehouse (
 SELECT * FROM read_parquet('webhdfs://namenode.example.com:9870/data/events.parquet');
 ```
 
-For HTTPS, set `endpoint` and use an empty URL authority:
+For HTTPS, set `endpoint`, scope the secret to `'webhdfs:///'`, and use an
+empty URL authority:
 
 ```sql
 CREATE SECRET webhdfs_tls (
     TYPE webhdfs,
-    SCOPE 'webhdfs://',
+    SCOPE 'webhdfs:///',
     config MAP{
         'endpoint': 'https://namenode.example.com:9871',
         'delegation': '<token>',
@@ -73,13 +77,14 @@ clients need only one host port.
   `USE_TMP_FILE false` to `COPY ... TO` when overwriting an existing file.
 - **Directory listing mode.** By default `webhdfs://` sets `disable_list_batch`
   to `'true'` and lists directories with `LISTSTATUS`, because
-  `LISTSTATUS_BATCH` fails past the first batch. Set
+  `LISTSTATUS_BATCH` fails past the first page on Hadoop WebHDFS. Set
   `'disable_list_batch': 'false'` in `config` only if your server requires
-  batched listing and directories stay within one batch.
+  batched listing and directories fit in one batch.
 - **Unsupported operations and options.** `webhdfs://` does not support
-  server-side `rename`, `copy`, recursive listing, or conditional create
-  (`if_not_exists`). `opendal_copy` streams data through DuckDB and rejects
-  `if_not_exists := true`.
+  server-side `rename`, `copy`, recursive listing, or atomic conditional create
+  (`if_not_exists`). Exclusive file creation (`COPY ... TO` a new path) checks
+  existence before writing, so concurrent writers to the same new path can race.
+  `opendal_copy` streams data through DuckDB and rejects `if_not_exists := true`.
 - **Observability and caching.** WebHDFS uses HTTP, so HTTP metrics, query
   profiling, `HTTP` logs, and
   [`concurrent_limit`](../configuration.md#io_config) apply. On a cold

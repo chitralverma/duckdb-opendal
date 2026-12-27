@@ -162,10 +162,14 @@ TEST_CASE("Exclusive create rejects existing files when write_with_if_not_exists
 	port = server.bind_to_any_port("127.0.0.1");
 	REQUIRE(port > 0);
 	std::thread listener([&]() { server.listen_after_bind(); });
-	duckdb_httplib::detail::scope_exit cleanup([&]() {
-		server.stop();
-		listener.join();
-	});
+	struct ServerGuard {
+		duckdb_httplib::Server &server;
+		std::thread &listener;
+		~ServerGuard() {
+			server.stop();
+			listener.join();
+		}
+	} cleanup {server, listener};
 	server.wait_until_ready();
 
 	OpenDalDatabase db;

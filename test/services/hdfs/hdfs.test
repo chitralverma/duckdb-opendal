@@ -156,6 +156,12 @@ TO 'hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/denied/file.parquet' (FORMAT parque
 ----
 PermissionDenied
 
+query I
+SELECT count(*) FROM opendal_metrics()
+WHERE secret_name = 'hdfs_nobody' AND metric = 'operation_retries_total';
+----
+0
+
 statement ok
 DROP SECRET hdfs_nobody;
 

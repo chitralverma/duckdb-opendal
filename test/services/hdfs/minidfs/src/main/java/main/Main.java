@@ -1,3 +1,9 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License").
+ * Copied from Kimahriman/hdfs-native (rust/hdfs-native/minidfs) and modified
+ * to add --proxy mode, runtime port advertisement, fixture seeding, and
+ * extra Hadoop configuration overrides.
+ */
 package main;
 
 import java.io.DataOutputStream;
