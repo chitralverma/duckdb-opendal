@@ -203,6 +203,70 @@ nightly_release() {
     | jq -sc '.[0] // empty'
 }
 
+delete_release() {
+  local id=$1 out
+  if out=$(gh api -X DELETE "repos/$GH_REPO/releases/$id" 2>&1); then
+    return 0
+  fi
+  grep -q 'HTTP 404' <<<"$out" && return 0
+  printf '%s\n' "$out" >&2
+  return 1
+}
+
+delete_nightly_drafts() {
+  local ids id
+  ids=$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate \
+    --jq '.[] | select(.tag_name == "nightly" and .draft) | .id') || return 1
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    delete_release "$id" || return 1
+  done <<<"$ids"
+}
+
+create_nightly_draft() {
+  local id
+  delete_nightly_drafts || return 1
+  id=$(gh api -X POST "repos/$GH_REPO/releases" "$@" -F draft=true --jq '.id') || return 1
+  [ -n "$id" ] || return 1
+  printf '%s\n' "$id"
+}
+
+upload_release_asset() {
+  local rid=$1 file=$2 name encoded content_type existing aid state
+  name=${file##*/}
+  encoded=$(jq -rn --arg n "$name" '$n | @uri')
+  case "$name" in
+    *.txt) content_type='text/plain; charset=utf-8' ;;
+    *) content_type='application/octet-stream' ;;
+  esac
+  existing=$(ASSET_NAME="$name" gh api "repos/$GH_REPO/releases/$rid/assets?per_page=100" --paginate \
+    --jq '.[] | select(.name == env.ASSET_NAME) | .id') || return 1
+  while IFS= read -r aid; do
+    [ -n "$aid" ] || continue
+    gh api -X DELETE "repos/$GH_REPO/releases/assets/$aid" >/dev/null || return 1
+  done <<<"$existing"
+  state=$(gh api -X POST \
+    "https://uploads.github.com/repos/$GH_REPO/releases/$rid/assets?name=$encoded" \
+    -H "Content-Type: $content_type" \
+    --input "$file" \
+    --jq '.state') || return 1
+  [ "$state" = uploaded ] && return 0
+  echo "Unexpected asset state for $name: $state" >&2
+  return 1
+}
+
+set_nightly_tag() {
+  local sha=$1 tag_sha
+  tag_sha=$(nightly_tag_sha) || return 1
+  if [ "$tag_sha" = "$sha" ]; then
+    return 0
+  elif [ -n "$tag_sha" ]; then
+    gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$sha" -F force=true >/dev/null
+  else
+    gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/nightly" -f sha="$sha" >/dev/null
+  fi
+}
+
 resolve_nightly() {
   local row rid sha url current notes rel main_sha target_wf main_wf msg
   row=$(gh run list --workflow MainDistributionPipeline.yml --branch main --event push --status success \
@@ -227,12 +291,15 @@ resolve_nightly() {
         || die "Could not inspect .github/workflows at main tip $main_sha."
       if [ "$target_wf" != "$main_wf" ]; then
         msg="Skipped nightly update to $sha (main push run $rid). Its .github/workflows files differ from main tip $main_sha, so GITHUB_TOKEN cannot tag $sha without workflows permission."
-        rel=$(nightly_release) || rel=
-        if [ -n "$rel" ]; then
-          if [ -n "$current" ] && jq -e --arg prefix "$(nightly_notes "$current" "")" '.prerelease and (.body | startswith($prefix))' <<<"$rel" >/dev/null; then
-            msg="$msg The previous nightly pre-release remains in place."
+        if rel=$(nightly_release); then
+          if [ -n "$rel" ]; then
+            if [ -n "$current" ] && jq -e --arg prefix "$(nightly_notes "$current" "")" '.prerelease and (.body | startswith($prefix))' <<<"$rel" >/dev/null; then
+              msg="$msg The previous nightly pre-release remains in place."
+            else
+              msg="$msg The existing nightly pre-release does not match the nightly tag."
+            fi
           else
-            msg="$msg The existing nightly pre-release may be incomplete from an earlier failed update."
+            msg="$msg No published nightly pre-release exists."
           fi
         fi
         echo "::warning::$msg"
@@ -279,7 +346,7 @@ flatten_artifacts() {
 }
 
 publish_nightly() {
-  local exts files notes release_args tag_sha rel rid f keep stale_ids asset_id
+  local exts files notes release_args rel old_id draft_id f
   shopt -s nullglob
   exts=(dist/*.duckdb_extension)
   shopt -u nullglob
@@ -287,33 +354,24 @@ publish_nightly() {
     || die "Expected extension binaries and THIRD_PARTY_NOTICES.txt in dist/."
   files=("${exts[@]}" dist/THIRD_PARTY_NOTICES.txt)
   notes=$(nightly_notes "$COMMIT" "$RUN_URL")
-  release_args=(--prerelease --latest=false --target "$COMMIT" --title "duckdb-opendal nightly" --notes "$notes")
-  tag_sha=$(nightly_tag_sha) || die "Could not inspect tag nightly."
+  release_args=(-f tag_name="nightly" -f target_commitish="$COMMIT" -f name="duckdb-opendal nightly" -f body="$notes" -F prerelease=true -f make_latest="false")
   rel=$(nightly_release) || die "Could not inspect nightly pre-release."
-  rid=$(jq -r '.id // ""' <<<"$rel")
-  if [ "$tag_sha" != "$COMMIT" ]; then
-    if [ -n "$tag_sha" ]; then
-      retry gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$COMMIT" -F force=true >/dev/null
-    else
-      gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/nightly" -f sha="$COMMIT" >/dev/null
-    fi
+  old_id=$(jq -r '.id // ""' <<<"$rel")
+  NIGHTLY_DRAFT_ID=
+  trap 'if [ -n "$NIGHTLY_DRAFT_ID" ]; then delete_release "$NIGHTLY_DRAFT_ID" || true; fi' EXIT
+  draft_id=$(capture_retry create_nightly_draft "${release_args[@]}") || die "Could not create nightly draft release."
+  NIGHTLY_DRAFT_ID=$draft_id
+  for f in "${files[@]}"; do
+    retry upload_release_asset "$draft_id" "$f" || die "Could not upload ${f##*/} to nightly draft release."
+  done
+  retry set_nightly_tag "$COMMIT" || die "Could not update tag nightly to $COMMIT."
+  if [ -n "$old_id" ]; then
+    retry delete_release "$old_id" || die "Could not delete old nightly pre-release $old_id."
   fi
-  if [ -n "$rid" ]; then
-    for f in "${files[@]}"; do
-      retry gh release upload nightly "$f" --clobber
-    done
-    keep=$(printf '%s\n' "${files[@]##*/}" | jq -R . | jq -sc .)
-    stale_ids=$(capture_retry gh api "repos/$GH_REPO/releases/$rid/assets?per_page=100" --paginate \
-      --jq '.[] | "\(.id)\t\(.name)"' \
-      | jq -Rr --argjson keep "$keep" 'split("\t") | select(length == 2 and (.[1] as $n | $keep | index($n) | not)) | .[0]')
-    while IFS= read -r asset_id; do
-      [ -n "$asset_id" ] || continue
-      retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$asset_id"
-    done <<<"$stale_ids"
-    retry gh release edit nightly "${release_args[@]}"
-  else
-    gh release create nightly "${files[@]}" "${release_args[@]}"
-  fi
+  NIGHTLY_DRAFT_ID=
+  retry gh api -X PATCH "repos/$GH_REPO/releases/$draft_id" "${release_args[@]}" -F draft=false >/dev/null \
+    || die "Could not publish nightly draft $draft_id. No nightly pre-release is published."
+  trap - EXIT
 }
 
 result_summary() {

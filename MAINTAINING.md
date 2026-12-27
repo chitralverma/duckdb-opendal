@@ -250,24 +250,29 @@ finds the newest passing `main` `push` run. If the `nightly` tag and
 pre-release already match that commit and run, the job exits without publishing.
 
 If the `nightly` tag must move and the target commit's `.github/workflows` files
-differ from the `main` tip, the job skips with a warning and keeps the existing
+differ from the `main` tip, the job skips with a warning and keeps any existing
 `nightly` pre-release. `GITHUB_TOKEN` has no `workflows` permission. GitHub
 rejects tag updates on commits whose `.github/workflows` files differ from the
 `main` tip. The next run publishes after a `main` `push` run succeeds with the
 current workflow files.
 
 Otherwise, the job downloads that `main` `push` run's binaries and
-`THIRD_PARTY_NOTICES`. It moves the `nightly` tag to the target commit, uploads
-the new assets, removes stale assets, and updates the release notes in place.
-If no `nightly` pre-release exists, the job creates one. The job never deletes
-the `nightly` pre-release or tag. A failure before the tag move leaves the
-previous `nightly` unchanged. `gh release upload --clobber` deletes an existing
-asset before it uploads the replacement. A failure during upload can leave
-missing or mixed assets. The release notes update last. The next publishing run
-then detects the mismatch and uploads every asset again. In-place updates keep
-the original `published_at` timestamp of the `nightly` pre-release. The
-`nightly` tag starts no tag release run. `on.push.tags` excludes `nightly`, and
-the job runs with `GITHUB_TOKEN`.
+`THIRD_PARTY_NOTICES`. It deletes any leftover `nightly` drafts, creates a
+`nightly` draft pre-release, and uploads every binary and
+`THIRD_PARTY_NOTICES.txt` to that draft. After all uploads succeed, the job
+moves or creates the `nightly` tag at the target commit, deletes the previous
+`nightly` pre-release, and publishes the draft. Each publish creates a new
+`nightly` pre-release with the current `published_at` timestamp.
+
+If draft creation, an upload, or the tag move fails, the job leaves the
+previous `nightly` pre-release, tag, and assets unchanged and deletes the
+unfinished draft when it can reach GitHub. If deleting the previous release or
+publishing the draft fails, the tag and release stay out of sync, or no
+published `nightly` pre-release exists, until the next publishing run. That
+run sees the mismatch or missing release, deletes any leftover `nightly`
+drafts, creates and uploads a new draft, and publishes it. The `nightly` tag
+starts no tag release run. `on.push.tags` excludes `nightly`, and the job runs
+with `GITHUB_TOKEN`.
 
 ## Canary lanes
 
