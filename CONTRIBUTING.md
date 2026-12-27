@@ -329,12 +329,18 @@ The event selects the targets:
 | Draft PR | None. Only `result` runs, and it fails. |
 | PR that is ready for review | `linux_amd64`, `osx_arm64`, `windows_amd64` |
 | PR that is ready for review and changes a build input | Every target |
+| PR that is ready for review, with only Markdown changes since a passing full run | None. `result` passes and cites the proving run. When `docs/configuration.md` changes, `cpp-checks`, `rust-checks`, and `rust-tests` still run. |
 | Push to `main`, manual non-lane run | Every target |
 | Daily schedule (canary lanes and `nightly`) | See [MAINTAINING.md](MAINTAINING.md#canary-lanes) and [`publish-nightly`](MAINTAINING.md#the-publish-nightly-job). |
 | Tag (except `nightly`) | None. See [MAINTAINING.md](MAINTAINING.md#the-create-release-draft-job). |
 
 `BUILD_INPUTS` in the workflow lists the build inputs.
 
+- A passing full PR run records a proof of the merged tree without regular `.md`
+  files. A later first-attempt run of the same PR skips when that merged tree
+  and the head commit's non-Markdown tree match an earlier passing full run
+  whose target set covers this run. Reruns, missing or expired proofs, and API
+  errors run the full matrix.
 - A new push to a PR cancels the run of the older commit, unless that run is a
   rerun. Other runs never cancel each other.
 - `result` is the required check. It fails when a job fails or is cancelled, and

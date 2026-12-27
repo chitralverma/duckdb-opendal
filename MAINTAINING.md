@@ -330,7 +330,7 @@ closed on a missing or unallowed Rust licence, a changed or unused `clarify`
 entry, or missing `duckdb/` licence files.
 
 The `notices` job in `.github/workflows/MainDistributionPipeline.yml` runs on
-every non-draft branch or PR pipeline run. It uploads the `THIRD_PARTY_NOTICES`
+every full branch or PR pipeline run. It uploads the `THIRD_PARTY_NOTICES`
 artifact. `create-release-draft` and `publish-nightly` attach
 `THIRD_PARTY_NOTICES.txt` from the `main` `push` run next to the binaries.
 `extensions/opendal/description.yml` links the community registry page to the

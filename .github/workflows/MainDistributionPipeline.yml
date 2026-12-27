@@ -54,10 +54,12 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      BUILD_INPUTS: '\.cargo/.*|\.github/workflows/.*|scripts/ci/.*|opendal/(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)|CMakeLists\.txt|test/unittest/.*|test/release_cli_load\.py|test/services/[^/]*\.py|extension_config\.cmake|vcpkg\.json|Makefile|\.gitmodules|duckdb|extension-ci-tools'
     outputs:
       lane: ${{ steps.lane.outputs.lane }}
-      skip: ${{ steps.lane.outputs.skip }}
-      skip_reason: ${{ steps.lane.outputs.reason }}
+      skip: ${{ steps.lane.outputs.skip || steps.pr_skip.outputs.skip }}
+      skip_reason: ${{ steps.lane.outputs.reason || steps.pr_skip.outputs.reason }}
       lane_fingerprint: ${{ steps.lane.outputs.fingerprint }}
       lane_input: ${{ steps.lane.outputs.input }}
       cargo_artifact: ${{ steps.lane.outputs.cargo_artifact }}
@@ -71,8 +73,10 @@ jobs:
       exclude_archs: ${{ steps.lane.outputs.exclude_archs }}
       opt_in_archs: ${{ steps.lane.outputs.opt_in_archs }}
       extra_toolchains: ${{ steps.lane.outputs.extra_toolchains }}
-      rust_inputs: ${{ steps.plan.outputs.rust_inputs }}
+      rust_inputs: ${{ steps.plan.outputs.rust_inputs || steps.pr_skip.outputs.rust_inputs }}
       tier_backends: ${{ steps.tailnet.outputs.tier_backends }}
+      pr_proof_artifact: ${{ steps.pr_skip.outputs.proof_artifact }}
+      pr_proof_json: ${{ steps.pr_skip.outputs.proof_json }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,7 +101,20 @@ jobs:
             opendal/Cargo.lock
           retention-days: 7
           overwrite: true
-      - if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
+      - id: pr_skip
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUST_INPUTS: ${{ hashFiles('opendal/Cargo.lock', 'opendal/Cargo.toml', '.cargo/config.toml') }}
+        run: bash scripts/ci/pipeline.sh plan_pr_skip
+      - if: steps.lane.outputs.skip != 'true' && steps.pr_skip.outputs.skip == '' && env.LANE != 'registry-parity'
         uses: actions/checkout@v7
         with:
           repository: duckdb/extension-ci-tools
@@ -105,22 +122,21 @@ jobs:
           path: extension-ci-tools
       # Fork PRs get no secrets.
       - id: tailnet
-        if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
+        if: steps.lane.outputs.skip != 'true' && steps.pr_skip.outputs.skip == '' && env.LANE != 'registry-parity'
         env:
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
         run: bash scripts/ci/pipeline.sh plan_tailnet
-      - if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
+      - if: steps.lane.outputs.skip != 'true' && steps.pr_skip.outputs.skip == '' && env.LANE != 'registry-parity'
         uses: actions/setup-go@v7
         with:
           go-version-file: extension-ci-tools/scripts/extbuild/go.mod
           cache: false
       # The targets, runners and vcpkg checkout of extension-ci-tools' distribution workflow, which the registry uses.
       - id: plan
-        if: steps.lane.outputs.skip != 'true' && env.LANE != 'registry-parity'
+        if: steps.lane.outputs.skip != 'true' && steps.pr_skip.outputs.skip == '' && env.LANE != 'registry-parity'
         env:
           EVENT: ${{ github.event_name }}
-          BUILD_INPUTS: '\.cargo/.*|\.github/workflows/.*|scripts/ci/.*|opendal/(Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)|CMakeLists\.txt|test/unittest/.*|test/release_cli_load\.py|test/services/[^/]*\.py|extension_config\.cmake|vcpkg\.json|Makefile|\.gitmodules|duckdb|extension-ci-tools'
           RUST_INPUTS: ${{ hashFiles('opendal/Cargo.lock', 'opendal/Cargo.toml', '.cargo/config.toml') }}
         run: bash scripts/ci/pipeline.sh plan
 
@@ -213,7 +229,7 @@ jobs:
   notices:
     name: Third-party notices
     needs: plan
-    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity'
+    if: needs.plan.outputs.skip == '' && needs.plan.outputs.lane != 'registry-parity'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -244,7 +260,7 @@ jobs:
   build:
     name: ${{ matrix.duckdb_arch }}
     needs: [plan, cpp-checks, rust-checks]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity' && (needs.plan.outputs.lane != '' || (needs.cpp-checks.result == 'success' && needs.rust-checks.result == 'success'))
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.skip == '' && needs.plan.outputs.lane != 'registry-parity' && (needs.plan.outputs.lane != '' || (needs.cpp-checks.result == 'success' && needs.rust-checks.result == 'success'))
     runs-on: ${{ startsWith(matrix.runner, '[') && fromJSON(matrix.runner) || matrix.runner }}
     permissions:
       contents: read
@@ -527,7 +543,7 @@ jobs:
   tier-backend:
     name: ${{ matrix.duckdb_arch }} tier backend
     needs: [plan, cpp-checks, rust-checks]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' && needs.plan.outputs.lane != 'registry-parity' && needs.plan.outputs.tier_backends == 'true' && (needs.plan.outputs.lane != '' || (needs.cpp-checks.result == 'success' && needs.rust-checks.result == 'success'))
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.skip == '' && needs.plan.outputs.lane != 'registry-parity' && needs.plan.outputs.tier_backends == 'true' && (needs.plan.outputs.lane != '' || (needs.cpp-checks.result == 'success' && needs.rust-checks.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -708,10 +724,19 @@ jobs:
         run: |
           echo "::error::The PR is a draft. Mark it ready for review to run the checks."
           exit 1
-      - if: needs.plan.result == 'success' && needs.plan.outputs.skip == 'true'
+      - if: needs.plan.result == 'success' && needs.plan.outputs.skip != ''
         env:
+          SKIP: ${{ needs.plan.outputs.skip }}
           REASON: ${{ needs.plan.outputs.skip_reason }}
-        run: printf '### Canary lane %s skipped\n\n%s\n' "\`$LANE\`" "$REASON" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [ -n "$LANE" ]; then
+            printf '### Canary lane %s skipped\n\n%s\n' "\`$LANE\`" "$REASON" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SKIP" = targets ]; then
+            printf '### Target builds and tier tests skipped\n\n%s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '### Build and tests skipped\n\n%s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "$REASON"
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
@@ -739,6 +764,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: bash scripts/ci/pipeline.sh result_gate
+      - if: github.event_name == 'pull_request' && needs.plan.result == 'success' && needs.plan.outputs.skip == '' && needs.plan.outputs.pr_proof_artifact != ''
+        env:
+          PROOF_JSON: ${{ needs.plan.outputs.pr_proof_json }}
+        run: printf '%s\n' "$PROOF_JSON" > "$RUNNER_TEMP/pr-proof.json"
+      - if: github.event_name == 'pull_request' && needs.plan.result == 'success' && needs.plan.outputs.skip == '' && needs.plan.outputs.pr_proof_artifact != ''
+        uses: actions/upload-artifact@v7
+        with:
+          if-no-files-found: error
+          name: ${{ needs.plan.outputs.pr_proof_artifact }}
+          path: ${{ runner.temp }}/pr-proof.json
+          overwrite: true
 
   duckdb-patch-pr:
     name: DuckDB patch PR
