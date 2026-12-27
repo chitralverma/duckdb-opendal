@@ -370,7 +370,7 @@ publish_nightly() {
   fi
   NIGHTLY_DRAFT_ID=
   retry gh api -X PATCH "repos/$GH_REPO/releases/$draft_id" "${release_args[@]}" -F draft=false >/dev/null \
-    || die "Could not publish nightly draft $draft_id; no nightly pre-release is published."
+    || die "Could not publish nightly draft $draft_id. No nightly pre-release is published."
   trap - EXIT
 }
 

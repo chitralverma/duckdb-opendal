@@ -264,14 +264,15 @@ moves or creates the `nightly` tag at the target commit, deletes the previous
 `nightly` pre-release, and publishes the draft. Each publish creates a new
 `nightly` pre-release with the current `published_at` timestamp.
 
-A failure during staging or the tag move leaves the previous `nightly`
-pre-release, tag, and assets unchanged and removes the unfinished draft when the
-job can still reach GitHub. A failure after the tag move leaves the tag and
-release out of sync, or leaves no published `nightly` pre-release, until the
-next publishing run. That run sees the mismatch or missing release, deletes any
-leftover `nightly` drafts, stages a new draft, and publishes it. The `nightly`
-tag starts no tag release run. `on.push.tags` excludes `nightly`, and the job
-runs with `GITHUB_TOKEN`.
+If draft creation, an upload, or the tag move fails, the job leaves the
+previous `nightly` pre-release, tag, and assets unchanged and deletes the
+unfinished draft when it can reach GitHub. If deleting the previous release or
+publishing the draft fails, the tag and release stay out of sync, or no
+published `nightly` pre-release exists, until the next publishing run. That
+run sees the mismatch or missing release, deletes any leftover `nightly`
+drafts, creates and uploads a new draft, and publishes it. The `nightly` tag
+starts no tag release run. `on.push.tags` excludes `nightly`, and the job runs
+with `GITHUB_TOKEN`.
 
 ## Canary lanes
 
