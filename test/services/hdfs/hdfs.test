@@ -1,0 +1,186 @@
+# name: test/services/hdfs/hdfs.test
+# description: hdfs:// and hdfs-native:// behavior (both schemes, directories, rename, HA, ViewFS, options, KMS)
+# group: [hdfs]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_HDFS_AUTHORITY
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+# Both `hdfs://` and `hdfs-native://` target the same HDFS cluster through `hdfs-native`.
+query IIIII
+SELECT scheme, supported, usable, capabilities['write_can_multi'], capabilities['write_can_empty']
+FROM opendal_info('hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/dir/file.parquet');
+----
+hdfs	true	true	true	true
+
+query IIIII
+SELECT scheme, supported, usable, capabilities['write_can_multi'], capabilities['write_can_empty']
+FROM opendal_info('hdfs-native://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/dir/file.parquet');
+----
+hdfs-native	true	true	true	true
+
+statement ok
+COPY (SELECT range AS id FROM range(20))
+TO 'hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/dir/file.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('hdfs-native://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/dir/file.parquet');
+----
+20
+
+query I
+SELECT metadata.mode FROM opendal_stat('hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/dir/');
+----
+directory
+
+# Overwrite writes via `hdfs-native://` and replaces the target cleanly.
+statement ok
+COPY (SELECT range AS id FROM range(35))
+TO 'hdfs-native://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/dir/file.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/dir/file.parquet');
+----
+35
+
+query I
+SELECT count(*) FROM opendal_ls('hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/dir/');
+----
+1
+
+statement ok
+COPY (SELECT 1 AS id LIMIT 0)
+TO 'hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/empty.csv' (FORMAT csv, HEADER false);
+
+query I
+SELECT metadata.content_length FROM opendal_stat('hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/empty.csv');
+----
+0
+
+# Both `TYPE hdfs` and `TYPE "hdfs-native"` secrets accept `root`, `name_node`, `user`, and `options`.
+statement ok
+CREATE SECRET hdfs_native_root (
+    TYPE "hdfs-native", SCOPE 'hdfs-native://{OPENDAL_HDFS_AUTHORITY}/ext_seed.parquet',
+    config MAP{'root': '/external'}
+);
+
+query I
+SELECT count(*) FROM read_parquet('hdfs-native://{OPENDAL_HDFS_AUTHORITY}/ext_seed.parquet');
+----
+100
+
+statement ok
+DROP SECRET hdfs_native_root;
+
+# A URL authority cannot hold a comma, so a list of NameNode addresses goes in the secret.
+statement ok
+CREATE SECRET hdfs_ha (
+    TYPE hdfs, SCOPE 'hdfs://',
+    config MAP{
+        'name_node': 'hdfs://{OPENDAL_HDFS_AUTHORITY},{OPENDAL_HDFS_AUTHORITY}'
+    }
+);
+
+query I
+SELECT count(*) FROM read_parquet('hdfs:///external/ext_seed.parquet');
+----
+100
+
+statement ok
+DROP SECRET hdfs_ha;
+
+# `options` passes Hadoop client properties as JSON without editing XML files.
+statement ok
+CREATE SECRET hdfs_inline_ns (
+    TYPE hdfs, SCOPE 'hdfs://inline-ns',
+    config MAP{
+        'options': '{"dfs.nameservices":"inline-ns","dfs.ha.namenodes.inline-ns":"nn1","dfs.namenode.rpc-address.inline-ns.nn1":"{OPENDAL_HDFS_AUTHORITY}","dfs.client.failover.proxy.provider.inline-ns":"org.apache.hadoop.hdfs.server.namenode.ha.ConfiguredFailoverProxyProvider"}'
+    }
+);
+
+query I
+SELECT count(*) FROM read_parquet('hdfs://inline-ns/external/ext_seed.parquet');
+----
+100
+
+statement ok
+DROP SECRET hdfs_inline_ns;
+
+# `odfs-ns` is a logical nameservice in the tier's `hdfs-site.xml`.
+statement ok
+COPY (SELECT range AS id FROM range(12))
+TO 'hdfs://odfs-ns/odfs/svc/view/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('hdfs-native://odfs-ns/odfs/svc/view/data.parquet');
+----
+12
+
+# `name_node = 'default'` uses `fs.defaultFS`: the ViewFS mount table `odfs-view`.
+statement ok
+CREATE SECRET hdfs_default (
+    TYPE hdfs, SCOPE 'hdfs://',
+    config MAP{'name_node': 'default'}
+);
+
+# The link `/view` points to `/odfs/svc/view`.
+query I
+SELECT count(*) FROM read_parquet('hdfs:///view/data.parquet');
+----
+12
+
+# Other paths go to the fallback link, the root of `odfs-ns`.
+query I
+SELECT count(*) FROM read_parquet('hdfs:///external/ext_seed.parquet');
+----
+100
+
+statement ok
+DROP SECRET hdfs_default;
+
+# `user` sets the HDFS caller name. Writing as an unprivileged user fails with PermissionDenied.
+statement ok
+CREATE SECRET hdfs_nobody (
+    TYPE hdfs, SCOPE 'hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/denied',
+    config MAP{'user': 'nobody'}
+);
+
+statement error
+COPY (SELECT 1 AS id)
+TO 'hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/denied/file.parquet' (FORMAT parquet);
+----
+PermissionDenied
+
+statement ok
+DROP SECRET hdfs_nobody;
+
+# The tier's KMS holds the key of the encryption zone `/ezone`. The client discovers
+# the KMS URI from NameNode server defaults without `hadoop.security.key.provider.path`.
+query I
+SELECT content FROM read_text('hdfs://{OPENDAL_HDFS_AUTHORITY}/ezone/file');
+----
+hdfs-native TDE round-trip test payload
+
+statement ok
+COPY (SELECT range AS id FROM range(50))
+TO 'hdfs://{OPENDAL_HDFS_AUTHORITY}/ezone/odfs.parquet' (FORMAT parquet);
+
+query I
+SELECT sum(id) FROM read_parquet('hdfs-native://{OPENDAL_HDFS_AUTHORITY}/ezone/odfs.parquet');
+----
+1225
+
+# Multi-chunk read and write (> 8 MiB default `read.chunk_size`) round-trip cleanly.
+statement ok
+COPY (SELECT * FROM read_parquet('{OPENDAL_EXTERNAL_BASE}/ext_big.parquet'))
+TO 'hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/big.parquet' (FORMAT parquet, COMPRESSION uncompressed);
+
+query II
+SELECT count(*), max(id) FROM read_parquet('hdfs://{OPENDAL_HDFS_AUTHORITY}/odfs/svc/big.parquet');
+----
+250000	249999

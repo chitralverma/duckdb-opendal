@@ -1,0 +1,23 @@
+# MiniDFS WebHDFS HTTP proxy for the `webhdfs://` test tier.
+# Reuses the MiniDFS image from `test/services/hdfs/minidfs`. `Main.java` seeds
+# the fixtures, so this tier has no `init` service.
+
+services:
+  webhdfs:
+    build: ../hdfs/minidfs
+    pull_policy: build
+    ports:
+      - "127.0.0.1::9870"
+    volumes:
+      - ../fixtures:/fixtures:ro
+    environment:
+      MINIDFS_PROXY: "true"
+      MINIDFS_DATANODES: "1"
+      MINIDFS_MKDIR: "/odfs,/tmp/atomic"
+      MINIDFS_SEED_DIR: "/fixtures"
+      MINIDFS_SEED_TARGET: "/external"
+    healthcheck:
+      test: ["CMD", "test", "-f", "/minidfs/target/test/core-site.xml"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
