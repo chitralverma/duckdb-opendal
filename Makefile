@@ -69,7 +69,7 @@ test-tiers: ## Run every tier like CI does (needs Docker), then print results
 %-down: ## Stop and remove a service tier (e.g. s3-down)
 	@$(NEED_COMPOSE)
 	$(COMPOSE) down -v --rmi local
-	rm -f build/test-configs/$*.json
+	python3 $(SERVICES_DIR)/render_config.py --remove $*
 
 # ── Rust convenience targets (crate lives in opendal/core) ───────────────────
 .PHONY: rust-build rust-test rust-fmt rust-fmt-check cpp-fmt format-all rust-lint rust-clean cargo-clean notices clean-all help
