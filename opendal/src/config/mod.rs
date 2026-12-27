@@ -205,8 +205,7 @@ impl OperatorConfig {
             op = config.apply(op, &mut options);
             applied(hedge::SECTION, options);
         }
-        // Retry outside timeout: each attempt gets its own deadline, and
-        // OpenDAL retries an attempt that timed out.
+        // Retry outside timeout: each attempt gets its own deadline.
         if let Some(config) = self.timeout.active(remote) {
             let mut options = Options::default();
             op = config.apply(op, &mut options);

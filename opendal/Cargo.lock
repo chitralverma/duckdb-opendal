@@ -321,9 +321,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.15.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -357,23 +357,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "wasm-bindgen",
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "cipher"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
  "block-buffer",
  "crypto-common 0.2.2",
@@ -1389,30 +1376,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
-]
-
-[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1688,12 +1651,13 @@ dependencies = [
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "33915f1f0a132c7128a9498205a2a52446ad796544e3e3b95dda059c48b7a849"
 dependencies = [
  "cfg-if",
  "futures-util",
+ "tokio",
  "wasm-bindgen",
 ]
 
@@ -1720,9 +1684,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "linux-raw-sys"
@@ -1833,6 +1797,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ml-dsa"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f"
+dependencies = [
+ "crypto-common 0.2.2",
+ "ctutils",
+ "hybrid-array",
+ "module-lattice",
+ "pkcs8",
+ "shake",
+ "signature",
+ "zeroize",
+]
+
+[[package]]
 name = "ml-kem"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1847,6 +1827,7 @@ dependencies = [
  "rand_core",
  "sha3",
  "shake",
+ "zeroize",
 ]
 
 [[package]]
@@ -1858,6 +1839,7 @@ dependencies = [
  "ctutils",
  "hybrid-array",
  "num-traits",
+ "zeroize",
 ]
 
 [[package]]
@@ -1927,7 +1909,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "opendal"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "opendal-core",
  "opendal-http-transport-reqwest",
@@ -1949,7 +1931,7 @@ dependencies = [
 [[package]]
 name = "opendal-core"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "anyhow",
  "asyncband 0.8.1",
@@ -1961,7 +1943,7 @@ dependencies = [
  "log",
  "md-5",
  "percent-encoding",
- "quick-xml",
+ "quick-xml 0.43.0",
  "reqsign",
  "reqsign-core",
  "reqsign-crypto-rustcrypto",
@@ -1976,7 +1958,7 @@ dependencies = [
 [[package]]
 name = "opendal-executor-tokio"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "opendal-core",
  "tokio",
@@ -1985,7 +1967,7 @@ dependencies = [
 [[package]]
 name = "opendal-http-transport-reqwest"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "futures",
  "http",
@@ -1997,7 +1979,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-cache"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "bytes",
  "futures",
@@ -2009,7 +1991,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-concurrent-limit"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "asyncband 0.8.1",
  "futures",
@@ -2020,7 +2002,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-hedge"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "futures",
  "opendal-core",
@@ -2030,7 +2012,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-observe-metrics-common"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "futures",
  "http",
@@ -2040,7 +2022,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-retry"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "backon",
  "log",
@@ -2050,7 +2032,7 @@ dependencies = [
 [[package]]
 name = "opendal-layer-timeout"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "futures",
  "opendal-core",
@@ -2060,7 +2042,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-azblob"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "base64",
  "bytes",
@@ -2069,7 +2051,7 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-service-azure-common",
- "quick-xml",
+ "quick-xml 0.43.0",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -2082,7 +2064,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-azdls"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "asyncband 0.8.1",
  "base64",
@@ -2091,7 +2073,7 @@ dependencies = [
  "log",
  "opendal-core",
  "opendal-service-azure-common",
- "quick-xml",
+ "quick-xml 0.43.0",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -2103,14 +2085,14 @@ dependencies = [
 [[package]]
 name = "opendal-service-azfile"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "bytes",
  "http",
  "log",
  "opendal-core",
  "opendal-service-azure-common",
- "quick-xml",
+ "quick-xml 0.43.0",
  "reqsign-azure-storage",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -2121,7 +2103,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-azure-common"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "http",
  "opendal-core",
@@ -2130,7 +2112,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-foyer"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "asyncband 0.8.1",
  "foyer",
@@ -2142,7 +2124,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-fs"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "bytes",
  "libc",
@@ -2157,7 +2139,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-gcs"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "async-trait",
  "base64",
@@ -2167,7 +2149,7 @@ dependencies = [
  "log",
  "opendal-core",
  "percent-encoding",
- "quick-xml",
+ "quick-xml 0.43.0",
  "reqsign-command-execute-tokio",
  "reqsign-core",
  "reqsign-file-read-tokio",
@@ -2181,7 +2163,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-http"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "http",
  "log",
@@ -2192,7 +2174,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-s3"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "base64",
  "bytes",
@@ -2201,7 +2183,7 @@ dependencies = [
  "log",
  "md-5",
  "opendal-core",
- "quick-xml",
+ "quick-xml 0.43.0",
  "reqsign-aws-v4",
  "reqsign-command-execute-tokio",
  "reqsign-core",
@@ -2213,7 +2195,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-sftp"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=1491b7ecec544758d71598676b99f1e602550c4d#1491b7ecec544758d71598676b99f1e602550c4d"
+source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
 dependencies = [
  "asyncband 0.8.1",
  "futures",
@@ -2346,9 +2328,9 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pastey"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pbkdf2"
@@ -2542,9 +2524,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "34611df00ec4384840ce3db3961b9140195898b223594a99760834a95c39a2b0"
 dependencies = [
  "unicode-ident",
 ]
@@ -2554,6 +2536,16 @@ name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
+ "serde",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
 dependencies = [
  "memchr",
  "serde",
@@ -2626,7 +2618,7 @@ dependencies = [
  "http",
  "log",
  "percent-encoding",
- "quick-xml",
+ "quick-xml 0.42.0",
  "reqsign-core",
  "rust-ini",
  "serde",
@@ -2643,7 +2635,7 @@ dependencies = [
  "bytes",
  "http",
  "log",
- "quick-xml",
+ "quick-xml 0.42.0",
  "reqsign-aws-core",
  "reqsign-core",
  "serde",
@@ -2830,9 +2822,9 @@ dependencies = [
 
 [[package]]
 name = "russh"
-version = "0.65.4"
+version = "0.66.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "569d8c45e20c123af2fc5ecb4803fde0a98572449ba4c24ed97741d7b02fedf7"
+checksum = "25af06e8bdcf60aef54e1aae1f26aa586eabdd7692c5167e15f7d5906c9963ec"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -2900,9 +2892,9 @@ dependencies = [
 
 [[package]]
 name = "russh-cryptovec"
-version = "0.62.0"
+version = "0.66.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3aec6cb630dbe85d72ffd7bcd95f07e1bd69f9f270ee8adfa1afe443a6331438"
+checksum = "d5f36f9894959e0e6a49b09c20acbb77edcf651d34640925c934bd21ff1b13d6"
 dependencies = [
  "log",
  "nix",
@@ -2932,14 +2924,14 @@ dependencies = [
 
 [[package]]
 name = "russh-util"
-version = "0.52.0"
+version = "0.66.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "668424a5dde0bcb45b55ba7de8476b93831b4aa2fa6947e145f3b053e22c60b6"
+checksum = "39f57502a1b07a682f5591d8b3d89cccbd88c7d0984cc777d5f12295cad55603"
 dependencies = [
- "chrono",
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-time",
 ]
 
 [[package]]
@@ -2963,15 +2955,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags",
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3333,9 +3325,9 @@ checksum = "88414a5ca1f85d82cc34471e975f0f74f6aa54c40f062efa42c0080e7f763f81"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "socket2"
@@ -3368,12 +3360,15 @@ name = "sponge-cursor"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "ssh-cipher"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d801accda99469cde6d73da741422610fdf6508a72d9a69d1b55cb241c720597"
+checksum = "42f7ada35b05fb4161cf275217828f28a54a3969e6b9abcac53a7d2c3c2a3e19"
 dependencies = [
  "aead",
  "aes",
@@ -3388,10 +3383,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "ssh-encoding"
-version = "0.3.0"
+name = "ssh-derive"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b54d0ed0498daf3f78d82e00e28c8eec9d75a067c4cfbcc7a0f7d0f4077749e"
+checksum = "1f3ee6c86c2c0ca12fb0d6e0ab534b17fb477ea4a9c80444b5c029f801b925fe"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "ssh-encoding"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb8f66132fd504638c9d9ac637c076e8bf1f2a7f08b5a4391e420cf032f607b0"
 dependencies = [
  "base64ct",
  "bytes",
@@ -3399,21 +3405,24 @@ dependencies = [
  "ctutils",
  "digest 0.11.3",
  "pem-rfc7468",
+ "ssh-derive",
  "zeroize",
 ]
 
 [[package]]
 name = "ssh-key"
-version = "0.7.0-rc.12"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0701b552e6bd8f13a6e07bde25307c32d7daad80a79b65832d110c0416e7b638"
+checksum = "4d3568b7d177c15e3bfe93292648d8178e02069367a4a59721a921e98b993260"
 dependencies = [
  "argon2",
  "bcrypt-pbkdf",
  "ctutils",
+ "curve25519-dalek",
  "ed25519-dalek",
  "hex",
  "hmac",
+ "ml-dsa",
  "p256",
  "p384",
  "p521",
@@ -3503,18 +3512,18 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3542,9 +3551,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
@@ -3553,7 +3562,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -3802,14 +3811,24 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
+version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "serde_core",
+ "uuid-rng-internal",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uuid-rng-internal"
+version = "1.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d90d96a7f8195eef73b28dbfe2934da0b4c8b605407bf8c6abd58d7e00ed68cb"
+dependencies = [
+ "getrandom 0.4.4",
 ]
 
 [[package]]
@@ -3835,9 +3854,9 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "18e5f814917065b8ddd19846d13f505774b4a5467eecb0bbe8d4b09212855868"
 dependencies = [
  "cfg-if",
  "rustversion",
@@ -3847,20 +3866,19 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.80"
+version = "0.4.81"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+checksum = "251b574f4957d9436b8af2536b4a26570593b4d752187881b07d9e231d5e608c"
 dependencies = [
  "js-sys",
- "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "d872aa2e0562d356030319721e531a8ed7d9a5993665fdbec34164f39b91b1a8"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -3868,9 +3886,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "7ee02243e690d838d8614750216a99a50c90d06273916bfe0fc863c708b95fe1"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -3881,9 +3899,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.131"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4"
 dependencies = [
  "unicode-ident",
 ]
@@ -3903,9 +3921,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.107"
+version = "0.3.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+checksum = "9c9d4be7b2cd23cc3846041f92aad9858065ac34a8c384770c82e5f6a5a2f937"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -4329,9 +4347,9 @@ dependencies = [
 
 [[package]]
 name = "zstd-sys"
-version = "2.2.0+zstd.1.6.0"
+version = "2.2.1+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
 dependencies = [
  "cc",
  "pkg-config",
