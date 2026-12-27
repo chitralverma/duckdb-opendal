@@ -257,17 +257,20 @@ rejects tag updates on commits whose `.github/workflows` files differ from the
 current workflow files.
 
 Otherwise, the job downloads that `main` `push` run's binaries and
-`THIRD_PARTY_NOTICES`. It moves the `nightly` tag to the target commit, uploads
-the new assets, removes stale assets, and updates the release notes in place.
-If no `nightly` pre-release exists, the job creates one. The job never deletes
-the `nightly` pre-release or tag. A failure before the tag move leaves the
-previous `nightly` unchanged. `gh release upload --clobber` deletes an existing
-asset before it uploads the replacement. A failure during upload can leave
-missing or mixed assets. The release notes update last. The next publishing run
-then detects the mismatch and uploads every asset again. In-place updates keep
-the original `published_at` timestamp of the `nightly` pre-release. The
-`nightly` tag starts no tag release run. `on.push.tags` excludes `nightly`, and
-the job runs with `GITHUB_TOKEN`.
+`THIRD_PARTY_NOTICES`. It deletes any leftover `nightly` drafts, creates a
+`nightly` draft pre-release, and uploads every binary and
+`THIRD_PARTY_NOTICES.txt` to that draft. After all uploads succeed, the job
+moves or creates the `nightly` tag at the target commit, deletes the previous
+`nightly` pre-release, and publishes the draft. Each publish creates a new
+`nightly` pre-release with the current `published_at` timestamp.
+
+A failure during staging or the tag move deletes the unfinished draft and leaves
+the previous `nightly` pre-release, tag, and assets unchanged. A failure after
+the tag move leaves the tag and release out of sync, or leaves no published
+`nightly` pre-release, until the next run. On the next run, the job sees the
+mismatch or missing release, deletes any leftover `nightly` drafts, stages a new
+draft, and publishes it. The `nightly` tag starts no tag release run.
+`on.push.tags` excludes `nightly`, and the job runs with `GITHUB_TOKEN`.
 
 ## Canary lanes
 
