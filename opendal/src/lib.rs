@@ -193,6 +193,16 @@ pub unsafe extern "C" fn od_url_encode_name(name: *const c_char) -> *mut c_char 
 /// back to "unknown" if unresolved.
 const OPENDAL_VERSION: &str = env!("OPENDAL_VERSION");
 
+pub(crate) fn init_registry() {
+    static REGISTRY: std::sync::Once = std::sync::Once::new();
+    REGISTRY.call_once(|| {
+        opendal::init_default_registry();
+        #[cfg(feature = "services-hdfs-native")]
+        opendal::OperatorRegistry::get()
+            .register::<opendal_service_hdfs_native::HdfsNative>("hdfs");
+    });
+}
+
 /// One-time process initialization — call once at extension load, before any
 /// operator is built.
 ///
@@ -213,7 +223,7 @@ pub unsafe extern "C" fn od_init(worker_threads: usize, err: *mut OdError) -> i3
     crate::ffi::ffi_guard!(err, -1, "od_init", {
         crate::runtime::configure(worker_threads);
         match INIT.get_or_init(|| {
-            opendal::init_default_registry();
+            init_registry();
             opendal::Executor::install_default(crate::logging::SinkExecutor(
                 opendal_executor_tokio::TokioExecutor::default(),
             ));

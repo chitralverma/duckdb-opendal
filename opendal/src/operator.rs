@@ -160,6 +160,7 @@ pub unsafe extern "C" fn od_operator_new(
             secret_name: cstr(secret_name).map(str::to_string),
         };
 
+        crate::init_registry();
         match Operator::from_uri(parsed) {
             Ok(op) => {
                 let applied = config.apply_layers(op, uri_scheme, || (*metrics).metrics(&labels));
@@ -421,7 +422,7 @@ static REGISTERED_SCHEMES: OnceLock<(HashSet<String>, Vec<String>)> = OnceLock::
 
 fn registered_schemes() -> &'static (HashSet<String>, Vec<String>) {
     // Static-library consumers cannot rely on OpenDAL's ctor registration.
-    opendal::init_default_registry();
+    crate::init_registry();
     REGISTERED_SCHEMES.get_or_init(|| {
         let set = opendal::OperatorRegistry::get().schemes();
         let mut sorted: Vec<_> = set.iter().cloned().collect();

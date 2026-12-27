@@ -1032,6 +1032,13 @@ fn scheme_membership_reads_registry() {
     ] {
         assert!(sup(scheme), "expected scheme '{scheme}'");
     }
+    #[cfg(feature = "services-hdfs-native")]
+    {
+        assert!(sup("hdfs"));
+        assert!(sup("hdfs-native"));
+    }
+    #[cfg(feature = "services-webhdfs")]
+    assert!(sup("webhdfs"));
     assert!(!sup("definitely_not_a_scheme"));
 
     let mut err = OdError::ok();
@@ -1317,4 +1324,51 @@ fn a_fifo_is_an_entry_and_a_broken_link_names_nothing_on_fs() {
     let fifo = copy_error(op, "d/p", "");
     assert!(fifo.contains("d/p is not a file"), "{fifo}");
     unsafe { od_operator_free(op) };
+}
+
+#[cfg(feature = "services-hdfs-native")]
+#[test]
+fn hdfs_schemes_use_hdfs_native_backend() {
+    init();
+    for (uri, config, expected_scheme) in [
+        ("hdfs://127.0.0.1:9000", &[][..], "hdfs"),
+        ("hdfs-native://127.0.0.1:9000", &[][..], "hdfs-native"),
+        (
+            "hdfs://",
+            &[("name_node", "hdfs://127.0.0.1:9000")][..],
+            "hdfs",
+        ),
+        (
+            "hdfs-native://",
+            &[("name_node", "hdfs://127.0.0.1:9000")][..],
+            "hdfs-native",
+        ),
+    ] {
+        let op = build_operator(uri, config, &[])
+            .unwrap_or_else(|(_, message)| panic!("{uri}: {message}"));
+        let (scheme, backend) = unsafe { ((*op).scheme.clone(), (*op).op.info().scheme()) };
+        unsafe { od_operator_free(op) };
+        assert_eq!(scheme, expected_scheme);
+        assert_eq!(backend, "hdfs-native");
+    }
+}
+
+#[cfg(feature = "services-webhdfs")]
+#[test]
+fn webhdfs_builds_operator_from_uri_and_config() {
+    init();
+    for (uri, config) in [
+        ("webhdfs://127.0.0.1:9870", &[][..]),
+        (
+            "webhdfs://",
+            &[("endpoint", "https://webhdfs.example.com:9871")][..],
+        ),
+    ] {
+        let op = build_operator(uri, config, &[])
+            .unwrap_or_else(|(_, message)| panic!("{uri}: {message}"));
+        let (scheme, backend) = unsafe { ((*op).scheme.clone(), (*op).op.info().scheme()) };
+        unsafe { od_operator_free(op) };
+        assert_eq!(scheme, "webhdfs");
+        assert_eq!(backend, "webhdfs");
+    }
 }
