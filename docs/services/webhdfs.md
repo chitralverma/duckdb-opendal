@@ -1,9 +1,10 @@
 # `webhdfs://` — WebHDFS
 
 Reads and writes HDFS over the WebHDFS HTTP REST API. Use it when DuckDB cannot
-reach NameNode RPC or DataNode data-transfer ports directly. When direct RPC
-access is available, [`hdfs://`](hdfs.md) is faster and supports server-side
-rename and conditional writes.
+reach NameNode RPC or DataNode data-transfer ports, or when access goes through
+an HTTP gateway such as Knox or HttpFS. When direct RPC access is available,
+[`hdfs://`](hdfs.md) is faster and supports server-side rename and conditional
+writes.
 
 ## URL
 
@@ -17,9 +18,10 @@ path.
 
 To use HTTPS or a custom endpoint path, set `endpoint` in the secret, scope it
 to `'webhdfs:///'`, and leave the URL authority empty (`webhdfs:///path/to/file`,
-three slashes). Combining a non-empty URL authority with a secret that sets
-`endpoint` fails with an error so an HTTPS endpoint cannot be downgraded to
-HTTP.
+three slashes). `swebhdfs://` is not supported. Because HTTPS uses an empty URL
+authority, one HTTPS secret matches every `webhdfs:///` URL in that scope.
+Combining a non-empty URL authority with a secret that sets `endpoint` fails
+with an error so an HTTPS endpoint cannot be downgraded to HTTP.
 
 ## Secret
 
@@ -65,11 +67,29 @@ clients need only one host port.
 
 ## Notes
 
-- **Set `atomic_write_dir` for large writes.** Without `atomic_write_dir`,
-  multi-chunk writes fail with `Unsupported` (`capabilities['write_can_multi']`
-  is `false` in `opendal_info`). Set `atomic_write_dir` to a writable staging
-  directory on HDFS (such as `'/tmp/opendal'`). The writer uploads each block
-  there, joins them with `op=CONCAT`, and renames the file into place.
+- **Direct DataNode HTTP redirects.** On each read and write, the NameNode
+  redirects the client to a DataNode HTTP port (default `9864`, or `9865` for
+  HTTPS) at the host name or address the NameNode returns. DuckDB must reach
+  each DataNode HTTP address directly, or connect through a gateway (such as
+  Knox or HttpFS) that rewrites redirect locations. Clusters behind NAT fail
+  without reachable DataNodes or a gateway.
+- **Authentication.** WebHDFS supports simple `user_name` or a pre-issued
+  Hadoop `delegation` token (for example from the NameNode `GETDELEGATIONTOKEN`
+  operation). Kerberos SPNEGO is not supported. When neither `user_name` nor
+  `delegation` is set, Hadoop treats the caller as the anonymous default user
+  (`dr.who`).
+- **Set `atomic_write_dir` for multi-chunk writes.** Without `atomic_write_dir`,
+  any write split across more than one chunk (typically files larger than a few
+  MiB) fails with `Unsupported` (`capabilities['write_can_multi']` is `false` in
+  `opendal_info`). Set `atomic_write_dir` to a writable staging directory on
+  HDFS (such as `'/tmp/opendal'`). The writer uploads each block there, joins
+  them with `op=CONCAT`, and renames the file into place. Hadoop WebHDFS forbids
+  `op=CONCAT` in encryption zones, so multi-chunk writes with `atomic_write_dir`
+  into an encryption zone fail. To write a larger file without
+  `atomic_write_dir` (or into an encryption zone), set
+  [`io_config`](../configuration.md#io_config) `'write.chunk_size'` above the
+  file size (for example `'256 MiB'`) so the extension buffers and uploads it in
+  one request.
 - **Overwriting an existing file with `COPY ... TO`.** `webhdfs://` supports
   neither server-side `rename` nor `copy`. When overwriting an existing file on
   a scheme outside DuckDB's built-in remote list, DuckDB writes to a temporary

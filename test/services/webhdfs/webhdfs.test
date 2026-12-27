@@ -95,7 +95,7 @@ statement error
 COPY (SELECT range AS id FROM range(35))
 TO 'webhdfs://{OPENDAL_WEBHDFS_AUTHORITY}/odfs/svc/dir/file.parquet' (FORMAT parquet);
 ----
-service 'webhdfs' supports neither rename nor copy
+for COPY TO, pass USE_TMP_FILE false
 
 statement ok
 COPY (SELECT range AS id FROM range(35))

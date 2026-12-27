@@ -44,16 +44,25 @@ impl OdWriter {
     }
 
     fn abort_after_failure(&mut self, primary: &opendal::Error) -> String {
-        match block_on(self.writer.abort()) {
-            Ok(()) => {
-                self.state = WriterState::Aborted;
-                primary.to_string()
-            }
-            Err(abort_error) => {
-                self.state = WriterState::Failed;
-                format!("{primary}; abort after failure also failed: {abort_error}")
-            }
+        let (state, message) = finish_abort_after_failure(primary, block_on(self.writer.abort()));
+        self.state = state;
+        message
+    }
+}
+
+fn finish_abort_after_failure(
+    primary: &opendal::Error,
+    abort_result: opendal::Result<()>,
+) -> (WriterState, String) {
+    match abort_result {
+        Ok(()) => (WriterState::Aborted, primary.to_string()),
+        Err(abort_error) if abort_error.kind() == opendal::ErrorKind::Unsupported => {
+            (WriterState::Failed, primary.to_string())
         }
+        Err(abort_error) => (
+            WriterState::Failed,
+            format!("{primary}; abort after failure also failed: {abort_error}"),
+        ),
     }
 }
 
@@ -254,4 +263,42 @@ pub unsafe extern "C" fn od_writer_abort(writer: *mut OdWriter, err: *mut OdErro
 #[no_mangle]
 pub unsafe extern "C" fn od_writer_free(writer: *mut OdWriter) {
     free_handle(writer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opendal::{Error, ErrorKind};
+
+    #[test]
+    fn abort_after_failure_hides_unsupported_abort_error() {
+        let primary = Error::new(ErrorKind::Unexpected, "write timed out");
+        let abort_err = Error::new(ErrorKind::Unsupported, "writer does not support abort");
+
+        let (state, message) = finish_abort_after_failure(&primary, Err(abort_err));
+        assert_eq!(state, WriterState::Failed);
+        assert_eq!(message, primary.to_string());
+        assert!(!message.contains("abort after failure"));
+    }
+
+    #[test]
+    fn abort_after_failure_keeps_unexpected_abort_error() {
+        let primary = Error::new(ErrorKind::Unexpected, "write timed out");
+        let abort_err = Error::new(ErrorKind::Unexpected, "abort network reset");
+
+        let (state, message) = finish_abort_after_failure(&primary, Err(abort_err));
+        assert_eq!(state, WriterState::Failed);
+        assert!(message.contains("write timed out"));
+        assert!(message.contains("abort after failure also failed"));
+        assert!(message.contains("abort network reset"));
+    }
+
+    #[test]
+    fn abort_after_failure_marks_aborted_on_success() {
+        let primary = Error::new(ErrorKind::Unexpected, "write timed out");
+
+        let (state, message) = finish_abort_after_failure(&primary, Ok(()));
+        assert_eq!(state, WriterState::Aborted);
+        assert_eq!(message, primary.to_string());
+    }
 }

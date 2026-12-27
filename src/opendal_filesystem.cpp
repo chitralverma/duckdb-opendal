@@ -1189,7 +1189,7 @@ void OpenDalFileSystem::MoveFile(const string &source, const string &target, opt
 	}
 
 	throw IOException("opendal: move: service '" + s_scheme + "' supports neither rename nor copy: " + source + " -> " +
-	                  target);
+	                  target + " (for COPY TO, pass USE_TMP_FILE false)");
 }
 
 } // namespace duckdb

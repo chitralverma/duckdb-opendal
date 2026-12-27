@@ -16,7 +16,10 @@ hdfs-native://namenode.example.com:8020/path/to/file
 ```
 
 The authority is a NameNode RPC address (`host:port`) or a logical nameservice
-from the Hadoop client configuration. The rest of the URL is the path.
+from the Hadoop client configuration. A host without a port (such as
+`hdfs://mycluster/path`) is read as a logical nameservice, not port `8020`.
+Include the port for a direct NameNode address. The rest of the URL is the
+path.
 
 A non-empty URL authority overrides `name_node` in a secret. When a secret sets
 `name_node`, leave the URL authority empty (`hdfs:///path/to/file`, three
@@ -47,8 +50,9 @@ CREATE SECRET hdfs_warehouse (
 SELECT * FROM read_parquet('hdfs://namenode.example.com:8020/events/2026.parquet');
 ```
 
-`TYPE "hdfs-native"` accepts the same `config` keys for `hdfs-native://` URLs
-and needs double quotes because of the hyphen.
+Each scheme matches only secrets of its own type: `TYPE hdfs` serves `hdfs://`
+URLs, and `TYPE "hdfs-native"` serves `hdfs-native://` URLs. `TYPE "hdfs-native"`
+accepts the same `config` keys and needs double quotes because of the hyphen.
 
 For all `config` keys, see the OpenDAL
 [`hdfs-native` configuration reference](https://opendal.apache.org/services/hdfs-native/#configuration-reference).
@@ -138,8 +142,12 @@ for the Hadoop properties the client uses.
   to use the default credential cache from `kinit`. Both `kerberos_keytab` and
   `kerberos_cache` require `kerberos_principal`. Any `kerberos_*` option fails
   with `ConfigInvalid` when `hadoop.security.authentication` is not `kerberos`.
-  The client loads `libgssapi_krb5` at runtime. Install `libgssapi-krb5-2` on
-  Debian, `krb5-libs` on RHEL, or `brew install krb5` on macOS.
+  The client loads `libgssapi_krb5` at runtime (`gssapi64.dll` on Windows).
+  Install `libgssapi-krb5-2` on Debian, `krb5-libs` on RHEL, `brew install krb5`
+  on macOS, or MIT Kerberos for Windows (with `gssapi64.dll` on `PATH`). On
+  macOS, Apple's system `libgssapi_krb5.dylib` lacks credential-store support,
+  so start DuckDB with `DYLD_LIBRARY_PATH="$(brew --prefix krb5)/lib"` when
+  using `kerberos_keytab` or `kerberos_cache`.
 - **Delegation tokens.** Without `kerberos_*` options, the client reads tokens
   from `HADOOP_TOKEN_FILE_LOCATION` when the NameNode accepts tokens. The
   NameNode treats the token owner as the caller, and `user` does not override
@@ -189,7 +197,11 @@ connect directly.
   [`retry_config`](../configuration.md#retry_config) and
   [`timeout_config`](../configuration.md#timeout_config) apply. Write timeouts
   fail without retrying, so blocks are not written twice; read timeouts retry as
-  configured.
+  configured. `hdfs-native` defaults to 15 NameNode failover attempts
+  (`dfs.client.failover.max.attempts`), so a wrong or unreachable NameNode
+  address takes about two minutes to fail with an operation timeout. Set a lower
+  `dfs.client.failover.max.attempts` in `options` (for example `"1"`) to fail
+  faster on single-NameNode clusters.
 - **No HTTP metrics.** HDFS uses the NameNode RPC and DataNode transfer
   protocols, not HTTP. `opendal_metrics()` reports operation metrics only,
   `HTTP` logs stay empty, and
@@ -199,5 +211,6 @@ connect directly.
   [external file cache](../caching.md#duckdbs-external-file-cache) does not
   keep `hdfs://` or `hdfs-native://` data by default. Use the extension's
   [data cache](../caching.md) (`cache_config`) instead.
-- **HTTP-only access.** When DuckDB cannot reach DataNodes directly over RPC,
-  use [`webhdfs://`](webhdfs.md).
+- **HTTP-only access.** When DuckDB cannot reach NameNode RPC or DataNode
+  data-transfer ports, but can reach WebHDFS HTTP or HTTPS endpoints (or a
+  gateway such as Knox or HttpFS), use [`webhdfs://`](webhdfs.md).
