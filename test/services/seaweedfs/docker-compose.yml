@@ -1,0 +1,41 @@
+# SeaweedFS for the `seaweedfs://` test tier.
+
+x-seaweedfs-image: &seaweedfs-image
+  docker.io/chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+
+services:
+  seaweedfs:
+    image: *seaweedfs-image
+    ports:
+      - "127.0.0.1::8333"
+    # `mini` runs the whole cluster in one process; telemetry is off so test runs do not phone home.
+    command: >
+      mini
+      -dir=/data
+      -master.telemetry=false
+      -webdav=false
+      -admin.ui=false
+      -s3.port.iceberg=0
+    environment:
+      AWS_ACCESS_KEY_ID: seaweedfsadmin
+      AWS_SECRET_ACCESS_KEY: seaweedfsadmin
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8333/status"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  init:
+    image: *seaweedfs-image
+    profiles: ["init"]
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    volumes:
+      - ../fixtures:/fixtures:ro
+      - ./init.sh:/init.sh:ro
+    environment:
+      ENDPOINT: http://seaweedfs:8333
+      ACCESS_KEY_ID: seaweedfsadmin
+      SECRET_ACCESS_KEY: seaweedfsadmin
+    entrypoint: ["/bin/sh", "/init.sh"]

@@ -1,0 +1,79 @@
+# name: test/services/garage/garage.test
+# description: garage://-specific behavior (config contract, no object versioning)
+# group: [garage]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_GARAGE_ENDPOINT
+
+require-env OPENDAL_GARAGE_REGION
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CREATE SECRET garage_no_endpoint (
+    TYPE garage, SCOPE 'garage://no-endpoint',
+    config MAP{'region': '{OPENDAL_GARAGE_REGION}'}
+);
+
+query II
+SELECT usable, message LIKE '%endpoint must be an HTTP(S) base URL%'
+FROM opendal_info('garage://no-endpoint/a.parquet');
+----
+false	true
+
+statement ok
+CREATE SECRET garage_no_region (
+    TYPE garage, SCOPE 'garage://no-region',
+    config MAP{'endpoint': '{OPENDAL_GARAGE_ENDPOINT}'}
+);
+
+query II
+SELECT usable, message LIKE '%region must not be empty%'
+FROM opendal_info('garage://no-region/a.parquet');
+----
+false	true
+
+# A `garage` secret rejects generic S3 keys. It does not ignore them.
+statement ok
+CREATE SECRET garage_s3_key (
+    TYPE garage, SCOPE 'garage://s3-key',
+    config MAP{
+        'endpoint': '{OPENDAL_GARAGE_ENDPOINT}',
+        'region': '{OPENDAL_GARAGE_REGION}',
+        'disable_ec2_metadata': 'true'
+    }
+);
+
+query II
+SELECT usable, message LIKE '%unknown field `disable_ec2_metadata`%'
+FROM opendal_info('garage://s3-key/a.parquet');
+----
+false	true
+
+# DuckDB writes an existing `garage://` file to a temp object, then moves it over the target.
+# The S3 API has no rename, so the move copies the object and deletes the temp object.
+statement ok
+COPY (SELECT 1 AS x) TO 'garage://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS x FROM range(5)) TO 'garage://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('garage://warehouse/svc/ow/data.parquet');
+----
+5
+
+query I
+SELECT count(*) FROM glob('garage://warehouse/svc/ow/*');
+----
+1
+
+# Garage does not implement S3 object versioning (ListObjectVersions returns HTTP 501).
+statement error
+FROM opendal_ls('garage://warehouse/svc/ow/', versions := true);
+----
+NotImplemented

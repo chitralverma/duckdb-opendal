@@ -1,0 +1,15 @@
+{
+  "description": "opendal common suite over rustfs:// (RustFS)",
+  "init_script": "test/services/rustfs/secret.sql",
+  "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
+  "test_env": [
+    { "env_name": "OPENDAL_BASE", "env_value": "rustfs://warehouse/odfs-rustfs" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "rustfs" },
+    { "env_name": "OPENDAL_VERSIONED_BASE", "env_value": "rustfs://versioned/odfs-rustfs" },
+    { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "rustfs://warehouse/external" },
+    { "env_name": "OPENDAL_RUSTFS_ENDPOINT", "env_value": "http://${OPENDAL_TIER_ADDRESS}" },
+    { "env_name": "OPENDAL_RUSTFS_ACCESS_KEY_ID", "env_value": "rustfsadmin" },
+    { "env_name": "OPENDAL_RUSTFS_SECRET_ACCESS_KEY", "env_value": "rustfsadmin" },
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "rustfs://warehouse/external/ext_big.parquet" }
+  ]
+}

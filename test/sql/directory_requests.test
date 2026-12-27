@@ -8,7 +8,7 @@ require-env OPENDAL_BASE
 
 # `fs` and `memory` send no HTTP requests.
 # No emulator runs `azdls` or `azfile`, so their counts are not checked.
-require-env OPENDAL_SERVICE s3 minio azblob gcs r2
+require-env OPENDAL_SERVICE s3 garage minio r2 rustfs seaweedfs azblob gcs
 
 # Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages
