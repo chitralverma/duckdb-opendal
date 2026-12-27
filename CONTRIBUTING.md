@@ -283,9 +283,9 @@ see [issue #6](https://github.com/chitralverma/duckdb-opendal/issues/6)):
 4. **Docs**: `docs/services/<svc>.md`, from the template in
    [docs/services/README.md](docs/services/README.md), linked from its table.
    Service rules and emulator setup go in that page, not here. Other pages
-   also list services, for example the README compatibility table. Search
-   `README.md` and `docs/` for a service like `<svc>`, and add `<svc>` to each
-   list where it belongs.
+   also list services, for example `docs/coexistence.md`, `docs/caching.md`,
+   and `docs/configuration.md`. Search `README.md` and `docs/` for a service
+   like `<svc>`, and add `<svc>` to each list where it belongs.
 
 CI then runs the new tier with no workflow change.
 

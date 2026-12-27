@@ -27,11 +27,12 @@ scheme in `TYPE`, such as `TYPE 'ibm-cos'` and `TYPE 'idrive-e2'`.
 These keys work in `config` across `s3` and the S3-compatible services:
 
 - `access_key_id` and `secret_access_key` must be set together. Without them,
-  each service reads `AWS_*` environment variables and the shared AWS
-  credentials file.
+  each service falls back to `AWS_*` environment variables and the shared AWS
+  credentials file (`s3://` also checks AWS IAM credential providers).
 - `disable_config_load` (`'true'` or `'false'`) turns off `AWS_*` environment
-  variables and shared credential files. When `'true'`, set both
-  `access_key_id` and `secret_access_key`.
+  variables and shared credential files. On the 16 S3-compatible services, set
+  both `access_key_id` and `secret_access_key` when `'true'` (unless `minio`
+  sets `skip_signature`).
 - `endpoint` sets an explicit HTTP(S) base URL.
 - `root` sets a prefix inside the bucket. The default is `/`.
 - `enable_virtual_host_style` (`'true'` or `'false'`) chooses virtual-hosted
@@ -40,7 +41,7 @@ These keys work in `config` across `s3` and the S3-compatible services:
   a virtual-hosted service at an IP address or local server, set
   `enable_virtual_host_style` to `'false'`.
 
-## Common notes
+## Notes
 
 - **Counterpart:** [`httpfs`](../coexistence.md#claimed-schemes) for `s3://`
   and all 16 S3-compatible services. `s3://` and `r2://` are

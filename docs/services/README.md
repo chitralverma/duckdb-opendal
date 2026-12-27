@@ -88,8 +88,9 @@ current:
 ## Notes                              gotchas, limits, scheme conflicts
 ```
 
-Add extra sections where a service earns them (`s3` has one for S3-compatible
-services), but keep the order and the names above.
+Add extra sections where a guide earns them (`s3-like` has a table and
+per-service sections for S3-compatible services), but keep the order and the
+names above.
 
 If the service has a [counterpart](../coexistence.md#terms) in DuckDB core or a
 core extension, the first bullet in **Notes** is `**Counterpart:**`, linked to
