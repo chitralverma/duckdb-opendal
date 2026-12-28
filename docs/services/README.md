@@ -15,6 +15,8 @@ FROM opendal_schemes();
 | Google Cloud Storage              | `gcs://`                                                                    | [gcs](gcs.md)         |
 | Azure Blob, Data Lake Gen2, Files | `azblob://`, `azdls://`, `azfile://`                                        | [azure](azure.md)     |
 | HTTP servers (read-only)          | `http://`, `https://`                                                       | [http](http.md)       |
+| WebDAV servers                    | `webdav://`                                                                 | [webdav](webdav.md)   |
+| FTP and FTPS servers              | `ftp://`                                                                    | [ftp](ftp.md)         |
 | SFTP servers                      | `sftp://`                                                                   | [sftp](sftp.md)       |
 
 ## How every service works
@@ -51,6 +53,8 @@ CREATE SECRET <name> (
 | `azdls://`                                           | account host | `filesystem`, credential                                            |
 | `azfile://`                                          | account host | `share_name`, credential                                            |
 | `http://`, `https://`                                | host         | — (credentials only if required)                                    |
+| `webdav://`                                          | host         | credentials if required; `endpoint` for HTTP or a base path         |
+| `ftp://`                                             | host         | `user`, `password` if required; `endpoint` for FTPS                 |
 | `sftp://`                                            | host         | `user`, `password` or `key`                                         |
 
 Things that hold for all of them:
