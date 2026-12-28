@@ -1,0 +1,29 @@
+# vsftpd for the `ftp://` test tier (plain FTP and explicit FTPS on 2121,
+# passive data on 30000-30063). Multi-arch: linux/amd64 and linux/arm64.
+
+services:
+  ftp:
+    image: docker.io/garethflowers/ftp-server:0.10.0@sha256:90a8f33a736a6f558aac37da6c1792210fcc1a61787184232afa90e91a19d8cb
+    init: true
+    command: ["/usr/sbin/vsftpd", "/etc/vsftpd/tier.conf"]
+    ports:
+      - "127.0.0.1::2121"
+      - "127.0.0.1::30000-30063"
+    tmpfs:
+      - /home/odfs:uid=1000,gid=1000
+    volumes:
+      - ./vsftpd.conf:/etc/vsftpd/tier.conf:ro
+      - ./tls.crt:/etc/vsftpd/tls.crt:ro
+      - ./tls.key:/etc/vsftpd/tls.key:ro
+      - ../fixtures:/home/odfs/external:ro
+    environment:
+      FTP_USER: odfs
+      FTP_PASS: odfs-test-secret
+      UID: "1000"
+      GID: "1000"
+      PUBLIC_IP: 127.0.0.1
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "2121"]
+      interval: 1s
+      timeout: 2s
+      retries: 30

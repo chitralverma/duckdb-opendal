@@ -1,0 +1,189 @@
+# name: test/services/supabase/supabase.test
+# description: supabase://-specific behavior (config contract, writes/globs/copies, overwrite, no versioning, key limits, folder placeholders)
+# group: [supabase]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_SUPABASE_ENDPOINT
+
+require-env OPENDAL_SUPABASE_REGION
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CREATE SECRET supabase_no_ref (
+    TYPE supabase, SCOPE 'supabase://no-ref',
+    config MAP{'region': '{OPENDAL_SUPABASE_REGION}'}
+);
+
+query II
+SELECT usable, message LIKE '%project_ref is required without endpoint%'
+FROM opendal_info('supabase://no-ref/a.parquet');
+----
+false	true
+
+statement ok
+CREATE SECRET supabase_no_region (
+    TYPE supabase, SCOPE 'supabase://no-region',
+    config MAP{'endpoint': '{OPENDAL_SUPABASE_ENDPOINT}'}
+);
+
+query II
+SELECT usable, message LIKE '%region must not be empty%'
+FROM opendal_info('supabase://no-region/a.parquet');
+----
+false	true
+
+# `project_ref` builds the default Supabase S3 endpoint when `endpoint` is omitted.
+statement ok
+CREATE SECRET supabase_with_ref (
+    TYPE supabase, SCOPE 'supabase://with-ref',
+    config MAP{
+        'project_ref': 'example-project',
+        'region': 'us-west-1',
+        'access_key_id': 'k',
+        'secret_access_key': 's'
+    }
+);
+
+query I
+SELECT usable FROM opendal_info('supabase://with-ref/a.parquet');
+----
+true
+
+# A `supabase` secret rejects generic S3 keys. It does not ignore them.
+statement ok
+CREATE SECRET supabase_s3_key (
+    TYPE supabase, SCOPE 'supabase://s3-key',
+    config MAP{
+        'endpoint': '{OPENDAL_SUPABASE_ENDPOINT}',
+        'region': '{OPENDAL_SUPABASE_REGION}',
+        'disable_ec2_metadata': 'true'
+    }
+);
+
+query II
+SELECT usable, message LIKE '%unknown field `disable_ec2_metadata`%'
+FROM opendal_info('supabase://s3-key/a.parquet');
+----
+false	true
+
+# `session_token` requires `access_key_id` and `secret_access_key`.
+statement ok
+CREATE SECRET supabase_token_only (
+    TYPE supabase, SCOPE 'supabase://token-only',
+    config MAP{
+        'endpoint': '{OPENDAL_SUPABASE_ENDPOINT}',
+        'region': '{OPENDAL_SUPABASE_REGION}',
+        'session_token': 'jwt-token'
+    }
+);
+
+query II
+SELECT usable, message LIKE '%session_token requires%'
+FROM opendal_info('supabase://token-only/a.parquet');
+----
+false	true
+
+# Overwriting an existing `supabase://` file copies a temp object over the target and deletes the temp object.
+statement ok
+COPY (SELECT 1 AS x) TO 'supabase://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS x FROM range(5)) TO 'supabase://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('supabase://warehouse/svc/ow/data.parquet');
+----
+5
+
+query I
+SELECT count(*) FROM glob('supabase://warehouse/svc/ow/*');
+----
+1
+
+# Partitioned write, glob, listing, du and server-side copy with valid Supabase keys.
+# DuckDB calls CreateDirectory for each partition folder, so Supabase also creates
+# one `.emptyFolderPlaceholder` object per partition directory.
+statement ok
+COPY (SELECT range AS id, range % 3 AS part FROM range(30))
+TO 'supabase://warehouse/svc/tree' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+query II
+SELECT count(*), sum(id) FROM read_parquet('supabase://warehouse/svc/tree/**/*.parquet');
+----
+30	435
+
+query II
+SELECT count(*) FILTER (WHERE name LIKE '%.parquet'),
+       count(*) FILTER (WHERE name = '.emptyFolderPlaceholder')
+FROM opendal_ls('supabase://warehouse/svc/tree/', recursive := true)
+WHERE metadata.mode = 'file';
+----
+3	3
+
+query I
+SELECT sum(file_count) FROM opendal_du('supabase://warehouse/svc/tree/**/*.parquet');
+----
+3
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+query I
+SELECT count(*) FROM opendal_copy('supabase://warehouse/svc/tree/**/*.parquet', 'supabase://warehouse/svc/tree_copy/');
+----
+3
+
+query II
+SELECT sum(count) FILTER (operation = 'copy'), count(*) FILTER (operation IN ('read', 'write'))
+FROM opendal_metrics()
+WHERE secret_name = 'supabase_common' AND metric = 'operation_duration_seconds';
+----
+3	0
+
+query II
+SELECT count(*), sum(id) FROM read_parquet('supabase://warehouse/svc/tree_copy/**/*.parquet');
+----
+30	435
+
+# Supabase Storage does not implement S3 object versioning.
+query II
+SELECT metadata.version IS NULL, metadata.etag IS NOT NULL
+FROM opendal_stat('supabase://warehouse/svc/ow/data.parquet');
+----
+true	true
+
+query I
+SELECT count(*) FROM opendal_ls('supabase://warehouse/svc/ow/', versions := true);
+----
+0
+
+statement error
+FROM opendal_stat('supabase://warehouse/svc/ow/data.parquet', version := 'v1');
+----
+status: 409
+
+# Supabase Storage rejects `[`, `]` and `%` in object keys with HTTP 400 (`InvalidKey`).
+statement error
+COPY (SELECT 1 AS x) TO 'supabase://warehouse/svc/bad/r[1].parquet' (FORMAT parquet);
+----
+status: 400
+
+statement error
+COPY (SELECT 1 AS x) TO 'supabase://warehouse/svc/bad/part=c%2541/a.parquet' (FORMAT parquet);
+----
+status: 400
+
+# Creating a directory sends a 0-byte marker PUT that Supabase rewrites to `.emptyFolderPlaceholder`.
+statement ok
+EXPORT DATABASE 'supabase://warehouse/svc/placeholder';
+
+query I
+SELECT count(*) FROM opendal_ls('supabase://warehouse/svc/placeholder/', recursive := true)
+WHERE name = '.emptyFolderPlaceholder' AND metadata.mode = 'file';
+----
+1

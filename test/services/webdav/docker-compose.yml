@@ -1,0 +1,17 @@
+# hacdias/webdav for the `webdav://` test tier. Multi-arch: linux/amd64 and linux/arm64.
+
+services:
+  webdav:
+    image: ghcr.io/hacdias/webdav:v6.0.2@sha256:dbacdc20c9384cb527bd97692086894f0000004b6cab658bd2dd3a29bb46a5db
+    ports:
+      - "127.0.0.1::6065"
+    tmpfs:
+      - /data:uid=1000,gid=1000
+    volumes:
+      - ./config.yml:/etc/webdav/config.yml:ro
+      - ../fixtures:/data/external:ro
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "6065"]
+      interval: 1s
+      timeout: 2s
+      retries: 30

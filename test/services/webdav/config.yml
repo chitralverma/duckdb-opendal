@@ -1,0 +1,9 @@
+# Password hash for the test credential `odfs-test-secret` (not a secret).
+address: 0.0.0.0
+port: 6065
+directory: /data
+permissions: none
+users:
+  - username: odfs
+    password: "{bcrypt}$2a$10$o2bbNA6JJOTFb/PpcqcBUOWtzA1FLL01ZbyY8B71eoB2b4Nhv/VG6"
+    permissions: CRUD

@@ -1,0 +1,148 @@
+# name: test/services/webdav/webdav.test
+# description: webdav://-specific behavior (Basic auth, Depth: infinity, server-side copy/overwrite, HTTP logging)
+# group: [webdav]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_WEBDAV_AUTHORITY
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+# A wrong password returns HTTP 401 (permanent), so the extension does not retry it.
+statement ok
+CREATE SECRET webdav_wrong_password (
+    TYPE webdav, SCOPE 'webdav://{OPENDAL_WEBDAV_AUTHORITY}/wrong_password',
+    config MAP{
+        'endpoint': '{OPENDAL_WEBDAV_ENDPOINT}',
+        'username': '{OPENDAL_WEBDAV_USER}',
+        'password': 'wrong',
+        'disable_depth_infinity': 'true'
+    }
+);
+
+statement error
+SELECT * FROM opendal_ls('webdav://{OPENDAL_WEBDAV_AUTHORITY}/wrong_password/');
+----
+PermissionDenied
+
+query II
+SELECT sum(value) FILTER (metric = 'operation_errors_total' AND error = 'PermissionDenied'),
+       count(*) FILTER (metric = 'operation_retries_total')
+FROM opendal_metrics()
+WHERE secret_name = 'webdav_wrong_password';
+----
+1	0
+
+# A refused connection is temporary, so the extension retries it. Nothing listens on port 1.
+statement ok
+CREATE SECRET webdav_refused (
+    TYPE webdav, SCOPE 'webdav://127.0.0.1:1',
+    config MAP{'endpoint': 'http://127.0.0.1:1'},
+    retry_config MAP{'max_times': '2', 'min_delay': '1ms', 'max_delay': '1ms'}
+);
+
+statement error
+SELECT * FROM opendal_stat('webdav://127.0.0.1:1/a.parquet');
+----
+(persistent)
+
+query I
+SELECT value FROM opendal_metrics()
+WHERE secret_name = 'webdav_refused' AND metric = 'operation_retries_total';
+----
+2
+
+# Without `disable_depth_infinity`, recursive listing sends `Depth: infinity`,
+# which `hacdias/webdav` rejects with HTTP 403 (`PermissionDenied`).
+statement ok
+CREATE SECRET webdav_infinity (
+    TYPE webdav, SCOPE 'webdav://{OPENDAL_WEBDAV_AUTHORITY}/infinity',
+    config MAP{
+        'endpoint': '{OPENDAL_WEBDAV_ENDPOINT}',
+        'username': '{OPENDAL_WEBDAV_USER}',
+        'password': '{OPENDAL_WEBDAV_PASSWORD}'
+    }
+);
+
+statement ok
+COPY (SELECT 1 AS x) TO 'webdav://{OPENDAL_WEBDAV_AUTHORITY}/infinity/sub/a.parquet' (FORMAT parquet);
+
+statement error
+SELECT * FROM opendal_ls('webdav://{OPENDAL_WEBDAV_AUTHORITY}/infinity/', recursive := true);
+----
+PermissionDenied
+
+# A copy within one server runs via WebDAV COPY, so the extension reads and writes no data.
+statement ok
+COPY (SELECT range AS id FROM range(1000)) TO '{OPENDAL_BASE}/svc/copy_src.parquet' (FORMAT parquet);
+
+statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
+SELECT * FROM opendal_copy('{OPENDAL_BASE}/svc/copy_src.parquet', '{OPENDAL_BASE}/svc/copy_dst.parquet');
+
+query II
+SELECT sum(count) FILTER (operation = 'copy'), count(*) FILTER (operation IN ('read', 'write'))
+FROM opendal_metrics()
+WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_BASE}'))
+  AND metric = 'operation_duration_seconds';
+----
+1	0
+
+# Overwriting an existing file writes a temp file and renames it via WebDAV MOVE.
+statement ok
+COPY (SELECT range AS id FROM range(5)) TO '{OPENDAL_BASE}/svc/copy_dst.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/svc/copy_dst.parquet');
+----
+5
+
+# An empty authority reads `endpoint` from the secret.
+statement ok
+CREATE SECRET webdav_empty_auth (
+    TYPE webdav, SCOPE 'webdav:///empty_auth',
+    config MAP{
+        'endpoint': '{OPENDAL_WEBDAV_ENDPOINT}',
+        'username': '{OPENDAL_WEBDAV_USER}',
+        'password': '{OPENDAL_WEBDAV_PASSWORD}',
+        'disable_depth_infinity': 'true'
+    }
+);
+
+statement ok
+COPY (SELECT 42 AS id) TO 'webdav:///empty_auth/a.parquet' (FORMAT parquet);
+
+query I
+SELECT id FROM read_parquet('webdav:///empty_auth/a.parquet');
+----
+42
+
+# `webdav://` uses HTTP transport, so DuckDB's HTTP log records its requests and redacts Basic auth.
+statement ok
+CALL enable_logging(['HTTP'], storage = 'memory');
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/svc/copy_src.parquet');
+----
+1000
+
+query II
+SELECT count(*) > 0, bool_and(request.headers['authorization'] = 'redacted')
+FROM duckdb_logs_parsed('HTTP')
+WHERE request.url LIKE '%copy_src.parquet%';
+----
+true	true
+
+statement ok
+CALL disable_logging();
+
+# `webdav://` records per-query HTTP metrics in EXPLAIN ANALYZE.
+query II
+EXPLAIN ANALYZE SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/svc/copy_src.parquet');
+----
+analyzed_plan	<REGEX>:(?s).*╭─ OpenDAL ─+╮.*│ HTTP Requests:\s+[1-9]\d* │.*╰─+╯.*

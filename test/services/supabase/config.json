@@ -1,0 +1,25 @@
+{
+  "description": "opendal common suite over supabase:// (Supabase Storage)",
+  "init_script": "test/services/supabase/secret.sql",
+  "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
+  "test_env": [
+    { "env_name": "OPENDAL_BASE", "env_value": "supabase://warehouse/odfs-supabase" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "supabase" },
+    { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "supabase://warehouse/external" },
+    { "env_name": "OPENDAL_SUPABASE_ENDPOINT", "env_value": "http://${OPENDAL_TIER_ADDRESS}/s3" },
+    { "env_name": "OPENDAL_SUPABASE_REGION", "env_value": "local" },
+    { "env_name": "OPENDAL_SUPABASE_ACCESS_KEY_ID", "env_value": "supabase-test-access-key" },
+    { "env_name": "OPENDAL_SUPABASE_SECRET_ACCESS_KEY", "env_value": "supabase-test-secret-key" },
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "supabase://warehouse/external/ext_big.parquet" }
+  ],
+  "skip_tests": [
+    {
+      "reason": "Supabase Storage rejects `[`, `]` and `%` in object keys (`InvalidKey`), which these tests write and glob.",
+      "paths": ["test/sql/glob.test", "test/sql/write.test"]
+    },
+    {
+      "reason": "Supabase Storage turns 0-byte directory-marker PUTs into `.emptyFolderPlaceholder` objects that `ListObjectsV2` returns as files.",
+      "paths": ["test/sql/listing.test", "test/sql/copy.test"]
+    }
+  ]
+}

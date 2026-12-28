@@ -1,0 +1,119 @@
+# name: test/services/ftp/ftp.test
+# description: ftp://-specific behavior (plain FTP, explicit FTPS, auth errors, overwrite, empty authority, concurrency)
+# group: [ftp]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_FTP_AUTHORITY
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+# Without `endpoint`, the URL authority connects with plain FTP (`ftp://`).
+statement ok
+CREATE SECRET ftp_plain (
+    TYPE ftp, SCOPE 'ftp://{OPENDAL_FTP_AUTHORITY}/plain',
+    config MAP{'user': '{OPENDAL_FTP_USER}', 'password': '{OPENDAL_FTP_PASSWORD}'}
+);
+
+statement ok
+COPY (SELECT range AS id FROM range(10)) TO 'ftp://{OPENDAL_FTP_AUTHORITY}/plain/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('ftp://{OPENDAL_FTP_AUTHORITY}/plain/data.parquet');
+----
+10
+
+# A schemeless `host:port` endpoint enables explicit FTPS (`AUTH TLS`).
+statement ok
+CREATE SECRET ftp_schemeless_ftps (
+    TYPE ftp, SCOPE 'ftp://{OPENDAL_FTP_AUTHORITY}/schemeless',
+    config MAP{
+        'endpoint': '{OPENDAL_FTP_AUTHORITY}',
+        'user': '{OPENDAL_FTP_USER}',
+        'password': '{OPENDAL_FTP_PASSWORD}'
+    }
+);
+
+statement ok
+COPY (SELECT 7 AS id) TO 'ftp://{OPENDAL_FTP_AUTHORITY}/schemeless/a.parquet' (FORMAT parquet);
+
+query I
+SELECT id FROM read_parquet('ftp://{OPENDAL_FTP_AUTHORITY}/schemeless/a.parquet');
+----
+7
+
+# An empty authority reads `endpoint` from the secret.
+statement ok
+CREATE SECRET ftp_empty_auth (
+    TYPE ftp, SCOPE 'ftp:///empty_auth',
+    config MAP{
+        'endpoint': 'ftps://{OPENDAL_FTP_AUTHORITY}',
+        'user': '{OPENDAL_FTP_USER}',
+        'password': '{OPENDAL_FTP_PASSWORD}'
+    }
+);
+
+statement ok
+COPY (SELECT 42 AS id) TO 'ftp:///empty_auth/a.parquet' (FORMAT parquet);
+
+query I
+SELECT id FROM read_parquet('ftp:///empty_auth/a.parquet');
+----
+42
+
+# A wrong password returns FTP 530 (`PermissionDenied`) and is not retried.
+statement ok
+CREATE SECRET ftp_wrong_password (
+    TYPE ftp, SCOPE 'ftp://{OPENDAL_FTP_AUTHORITY}/wrong_password',
+    config MAP{
+        'endpoint': 'ftps://{OPENDAL_FTP_AUTHORITY}',
+        'user': '{OPENDAL_FTP_USER}',
+        'password': 'wrong'
+    }
+);
+
+statement error
+SELECT * FROM opendal_ls('ftp://{OPENDAL_FTP_AUTHORITY}/wrong_password/');
+----
+PermissionDenied
+
+query II
+SELECT sum(value) FILTER (metric = 'operation_errors_total' AND error = 'PermissionDenied'),
+       count(*) FILTER (metric = 'operation_retries_total')
+FROM opendal_metrics()
+WHERE secret_name = 'ftp_wrong_password';
+----
+1	0
+
+# FTP supports neither rename nor copy, so overwriting an existing file requires `USE_TMP_FILE false`.
+statement ok
+COPY (SELECT 1 AS x) TO '{OPENDAL_BASE}/svc/ow/data.parquet' (FORMAT parquet);
+
+statement error
+COPY (SELECT range AS x FROM range(5)) TO '{OPENDAL_BASE}/svc/ow/data.parquet' (FORMAT parquet);
+----
+supports neither rename nor copy
+
+statement ok
+COPY (SELECT range AS x FROM range(5)) TO '{OPENDAL_BASE}/svc/ow/data.parquet' (FORMAT parquet, USE_TMP_FILE false);
+
+query I
+SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/svc/ow/data.parquet');
+----
+5
+
+# Concurrent reads over FTPS share the passive port pool and connection pool.
+statement ok
+COPY (SELECT range % 40 AS part, range AS v FROM range(4000))
+TO '{OPENDAL_BASE}/svc/many' (FORMAT parquet, PARTITION_BY part, OVERWRITE);
+
+statement ok
+SET threads = 16;
+
+query II
+SELECT count(*), sum(v) FROM read_parquet('{OPENDAL_BASE}/svc/many/*/*.parquet');
+----
+4000	7998000
