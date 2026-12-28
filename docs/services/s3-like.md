@@ -264,7 +264,12 @@ CREATE SECRET supabase_lake (
   as `[`, `]`, or `%` fail with HTTP 400 (`InvalidKey`).
 - Creating a directory writes a 0-byte marker that Supabase Storage stores as
   `.emptyFolderPlaceholder`. Recursive listings return that placeholder as a
-  file.
+  file. Because of that marker, `COPY ... TO` a new directory with
+  `PARTITION_BY` or `PER_THREAD_OUTPUT` fails unless you pass
+  `OVERWRITE_OR_IGNORE`, and `*` or `**` reads return the placeholder unless
+  the pattern ends with a file extension (for example `*.parquet`). DuckDB
+  `httpfs` over `s3://` does not create directory markers on Supabase Storage,
+  so it does not hit this limit.
 
 ### Tigris
 

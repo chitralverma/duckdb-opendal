@@ -83,7 +83,10 @@ CREATE SECRET webdav_local (
 
 - WebDAV uploads each file in one `PUT` request. The extension buffers writes
   in memory until the file closes, so `write.concurrent` and `write.chunk_size`
-  in [`io_config`](../configuration.md#io_config) do not apply.
+  in [`io_config`](../configuration.md#io_config) do not apply. A write uses
+  about twice the file size in memory outside DuckDB's `memory_limit`. Use
+  `FILE_SIZE_BYTES` or `PARTITION_BY` on `COPY ... TO` to limit each file's
+  size.
 - A [copy on the server](../table-functions.md#opendal_copy) uses WebDAV
   `COPY`. `COPY ... TO` an existing file writes a temporary file and renames it
   over the target with WebDAV `MOVE`.

@@ -43,6 +43,19 @@ SELECT * FROM read_parquet('ftp://ftp.example.com/events/2026.parquet');
 For all `config` keys, see the OpenDAL
 [`ftp` configuration reference](https://opendal.apache.org/services/ftp/#configuration-reference).
 
+For an anonymous FTP server, create a secret with `'user': 'anonymous'` (and
+`'password'` if the server asks for one). Without a secret, the extension
+skips `USER` and `PASS` login, and anonymous servers reject the request with
+`530`.
+
+```sql
+CREATE SECRET ftp_anon (
+    TYPE ftp,
+    SCOPE 'ftp://ftp.example.com',
+    config MAP{'user': 'anonymous'}
+);
+```
+
 ### TLS (explicit FTPS)
 
 `endpoint` chooses plain FTP or explicit FTPS:
@@ -55,8 +68,15 @@ For all `config` keys, see the OpenDAL
 | `host[:port]` (no scheme)        | Explicit FTPS (TLS)    |
 
 Implicit FTPS (TLS from the first byte, port 990) is not supported. Explicit
-FTPS checks the server certificate against the system trust store, or the PEM
-bundle in `SSL_CERT_FILE`, and reuses the TLS session on data connections.
+FTPS checks the server certificate against the system trust store or the PEM
+bundle in `SSL_CERT_FILE`.
+
+Servers that require TLS session reuse on data connections, such as `vsftpd`
+with its default `require_ssl_reuse=YES`, can fail with
+`522 SSL connection failed: session reuse required` after the first few data
+transfers (for example on multi-chunk reads of larger files or parallel
+queries). Disable that check on the server (set `require_ssl_reuse=NO` in
+`vsftpd.conf`).
 
 ## Emulator
 
@@ -81,9 +101,10 @@ CREATE SECRET ftp_local (
 );
 ```
 
-To test explicit FTPS, enable TLS in `vsftpd.conf` (as in
-`test/services/ftp/vsftpd.conf`), set `'endpoint': 'ftps://127.0.0.1:2121'`
-matching `listen_port`, and point `SSL_CERT_FILE` at the server CA certificate.
+To test explicit FTPS, enable TLS in `vsftpd.conf` with
+`require_ssl_reuse=NO` (as in `test/services/ftp/vsftpd.conf`), set
+`'endpoint': 'ftps://127.0.0.1:2121'` matching `listen_port`, and point
+`SSL_CERT_FILE` at the server CA certificate.
 
 ## Notes
 
@@ -105,7 +126,10 @@ matching `listen_port`, and point `SSL_CERT_FILE` at the server CA certificate.
 - Connections use passive mode (`PASV`). Each file transfer and directory
   listing opens a new passive TCP data connection. Writing or listing thousands
   of small files in a short burst can exhaust the client's ephemeral TCP ports
-  while sockets wait in `TIME_WAIT`.
+  while sockets wait in `TIME_WAIT`. A small server passive port range (such as
+  the 10-port default in `garethflowers/ftp-server`) can also run out of ports
+  during parallel reads. Widen the server's passive port range or lower
+  `SET threads`.
 - Each secret opens up to 64 FTP control connections to the server. An
   operation waits up to 10 seconds for a free connection, then fails.
 - The service sends no HTTP requests, so
