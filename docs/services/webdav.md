@@ -11,13 +11,16 @@ webdav://host:8443/path/to/file
 webdav:///path/to/file
 ```
 
-The authority is the **server**: its host name or IP address, and its port if
-the port is not 443. Without `endpoint` in the secret, the extension connects
-to `https://<authority>`.
+Without `endpoint` in the secret, the URL authority is the **server** (host name
+or IP address, and port if not 443), and the extension connects to
+`https://<authority>`.
 
-To connect over plain HTTP, add a server base path such as
-`/remote.php/webdav`, or use an empty authority (`webdav:///...`), set
-`endpoint` in the secret. Put credentials in the secret, not in the URL.
+When `endpoint` is set in the secret, it replaces the URL authority, including
+the host and port. Set `endpoint` to connect over plain HTTP, add a server base
+path such as `/remote.php/webdav`, or use an empty authority (`webdav:///...`).
+Narrow `SCOPE` to the host the secret targets, and include the port in
+`endpoint` when it is not the default. Put credentials in the secret, not in
+the URL.
 
 Paths are relative to `root` in the secret. Without `root`, they are relative
 to the path of `endpoint`.
@@ -84,8 +87,6 @@ CREATE SECRET webdav_local (
 - A [copy on the server](../table-functions.md#opendal_copy) uses WebDAV
   `COPY`. `COPY ... TO` an existing file writes a temporary file and renames it
   over the target with WebDAV `MOVE`.
-- A WebDAV `DELETE` on a directory removes the directory and its contents in
-  one request.
 - `webdav://` uses HTTP, so [`opendal_metrics()`](../observability.md#http-metrics),
   [query profiling](../observability.md#query-profiling),
   [`HTTP` logs](../observability.md#logs), and

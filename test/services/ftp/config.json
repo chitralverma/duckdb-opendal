@@ -11,11 +11,5 @@
     { "env_name": "OPENDAL_SERVICE", "env_value": "ftp" },
     { "env_name": "OPENDAL_FTP_USER", "env_value": "odfs" },
     { "env_name": "OPENDAL_FTP_PASSWORD", "env_value": "odfs-test-secret" }
-  ],
-  "skip_tests": [
-    {
-      "reason": "FTP opens a new passive TCP data connection for each transfer and listing (RFC 959); seeding 2,100 files in one burst leaves thousands of sockets in TIME_WAIT and exhausts the 16,384 ephemeral client ports on macOS and Windows.",
-      "paths": ["test/sql/concurrent_limit.test"]
-    }
   ]
 }

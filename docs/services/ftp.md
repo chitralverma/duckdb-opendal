@@ -10,13 +10,15 @@ ftp://host:2121/path/to/file
 ftp:///path/to/file
 ```
 
-The authority is the **server**: its host name or IP address, and its port if
-the port is not 21. Without `endpoint` in the secret, the extension connects
-over plain FTP (`ftp://<authority>`).
+Without `endpoint` in the secret, the URL authority is the **server** (host name
+or IP address, and port if not 21), and the extension connects over plain FTP
+(`ftp://<authority>`).
 
-To use explicit FTPS (`AUTH TLS`) or an empty authority (`ftp:///...`), set
-`endpoint` in the secret. Put the user name and password in the secret, not in
-the URL.
+When `endpoint` is set in the secret, it replaces the URL authority, including
+the host and port. Set `endpoint` to use explicit FTPS (`AUTH TLS`) or an empty
+authority (`ftp:///...`). Narrow `SCOPE` to the host the secret targets, and
+include the port in `endpoint` when it is not 21. Put the user name and password
+in the secret, not in the URL.
 
 Paths are relative to `root` in the secret. Without `root`, they are relative
 to `/`.
@@ -60,22 +62,28 @@ bundle in `SSL_CERT_FILE`, and reuses the TLS session on data connections.
 
 This project tests `ftp://` against `vsftpd` (`garethflowers/ftp-server`,
 `test/services/ftp/`) over plain FTP and explicit FTPS. With default container
-settings (`FTP_USER=odfs`, `FTP_PASS=odfs-test-secret`),
-`garethflowers/ftp-server` listens on port 21 over plain FTP:
+settings (`FTP_USER=foo`, `FTP_PASS=bar`), the image listens on port 21 over
+plain FTP and uses passive ports `40000-40009`:
+
+```sh
+docker run --rm -p 21:21 -p 40000-40009:40000-40009 \
+    -e PUBLIC_IP=127.0.0.1 garethflowers/ftp-server
+```
 
 ```sql
 CREATE SECRET ftp_local (
     TYPE ftp,
-    SCOPE 'ftp://127.0.0.1:2121',
+    SCOPE 'ftp://127.0.0.1',
     config MAP{
-        'user': 'odfs',
-        'password': 'odfs-test-secret'
+        'user': 'foo',
+        'password': 'bar'
     }
 );
 ```
 
-Enable TLS in `vsftpd.conf` to test explicit FTPS (`'endpoint': 'ftps://127.0.0.1:2121'`),
-and point `SSL_CERT_FILE` at the server CA certificate.
+To test explicit FTPS, enable TLS in `vsftpd.conf` (as in
+`test/services/ftp/vsftpd.conf`), set `'endpoint': 'ftps://127.0.0.1:2121'`
+matching `listen_port`, and point `SSL_CERT_FILE` at the server CA certificate.
 
 ## Notes
 

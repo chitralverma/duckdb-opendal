@@ -95,12 +95,19 @@ WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_BASE}'))
 
 # Overwriting an existing file writes a temp file and renames it via WebDAV MOVE.
 statement ok
+PRAGMA opendal_reset_metrics;
+
+statement ok
 COPY (SELECT range AS id FROM range(5)) TO '{OPENDAL_BASE}/svc/copy_dst.parquet' (FORMAT parquet);
 
-query I
-SELECT count(*) FROM read_parquet('{OPENDAL_BASE}/svc/copy_dst.parquet');
+query II
+SELECT count(*),
+       (SELECT sum(count) FROM opendal_metrics()
+        WHERE secret_name = (SELECT secret_name FROM opendal_info('{OPENDAL_BASE}'))
+          AND metric = 'http_request_duration_seconds' AND http_method = 'MOVE')
+FROM read_parquet('{OPENDAL_BASE}/svc/copy_dst.parquet');
 ----
-5
+5	1
 
 # An empty authority reads `endpoint` from the secret.
 statement ok

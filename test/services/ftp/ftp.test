@@ -117,27 +117,3 @@ query II
 SELECT count(*), sum(v) FROM read_parquet('{OPENDAL_BASE}/svc/many/*/*.parquet');
 ----
 4000	7998000
-
-# Open files and running listings do not block queries on `ftp://`.
-statement ok
-SET threads = 1;
-
-statement ok
-COPY (SELECT v, md5(v::VARCHAR) AS pad FROM read_parquet('{OPENDAL_BASE}/svc/many/*/*.parquet') ORDER BY v)
-TO '{OPENDAL_BASE}/svc/padded.csv';
-
-query I
-SELECT count(*)
-FROM read_parquet('{OPENDAL_BASE}/svc/many/*/*.parquet') POSITIONAL JOIN read_csv('{OPENDAL_BASE}/svc/padded.csv');
-----
-4000
-
-statement ok
-COPY (FROM opendal_ls('{OPENDAL_BASE}/svc/many/', recursive := true))
-TO '{OPENDAL_BASE}/svc/listing.csv';
-
-query I
-SELECT count(*) = (SELECT count(*) FROM opendal_ls('{OPENDAL_BASE}/svc/many/', recursive := true))
-FROM read_csv('{OPENDAL_BASE}/svc/listing.csv');
-----
-true

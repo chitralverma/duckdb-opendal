@@ -2,11 +2,11 @@
 """Local FTP/FTPS control proxy for `test/services/ftp/`.
 
 Docker and `run_tiers.py --tier-backend` publish the container's FTP control
-and passive data ports on OS-assigned loopback ports. FTP servers advertise
-their container passive port in `227` (`PASV`) and `229` (`EPSV`) replies, so
-this proxy forwards control connections to port `2121`, upgrades both legs to
-TLS on `AUTH TLS` / `234`, and rewrites `227` / `229` replies to the matching
-local published passive port.
+and passive data ports on OS-assigned ports. FTP servers advertise their
+container passive port in `227` (`PASV`) and `229` (`EPSV`) replies, so this
+proxy forwards control connections to port `2121`, upgrades both legs to TLS on
+`AUTH TLS` / `234`, and rewrites `227` / `229` replies to the matching
+published passive host and port.
 """
 
 import asyncio
@@ -39,29 +39,33 @@ def load_tier_ports():
     for name, value in os.environ.items():
         match = TIER_VAR.match(name)
         if match:
-            ports[int(match.group(1))] = parse_host_port(value)
+            host, port = parse_host_port(value)
+            ports[int(match.group(1))] = (socket.gethostbyname(host), port)
     control = ports.pop(2121, None)
-    passive = {container_port: local_port for container_port, (_, local_port) in ports.items()}
-    if control is None or not passive:
+    if control is None or not ports:
         sys.exit("ftp proxy requires OPENDAL_TIER_ADDRESS_FTP_2121 and at least one passive port")
-    return control, passive
+    return control, ports
 
 
 def rewrite_reply(line, passive_map):
     match = PASV_RE.match(line)
     if match:
         container_port = (int(match.group(6)) << 8) | int(match.group(7))
-        local_port = passive_map.get(container_port)
-        if local_port is not None:
-            addr = f"127,0,0,1,{local_port >> 8},{local_port & 0xFF}".encode("ascii")
+        target = passive_map.get(container_port)
+        if target is not None:
+            host, local_port = target
+            octets = host.replace(".", ",")
+            addr = f"{octets},{local_port >> 8},{local_port & 0xFF}".encode("ascii")
             return match.group(1) + addr + match.group(8)
         return line
     match = EPSV_RE.match(line)
     if match:
         container_port = int(match.group(2))
-        local_port = passive_map.get(container_port)
-        if local_port is not None:
-            return match.group(1) + str(local_port).encode("ascii") + match.group(3)
+        target = passive_map.get(container_port)
+        if target is not None:
+            host, local_port = target
+            if host == "127.0.0.1":
+                return match.group(1) + str(local_port).encode("ascii") + match.group(3)
     return line
 
 
