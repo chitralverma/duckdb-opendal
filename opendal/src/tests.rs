@@ -1017,6 +1017,7 @@ fn scheme_membership_reads_registry() {
     for scheme in [
         "akamai",
         "exoscale",
+        "garage",
         "hetzner",
         "ibm-cos",
         "idrive-e2",
@@ -1025,7 +1026,9 @@ fn scheme_membership_reads_registry() {
         "oci",
         "ovhcloud",
         "qingstor",
+        "rustfs",
         "scaleway",
+        "seaweedfs",
         "spaces",
         "tigris",
         "wasabi",

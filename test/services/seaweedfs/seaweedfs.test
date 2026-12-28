@@ -1,0 +1,52 @@
+# name: test/services/seaweedfs/seaweedfs.test
+# description: seaweedfs://-specific behavior (config contract)
+# group: [seaweedfs]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_SEAWEEDFS_ENDPOINT
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CREATE SECRET seaweedfs_no_endpoint (TYPE seaweedfs, SCOPE 'seaweedfs://no-endpoint', config MAP{});
+
+query II
+SELECT usable, message LIKE '%endpoint must be an HTTP(S) base URL%'
+FROM opendal_info('seaweedfs://no-endpoint/a.parquet');
+----
+false	true
+
+# A `seaweedfs` secret rejects generic S3 keys. It does not ignore them.
+statement ok
+CREATE SECRET seaweedfs_s3_key (
+    TYPE seaweedfs, SCOPE 'seaweedfs://s3-key',
+    config MAP{'endpoint': '{OPENDAL_SEAWEEDFS_ENDPOINT}', 'skip_signature': 'true'}
+);
+
+query II
+SELECT usable, message LIKE '%unknown field `skip_signature`%'
+FROM opendal_info('seaweedfs://s3-key/a.parquet');
+----
+false	true
+
+# DuckDB writes an existing `seaweedfs://` file to a temp object, then moves it over the target.
+# The S3 API has no rename, so the move copies the object and deletes the temp object.
+statement ok
+COPY (SELECT 1 AS x) TO 'seaweedfs://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS x FROM range(5)) TO 'seaweedfs://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('seaweedfs://warehouse/svc/ow/data.parquet');
+----
+5
+
+query I
+SELECT count(*) FROM glob('seaweedfs://warehouse/svc/ow/*');
+----
+1

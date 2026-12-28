@@ -1,0 +1,18 @@
+{
+  "description": "opendal common suite over garage:// (Garage)",
+  "init_script": "test/services/garage/secret.sql",
+  "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
+  "test_env": [
+    { "env_name": "OPENDAL_BASE", "env_value": "garage://warehouse/odfs-garage" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "garage" },
+    { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "garage://warehouse/external" },
+    { "env_name": "OPENDAL_GARAGE_ENDPOINT", "env_value": "http://${OPENDAL_TIER_ADDRESS}" },
+    { "env_name": "OPENDAL_GARAGE_REGION", "env_value": "garage" },
+    { "env_name": "OPENDAL_GARAGE_ACCESS_KEY_ID", "env_value": "GK0123456789abcdef01234567" },
+    {
+      "env_name": "OPENDAL_GARAGE_SECRET_ACCESS_KEY",
+      "env_value": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "garage://warehouse/external/ext_big.parquet" }
+  ]
+}

@@ -1,0 +1,35 @@
+# Garage for the `garage://` test tier.
+
+services:
+  garage:
+    image: docker.io/dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+    ports:
+      - "127.0.0.1::3900"
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+    environment:
+      GARAGE_RPC_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      GARAGE_ADMIN_TOKEN: "garage-test-admin-token"
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  init:
+    image: docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    profiles: ["init"]
+    depends_on:
+      garage:
+        condition: service_healthy
+    volumes:
+      - ../fixtures:/fixtures:ro
+      - ./init.sh:/init.sh:ro
+    environment:
+      ADMIN_ENDPOINT: http://garage:3903
+      ADMIN_TOKEN: garage-test-admin-token
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      ACCESS_KEY_ID: GK0123456789abcdef01234567
+      SECRET_ACCESS_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    entrypoint: ["/bin/sh", "/init.sh"]

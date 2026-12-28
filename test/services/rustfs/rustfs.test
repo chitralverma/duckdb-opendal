@@ -1,0 +1,52 @@
+# name: test/services/rustfs/rustfs.test
+# description: rustfs://-specific behavior (config contract)
+# group: [rustfs]
+
+require opendal
+
+require parquet
+
+require-env OPENDAL_RUSTFS_ENDPOINT
+
+# Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
+set ignore_error_messages
+
+statement ok
+CREATE SECRET rustfs_no_endpoint (TYPE rustfs, SCOPE 'rustfs://no-endpoint', config MAP{});
+
+query II
+SELECT usable, message LIKE '%endpoint must be an HTTP(S) base URL%'
+FROM opendal_info('rustfs://no-endpoint/a.parquet');
+----
+false	true
+
+# A `rustfs` secret rejects generic S3 keys. It does not ignore them.
+statement ok
+CREATE SECRET rustfs_s3_key (
+    TYPE rustfs, SCOPE 'rustfs://s3-key',
+    config MAP{'endpoint': '{OPENDAL_RUSTFS_ENDPOINT}', 'disable_ec2_metadata': 'true'}
+);
+
+query II
+SELECT usable, message LIKE '%unknown field `disable_ec2_metadata`%'
+FROM opendal_info('rustfs://s3-key/a.parquet');
+----
+false	true
+
+# DuckDB writes an existing `rustfs://` file to a temp object, then moves it over the target.
+# The S3 API has no rename, so the move copies the object and deletes the temp object.
+statement ok
+COPY (SELECT 1 AS x) TO 'rustfs://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+statement ok
+COPY (SELECT range AS x FROM range(5)) TO 'rustfs://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+
+query I
+SELECT count(*) FROM read_parquet('rustfs://warehouse/svc/ow/data.parquet');
+----
+5
+
+query I
+SELECT count(*) FROM glob('rustfs://warehouse/svc/ow/*');
+----
+1

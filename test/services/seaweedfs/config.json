@@ -1,0 +1,15 @@
+{
+  "description": "opendal common suite over seaweedfs:// (SeaweedFS)",
+  "init_script": "test/services/seaweedfs/secret.sql",
+  "statically_loaded_extensions": ["core_functions", "parquet", "opendal"],
+  "test_env": [
+    { "env_name": "OPENDAL_BASE", "env_value": "seaweedfs://warehouse/odfs-seaweedfs" },
+    { "env_name": "OPENDAL_SERVICE", "env_value": "seaweedfs" },
+    { "env_name": "OPENDAL_VERSIONED_BASE", "env_value": "seaweedfs://versioned/odfs-seaweedfs" },
+    { "env_name": "OPENDAL_EXTERNAL_BASE", "env_value": "seaweedfs://warehouse/external" },
+    { "env_name": "OPENDAL_SEAWEEDFS_ENDPOINT", "env_value": "http://${OPENDAL_TIER_ADDRESS}" },
+    { "env_name": "OPENDAL_SEAWEEDFS_ACCESS_KEY_ID", "env_value": "seaweedfsadmin" },
+    { "env_name": "OPENDAL_SEAWEEDFS_SECRET_ACCESS_KEY", "env_value": "seaweedfsadmin" },
+    { "env_name": "OPENDAL_CACHED_FILE", "env_value": "seaweedfs://warehouse/external/ext_big.parquet" }
+  ]
+}
