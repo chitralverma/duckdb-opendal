@@ -6,10 +6,10 @@
 //! emit data sequentially, which matches this model.
 
 use std::ffi::c_char;
-
 use std::future::IntoFuture;
 
-use opendal::Writer;
+use bytes::Bytes;
+use opendal::{Buffer, Writer};
 
 use crate::capability::require;
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
@@ -28,6 +28,7 @@ enum WriterState {
 /// Opaque handle wrapping an `opendal::Writer` and its terminal state.
 pub struct OdWriter {
     writer: Writer,
+    buffered: Option<Vec<Bytes>>,
     state: WriterState,
 }
 
@@ -44,6 +45,7 @@ impl OdWriter {
     }
 
     fn abort_after_failure(&mut self, primary: &opendal::Error) -> String {
+        self.buffered = None;
         match block_on(self.writer.abort()) {
             Ok(()) => {
                 self.state = WriterState::Aborted;
@@ -90,22 +92,26 @@ pub unsafe extern "C" fn od_writer_open(
                 return std::ptr::null_mut();
             }
         };
+        let multi = odop.cap.write_can_multi();
         // Unset fields leave service defaults intact; on S3 these tune multipart writes.
         let mut b = odop.op.writer_with(path);
         if if_not_exists != 0 {
             b = b.if_not_exists(true);
         }
-        if let Some(concurrent) = odop.io.write.concurrent {
-            b = b.concurrent(concurrent.get());
-        }
-        if let Some(chunk) = odop.io.write_chunk() {
-            b = b.chunk(chunk);
+        if multi {
+            if let Some(concurrent) = odop.io.write.concurrent {
+                b = b.concurrent(concurrent.get());
+            }
+            if let Some(chunk) = odop.io.write_chunk() {
+                b = b.chunk(chunk);
+            }
         }
         match block_on(b.into_future()) {
             Ok(writer) => {
                 set_ok(err);
                 Box::into_raw(Box::new(OdWriter {
                     writer,
+                    buffered: (!multi).then(Vec::new),
                     state: WriterState::Open,
                 }))
             }
@@ -163,8 +169,16 @@ pub unsafe extern "C" fn od_writer_write(
             set_error(err, OdErrorCode::InvalidInput, message);
             return -1;
         }
+        let slice = std::slice::from_raw_parts(data, len);
+        if let Some(chunks) = writer.buffered.as_mut() {
+            if !slice.is_empty() {
+                chunks.push(Bytes::copy_from_slice(slice));
+            }
+            set_ok(err);
+            return 0;
+        }
         // Copy the caller's bytes into an owned buffer for the async write.
-        let bytes = std::slice::from_raw_parts(data, len).to_vec();
+        let bytes = slice.to_vec();
         match block_on(writer.writer.write(bytes)) {
             Ok(()) => {
                 set_ok(err);
@@ -197,6 +211,16 @@ pub unsafe extern "C" fn od_writer_close(writer: *mut OdWriter, err: *mut OdErro
         if let Err(message) = writer.require_open("close") {
             set_error(err, OdErrorCode::InvalidInput, message);
             return -1;
+        }
+        if let Some(chunks) = writer.buffered.take() {
+            if !chunks.is_empty() {
+                if let Err(e) = block_on(writer.writer.write(Buffer::from(chunks))) {
+                    let code = crate::error::opendal_error_code(&e);
+                    let message = writer.abort_after_failure(&e);
+                    set_error(err, code, message);
+                    return -1;
+                }
+            }
         }
         match block_on(writer.writer.close()) {
             Ok(_meta) => {
@@ -231,6 +255,7 @@ pub unsafe extern "C" fn od_writer_abort(writer: *mut OdWriter, err: *mut OdErro
             set_error(err, OdErrorCode::InvalidInput, message);
             return -1;
         }
+        writer.buffered = None;
         match block_on(writer.writer.abort()) {
             Ok(()) => {
                 writer.state = WriterState::Aborted;

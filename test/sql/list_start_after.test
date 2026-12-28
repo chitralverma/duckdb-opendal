@@ -9,7 +9,7 @@ require parquet
 require-env OPENDAL_BASE
 
 # `azblob`, `azdls` and `azfile` cannot start a listing after a key.
-require-env OPENDAL_SERVICE fs memory s3 garage minio r2 rustfs seaweedfs gcs
+require-env OPENDAL_SERVICE fs memory s3 garage minio r2 rustfs seaweedfs supabase gcs
 
 # Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages

@@ -862,15 +862,15 @@ fn copy_reader_options(options: &CopyOptions, source_size: Option<u64>) -> Reade
     }
 }
 
-fn copy_writer_options(options: &CopyOptions) -> WriteOptions {
+fn copy_writer_options(options: &CopyOptions, multi: bool) -> WriteOptions {
     WriteOptions {
         if_not_exists: options.if_not_exists,
         if_match: options.if_match.clone(),
         if_none_match: options.if_none_match.clone(),
         if_version_match: options.if_version_match.clone(),
         if_version_not_match: options.if_version_not_match.clone(),
-        concurrent: options.concurrent,
-        chunk: options.chunk,
+        concurrent: if multi { options.concurrent } else { 0 },
+        chunk: if multi { options.chunk } else { None },
         ..Default::default()
     }
 }
@@ -892,8 +892,11 @@ fn check_copy_options(
     } else {
         OpRead::from_reader_options(&source_op.cap, copy_reader_options(options, None))
             .map_err(in_service(source_op))?;
-        OpWrite::from_options(&destination_op.cap, copy_writer_options(options))
-            .map_err(in_service(destination_op))?;
+        OpWrite::from_options(
+            &destination_op.cap,
+            copy_writer_options(options, destination_op.cap.write_can_multi()),
+        )
+        .map_err(in_service(destination_op))?;
     }
     Ok(())
 }
@@ -968,12 +971,14 @@ unsafe fn copy_one(
                 .op
                 .reader_options(source, copy_reader_options(&options, Some(source_size))),
         )?;
+        let multi = destination_op.cap.write_can_multi();
         let mut writer = block_on(
             destination_op
                 .op
-                .writer_options(destination, copy_writer_options(&options)),
+                .writer_options(destination, copy_writer_options(&options, multi)),
         )?;
         let chunk = options.chunk.unwrap_or(iec(8, Prefix::Mebi)) as u64;
+        let mut buffered = (!multi).then(Vec::<bytes::Bytes>::new);
         let mut offset = 0u64;
         while offset < source_size {
             let end = source_size.min(offset.saturating_add(chunk));
@@ -981,10 +986,19 @@ unsafe fn copy_one(
                 Ok(buffer) => buffer,
                 Err(error) => return Err(abort_writer(&mut writer, error)),
             };
-            if let Err(error) = block_on(writer.write(buffer)) {
+            if let Some(parts) = buffered.as_mut() {
+                parts.extend(buffer);
+            } else if let Err(error) = block_on(writer.write(buffer)) {
                 return Err(abort_writer(&mut writer, error));
             }
             offset = end;
+        }
+        if let Some(parts) = buffered {
+            if !parts.is_empty() {
+                if let Err(error) = block_on(writer.write(opendal::Buffer::from(parts))) {
+                    return Err(abort_writer(&mut writer, error));
+                }
+            }
         }
         match block_on(writer.close()) {
             Ok(metadata) => (offset, metadata),

@@ -90,3 +90,7 @@ for the Data Lake or Files endpoints — `azdls` and `azfile` need a real accoun
   `azblob://`, `azdls://` or `azfile://`.
 - On a hierarchical-namespace account, prefer `azdls://` over `azblob://`: it
   exposes real directories, directory rename and recursive delete.
+- `azfile://` uploads each file in one request. The extension buffers
+  `azfile://` writes in memory until the file closes, so `write.concurrent` and
+  `write.chunk_size` in [`io_config`](../configuration.md#io_config) do not
+  apply.

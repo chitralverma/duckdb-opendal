@@ -1,0 +1,60 @@
+# Supabase Storage + PostgreSQL for the `supabase://` test tier.
+# Multi-arch: linux/amd64 and linux/arm64.
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    tmpfs:
+      - /var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  storage:
+    image: docker.io/supabase/storage-api:v1.112.46@sha256:c6502fc4bec10be6c3eb63974166eba9f7718cbc1eed08d9b207d9f40da9397d
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1::5000"
+    tmpfs:
+      - /var/lib/storage
+    environment:
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/postgres
+      DB_INSTALL_ROLES: "true"
+      REGION: local
+      TENANT_ID: stub
+      AUTH_JWT_SECRET: super-secret-jwt-token-with-at-least-32-characters-long
+      FILE_SIZE_LIMIT: "104857600"
+      S3_PROTOCOL_ENABLED: "true"
+      S3_PROTOCOL_ACCESS_KEY_ID: supabase-test-access-key
+      S3_PROTOCOL_ACCESS_KEY_SECRET: supabase-test-secret-key
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5000/status"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  init:
+    image: docker.io/curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    profiles: ["init"]
+    depends_on:
+      storage:
+        condition: service_healthy
+    volumes:
+      - ../fixtures:/fixtures:ro
+      - ./init.sh:/init.sh:ro
+    environment:
+      ENDPOINT: http://storage:5000/s3
+      REGION: local
+      ACCESS_KEY_ID: supabase-test-access-key
+      SECRET_ACCESS_KEY: supabase-test-secret-key
+    entrypoint: ["/bin/sh", "/init.sh"]

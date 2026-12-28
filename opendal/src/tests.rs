@@ -1011,9 +1011,11 @@ fn scheme_membership_reads_registry() {
     // Baseline compiled-in services.
     assert!(sup("memory"));
     assert!(sup("fs"));
+    assert!(sup("ftp"));
     assert!(sup("s3"));
     assert!(sup("minio"));
     assert!(sup("r2"));
+    assert!(sup("webdav"));
     for scheme in [
         "akamai",
         "exoscale",
@@ -1030,6 +1032,7 @@ fn scheme_membership_reads_registry() {
         "scaleway",
         "seaweedfs",
         "spaces",
+        "supabase",
         "tigris",
         "wasabi",
     ] {
@@ -1320,4 +1323,214 @@ fn a_fifo_is_an_entry_and_a_broken_link_names_nothing_on_fs() {
     let fifo = copy_error(op, "d/p", "");
     assert!(fifo.contains("d/p is not a file"), "{fifo}");
     unsafe { od_operator_free(op) };
+}
+
+#[derive(Clone, Default)]
+struct CapturedUri(Arc<Mutex<Option<String>>>);
+
+impl opendal::HttpTransport for CapturedUri {
+    async fn fetch(
+        &self,
+        req: http::Request<opendal::Buffer>,
+    ) -> opendal::Result<http::Response<opendal::HttpBody>> {
+        *self.0.lock().unwrap() = Some(req.uri().to_string());
+        Err(opendal::Error::new(
+            opendal::ErrorKind::Unexpected,
+            "request captured",
+        ))
+    }
+}
+
+#[test]
+fn webdav_and_ftp_endpoint_override_and_empty_authority() {
+    let request_uri = |uri: &str, config: &[(&str, &str)]| {
+        let captured = CapturedUri::default();
+        let op = service_operator(uri, config);
+        let ctx = op
+            .context()
+            .with_http_transport(opendal::HttpTransporter::new(captured.clone()));
+        let _ = crate::runtime::block_on(op.with_context(ctx).stat("a.txt"));
+        let uri = captured.0.lock().unwrap().clone().unwrap();
+        uri
+    };
+
+    assert_eq!(
+        request_uri("webdav://dav.example.com", &[]),
+        "https://dav.example.com/a.txt"
+    );
+    assert_eq!(
+        request_uri(
+            "webdav://dav.example.com",
+            &[("endpoint", "http://127.0.0.1:8080/dav")]
+        ),
+        "http://127.0.0.1:8080/dav/a.txt"
+    );
+    assert_eq!(
+        request_uri("webdav://", &[("endpoint", "http://127.0.0.1:8080")]),
+        "http://127.0.0.1:8080/a.txt"
+    );
+
+    assert_eq!(
+        request_uri(
+            "supabase://warehouse",
+            &[
+                ("project_ref", "demo"),
+                ("region", "us-west-1"),
+                ("access_key_id", "k"),
+                ("secret_access_key", "s"),
+            ]
+        ),
+        "https://demo.storage.supabase.co/storage/v1/s3/warehouse/a.txt"
+    );
+
+    let ok = |uri: &str, config: &[(&str, &str)]| {
+        let op = build_operator(uri, config, &[])
+            .map_err(|(_, message)| message)
+            .unwrap();
+        unsafe { od_operator_free(op) };
+    };
+    ok("ftp://127.0.0.1:2121", &[]);
+    ok("ftp://", &[("endpoint", "127.0.0.1:2121")]);
+    ok(
+        "ftp://files.example.com",
+        &[("endpoint", "ftps://files.example.com:2121")],
+    );
+
+    let (_, message) = build_operator(
+        "ftp://127.0.0.1:2121",
+        &[("endpoint", "http://127.0.0.1:2121")],
+        &[],
+    )
+    .unwrap_err();
+    assert!(
+        message.contains("endpoint is unsupported or invalid"),
+        "{message}"
+    );
+    let (_, message) = build_operator("ftp://", &[], &[]).unwrap_err();
+    assert!(message.contains("endpoint is empty"), "{message}");
+}
+
+type RecordedPuts = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
+#[derive(Clone, Default)]
+struct RecordingPutTransport(RecordedPuts);
+
+impl opendal::HttpTransport for RecordingPutTransport {
+    async fn fetch(
+        &self,
+        req: http::Request<opendal::Buffer>,
+    ) -> opendal::Result<http::Response<opendal::HttpBody>> {
+        let method = req.method().as_str().to_string();
+        let path = req.uri().path().to_string();
+        let body = req.into_body().to_bytes().to_vec();
+        if method == "PUT" {
+            self.0.lock().unwrap().push((path, body));
+        }
+        let status = match method.as_str() {
+            "PUT" => http::StatusCode::CREATED,
+            "PROPFIND" => http::StatusCode::NOT_FOUND,
+            _ => http::StatusCode::OK,
+        };
+        Ok(http::Response::builder()
+            .status(status)
+            .body(opendal::HttpBody::new(
+                futures::stream::iter(std::iter::empty()),
+                Some(0),
+            ))
+            .unwrap())
+    }
+}
+
+#[test]
+fn one_shot_writer_and_copy_buffer_multiple_chunks() {
+    let puts = RecordingPutTransport::default();
+    let webdav_op = build_operator(
+        "webdav://dav.example.com",
+        &[
+            ("endpoint", "http://127.0.0.1:8080"),
+            ("disable_create_dir", "true"),
+        ],
+        &[("io.write.chunk_size", "4"), ("io.write.concurrent", "2")],
+    )
+    .map_err(|(_, message)| message)
+    .unwrap();
+    let ctx = unsafe { &*webdav_op }
+        .op
+        .context()
+        .with_http_transport(opendal::HttpTransporter::new(puts.clone()));
+    unsafe { (*webdav_op).op = (*webdav_op).op.clone().with_context(ctx) };
+    assert!(!unsafe { &*webdav_op }.cap.write_can_multi());
+
+    let path = CString::new("multi.bin").unwrap();
+    let mut err = OdError::ok();
+    let writer = unsafe { od_writer_open(webdav_op, path.as_ptr(), 0, &mut err) };
+    assert!(!writer.is_null(), "{:?}", last_error(&err));
+    for chunk in [&b"hello "[..], &b"one-"[..], &b"shot"[..]] {
+        assert_eq!(
+            unsafe { od_writer_write(writer, chunk.as_ptr(), chunk.len() as u64, &mut err) },
+            0
+        );
+    }
+    assert!(puts.0.lock().unwrap().is_empty());
+    assert_eq!(unsafe { od_writer_close(writer, &mut err) }, 0);
+    unsafe { od_writer_free(writer) };
+
+    let aborted = CString::new("aborted.bin").unwrap();
+    let writer = unsafe { od_writer_open(webdav_op, aborted.as_ptr(), 0, &mut err) };
+    assert!(!writer.is_null());
+    assert_eq!(
+        unsafe { od_writer_write(writer, b"discard".as_ptr(), 7, &mut err) },
+        0
+    );
+    assert_eq!(unsafe { od_writer_abort(writer, &mut err) }, 0);
+    unsafe { od_writer_free(writer) };
+
+    let mem_op = build_operator("memory://", &[], &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
+    crate::runtime::block_on(unsafe { &(*mem_op).op }.write("src.bin", "0123456789abcdef"))
+        .unwrap();
+    let src = CString::new("src.bin").unwrap();
+    let dst = CString::new("copied.bin").unwrap();
+    let mut copy_opts: OdCopyOptions = unsafe { std::mem::zeroed() };
+    copy_opts.has_chunk_size = 1;
+    copy_opts.chunk_size = 5;
+    copy_opts.has_concurrent = 1;
+    copy_opts.concurrent = 2;
+    let cursor = unsafe {
+        od_table_copy_open(
+            mem_op,
+            src.as_ptr(),
+            std::ptr::null(),
+            webdav_op,
+            dst.as_ptr(),
+            copy_opts,
+            &mut err,
+        )
+    };
+    assert!(!cursor.is_null(), "{:?}", last_error(&err));
+    let mut row: OdCopyRow = unsafe { std::mem::zeroed() };
+    assert_eq!(
+        unsafe { od_copy_cursor_next(cursor, &mut row, &mut err) },
+        1
+    );
+    assert_eq!(row.bytes_copied, 16);
+    assert_eq!(
+        unsafe { od_copy_cursor_next(cursor, &mut row, &mut err) },
+        0
+    );
+    unsafe { od_copy_cursor_free(cursor) };
+
+    assert_eq!(
+        *puts.0.lock().unwrap(),
+        vec![
+            ("/multi.bin".to_string(), b"hello one-shot".to_vec()),
+            ("/copied.bin".to_string(), b"0123456789abcdef".to_vec()),
+        ]
+    );
+
+    unsafe {
+        od_operator_free(mem_op);
+        od_operator_free(webdav_op);
+    }
 }

@@ -24,7 +24,9 @@ A tier backend runs the emulator tiers for a machine without Docker:
   --tier-backend HOST   runs the emulator tiers at the same time against the
                         tier backend that the tailnet knows as HOST. It forwards each port of
                         the backend from a free port on 127.0.0.1, because some
-                        emulators answer only a loopback Host header.
+                        emulators answer only a loopback Host header. A tier whose config
+                        does not read `OPENDAL_TIER_ADDRESS*` directly gets the backend
+                        address as-is, so a client proxy does not add a second local hop.
 
 `--results FILE` writes the result of each tier to FILE as JSON. `--summary DIR`
 prints one Markdown table of the files `DIR/<target>.json` of the targets.
@@ -374,7 +376,7 @@ def parse_tiers(payload):
 
 
 def attach(host):
-    """The emulator tiers of the tier backend `host`, as {tier: {variable: local port} or None if `up` failed}.
+    """The emulator tiers of the tier backend `host`, as {tier: {variable: 'host:port'} or None if `up` failed}.
 
     Empty if the tier backend served nothing in time.
     """
@@ -410,13 +412,31 @@ def attach(host):
                 )
                 return {}
             time.sleep(15)
-    ports = {port for addresses in tiers.values() if addresses for port in addresses.values()}
-    local = forward("127.0.0.1", address, dict.fromkeys(ports, 0))
+
+    def needs_loopback(name):
+        directory = os.path.join(render_config.SERVICES_DIR, name)
+        for path in (render_config.config_path(name), os.path.join(directory, "client.env")):
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as handle:
+                    if any(TIER_ADDRESS_VAR.match(var) for var in render_config.PLACEHOLDER.findall(handle.read())):
+                        return True
+        return False
+
+    loopback = {name: needs_loopback(name) for name in tiers}
+    ports = {port for name, addresses in tiers.items() if addresses and loopback[name] for port in addresses.values()}
+    local = forward("127.0.0.1", address, dict.fromkeys(ports, 0)) if ports else {}
     path = ping_summary(host)
     suffix = f" ({path})" if path else ""
     print(f"The tier backend {host} serves {len(tiers)} tiers{suffix}.", flush=True)
     return {
-        name: None if addresses is None else {variable: local[port] for variable, port in addresses.items()}
+        name: (
+            None
+            if addresses is None
+            else {
+                variable: f"127.0.0.1:{local[port]}" if loopback[name] else f"{address}:{port}"
+                for variable, port in addresses.items()
+            }
+        )
         for name, addresses in tiers.items()
     }
 
@@ -446,7 +466,7 @@ def run_tier(service, tiers, log=None):
         path = f"{TIER_ADDRESSES_DIR}/{name}"
         os.makedirs(os.path.join(render_config.REPO_ROOT, TIER_ADDRESSES_DIR), exist_ok=True)
         with open(os.path.join(render_config.REPO_ROOT, path), "w", encoding="utf-8", newline="\n") as handle:
-            handle.writelines(f"export {variable}=127.0.0.1:{port}\n" for variable, port in addresses.items())
+            handle.writelines(f"export {variable}={endpoint}\n" for variable, endpoint in addresses.items())
         return "passed" if make(f"test-common-{name}", f"TIER_ADDRESSES=cat {path}", log=log) else "failed (tests)"
     result = "passed"
     for step, target in (
