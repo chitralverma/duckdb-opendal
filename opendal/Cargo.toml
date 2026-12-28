@@ -29,6 +29,7 @@ default = [
   "services-azfile",
   "services-exoscale",
   "services-fs",
+  "services-ftp",
   "services-garage",
   "services-gcs",
   "services-hetzner",
@@ -48,8 +49,10 @@ default = [
   "services-seaweedfs",
   "services-sftp",
   "services-spaces",
+  "services-supabase",
   "services-tigris",
   "services-wasabi",
+  "services-webdav",
 ]
 services-akamai = ["opendal/services-akamai"]
 services-azblob = ["opendal/services-azblob"]
@@ -57,6 +60,7 @@ services-azdls = ["opendal/services-azdls"]
 services-azfile = ["opendal/services-azfile"]
 services-exoscale = ["opendal/services-exoscale"]
 services-fs = ["opendal/services-fs"]
+services-ftp = ["opendal/services-ftp"]
 services-garage = ["opendal/services-garage"]
 services-gcs = ["opendal/services-gcs"]
 services-hetzner = ["opendal/services-hetzner"]
@@ -76,8 +80,10 @@ services-scaleway = ["opendal/services-scaleway"]
 services-seaweedfs = ["opendal/services-seaweedfs"]
 services-sftp = ["opendal/services-sftp"]
 services-spaces = ["opendal/services-spaces"]
+services-supabase = ["opendal/services-supabase"]
 services-tigris = ["opendal/services-tigris"]
 services-wasabi = ["opendal/services-wasabi"]
+services-webdav = ["opendal/services-webdav"]
 
 [dependencies.opendal]
 default-features = false

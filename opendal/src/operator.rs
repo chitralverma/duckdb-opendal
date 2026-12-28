@@ -69,7 +69,9 @@ impl From<AppliedSection> for OperatorSection {
 /// per-service URI parsing maps the authority to the right config key (bucket /
 /// container / …); `keys`/`values` are extra OpenDAL config (typically a
 /// SCOPE-matched secret). They override URI-parsed values, except the key that
-/// the authority sets (bucket, container or endpoint): OpenDAL inserts it last.
+/// the authority sets, which OpenDAL inserts last. For `ftp` and `webdav`, an
+/// explicit `endpoint` in `keys`/`values` wins over the authority so secrets
+/// can select FTPS, plain HTTP or a base path.
 /// `option_keys`/`option_values` configure the cross-service option sections.
 /// `secret_name` names the matched secret, or is null. The operator records its
 /// metrics in `metrics`, labelled with its scheme, authority and secret name.
@@ -134,9 +136,19 @@ pub unsafe extern "C" fn od_operator_new(
             }
         };
 
-        // Parse the URI once (folding the secret config in as extra options),
-        // then reuse it for both the scheme and operator construction.
-        let parsed = match OperatorUri::new(uri_str, cfg) {
+        let (uri_scheme, authority) = split_operator_uri(uri_str);
+        // `ftp` and `webdav` map authority to `endpoint` (plain FTP or HTTPS),
+        // and `url::Url` rejects an empty host for `ftp://`.
+        let has_endpoint = cfg
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("endpoint"));
+        let operator_uri =
+            if authority.is_empty() || (has_endpoint && matches!(uri_scheme, "ftp" | "webdav")) {
+                uri_scheme
+            } else {
+                uri_str
+            };
+        let parsed = match OperatorUri::new(operator_uri, cfg) {
             Ok(p) => p,
             Err(e) => {
                 set_opendal_error(err, &e);
@@ -153,7 +165,6 @@ pub unsafe extern "C" fn od_operator_new(
             return std::ptr::null_mut();
         }
         let scheme = parsed.scheme().to_owned();
-        let (uri_scheme, authority) = split_operator_uri(uri_str);
         let labels = Labels {
             scheme: uri_scheme.to_string(),
             authority: authority.to_string(),
