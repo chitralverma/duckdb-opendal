@@ -84,8 +84,10 @@ service when you cannot change the server setting.
 This project tests `ftp://` against `vsftpd` (`garethflowers/ftp-server`,
 `test/services/ftp/`) over plain FTP and explicit FTPS. With default container
 settings (`FTP_USER=foo`, `FTP_PASS=bar`), the image listens on port 21 over
-plain FTP and uses 10 passive ports (`40000-40009`). See [Notes](#notes) for
-parallel reads on a small passive port range:
+plain FTP and uses 10 passive ports (`40000-40009`). That 10-port range works
+for single files. For multi-file or parallel reads, widen the passive port
+range in `vsftpd.conf` as in `test/services/ftp/vsftpd.conf` (see
+[Notes](#notes)):
 
 ```sh
 docker run --rm -p 21:21 -p 40000-40009:40000-40009 \
@@ -130,8 +132,8 @@ To test explicit FTPS, enable TLS in `vsftpd.conf` with
   of small files in a short burst can exhaust the client's ephemeral TCP ports
   while sockets wait in `TIME_WAIT`. A small server passive port range (such as
   the 10-port default in `garethflowers/ftp-server`) can also run out of ports
-  during parallel reads and fail with `500 OOPS: vsf_sysutil_bind`. Widen the
-  server's passive port range or lower `SET threads`.
+  during multi-file or parallel reads and fail with `500 OOPS: vsf_sysutil_bind`.
+  Widen the server's passive port range (as in `test/services/ftp/vsftpd.conf`).
 - Each secret opens up to 64 FTP control connections to the server. An
   operation waits up to 10 seconds for a free connection, then fails.
 - The service sends no HTTP requests, so

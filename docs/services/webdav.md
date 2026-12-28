@@ -56,10 +56,11 @@ For all `config` keys, see the OpenDAL
 - Set `disable_depth_infinity` to `'true'` (default `'false'`) for servers that
   reject `PROPFIND` with `Depth: infinity` (such as `hacdias/webdav`, nginx, or
   ownCloud) or silently ignore it and return only the first level with no error
-  (such as `sabre/dav`, where `**` globs and recursive listings then miss
-  nested files). Recursive listings and `**` globs then walk directories one
-  level at a time with `Depth: 1`. Set it to `'true'` when you are not sure
-  whether your server honours `Depth: infinity`.
+  (such as stock `sabre/dav`, where `**` globs and recursive listings then miss
+  nested files; Nextcloud honours `Depth: infinity`). Recursive listings and
+  `**` globs then walk directories one level at a time with `Depth: 1`. Set it
+  to `'true'` when you are not sure whether your server honours
+  `Depth: infinity`.
 - Set `disable_create_dir` to `'true'` (default `'false'`) to skip automatic
   parent directory checks and `MKCOL` calls before writes.
 
