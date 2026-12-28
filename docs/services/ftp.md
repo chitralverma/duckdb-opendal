@@ -54,15 +54,14 @@ For all `config` keys, see the OpenDAL
 
 Implicit FTPS (TLS from the first byte, port 990) is not supported. Explicit
 FTPS checks the server certificate against the system trust store, or the PEM
-bundle in `SSL_CERT_FILE`.
+bundle in `SSL_CERT_FILE`, and reuses the TLS session on data connections.
 
 ## Emulator
 
-Any FTP or FTPS server that supports passive mode works. This project tests
-`ftp://` against `vsftpd` (`garethflowers/ftp-server`, `test/services/ftp/`)
-with both plain FTP and explicit FTPS. With default container settings
-(`FTP_USER=odfs`, `FTP_PASS=odfs-test-secret`), `garethflowers/ftp-server`
-listens on port 21 over plain FTP:
+This project tests `ftp://` against `vsftpd` (`garethflowers/ftp-server`,
+`test/services/ftp/`) over plain FTP and explicit FTPS. With default container
+settings (`FTP_USER=odfs`, `FTP_PASS=odfs-test-secret`),
+`garethflowers/ftp-server` listens on port 21 over plain FTP:
 
 ```sql
 CREATE SECRET ftp_local (
@@ -80,20 +79,27 @@ and point `SSL_CERT_FILE` at the server CA certificate.
 
 ## Notes
 
-- FTP supports neither rename nor server-side copy, so `COPY ... TO` an
-  existing file fails by default. Pass `USE_TMP_FILE false` to overwrite an
-  existing file:
+- `ftp://` does not expose rename or server-side copy to DuckDB, so
+  `COPY ... TO` an existing file fails by default. Pass `USE_TMP_FILE false` to
+  overwrite an existing file:
 
   ```sql
   COPY (SELECT range AS id FROM range(10))
   TO 'ftp://ftp.example.com/events/2026.parquet' (FORMAT parquet, USE_TMP_FILE false);
   ```
 
+- Each write streams to a temporary file (`<name>.<suffix>`) and renames it
+  onto the target on close. The FTP account needs rename permission for writes.
+  A failed or cancelled write does not remove that temporary file from the
+  server.
 - [`opendal_copy`](../table-functions.md#opendal_copy) streams files through
   the extension even when source and destination are on the same FTP server.
-- Connections use passive mode (`PASV`). Each secret opens up to 64 FTP
-  connections to the server. An operation waits up to 10 seconds for a free
-  connection, then fails.
+- Connections use passive mode (`PASV`). Each file transfer and directory
+  listing opens a new passive TCP data connection. Writing or listing thousands
+  of small files in a short burst can exhaust the client's ephemeral TCP ports
+  while sockets wait in `TIME_WAIT`.
+- Each secret opens up to 64 FTP control connections to the server. An
+  operation waits up to 10 seconds for a free connection, then fails.
 - The service sends no HTTP requests, so
   [`concurrent_limit`](../configuration.md#io_config),
   [HTTP metrics](../observability.md#http-metrics),

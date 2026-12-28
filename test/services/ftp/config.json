@@ -14,7 +14,7 @@
   ],
   "skip_tests": [
     {
-      "reason": "FTP sends no HTTP requests, so concurrent_limit does not apply, and creating 2,100 files opens a passive TCP data connection per operation, exhausting 16,384 client ephemeral ports over --tier-backend.",
+      "reason": "FTP opens a new passive TCP data connection for each transfer and listing (RFC 959); seeding 2,100 files in one burst leaves thousands of sockets in TIME_WAIT and exhausts the 16,384 ephemeral client ports on macOS and Windows.",
       "paths": ["test/sql/concurrent_limit.test"]
     }
   ]
