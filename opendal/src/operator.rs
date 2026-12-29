@@ -8,9 +8,7 @@
 //! Reader/stat/etc. borrow the operator, so it must outlive all handles derived
 //! from it.
 
-use std::collections::HashSet;
 use std::ffi::{c_char, CStr, CString};
-use std::sync::OnceLock;
 
 use opendal::{Operator, OperatorUri};
 
@@ -18,6 +16,7 @@ use crate::config::{cache_folder, AppliedSection, OperatorConfig, SECTIONS};
 use crate::error::{set_error, set_ok, set_opendal_error, OdError, OdErrorCode};
 use crate::ffi::{c_string, cstr, ffi_guard, free_handle};
 use crate::metrics::{Labels, OdMetricsStore};
+use crate::scheme::{build_operator, is_supported, supported_schemes};
 use crate::uri::split_operator_uri;
 
 /// Opaque handle wrapping an `opendal::Operator`.
@@ -65,11 +64,11 @@ impl From<AppliedSection> for OperatorSection {
 /// Build an Operator from `uri` (`scheme://authority`) plus `len` key/value
 /// config pairs, then parse cross-service options described by `option_len` pairs.
 ///
-/// Construction goes through `Operator::from_uri((uri, extra_opts))`: OpenDAL's
-/// per-service URI parsing maps the authority to the right config key (bucket /
-/// container / …); `keys`/`values` are extra OpenDAL config (typically a
+/// Construction goes through `scheme::build_operator`, which resolves mapped
+/// schemes through `scheme.rs` and forwards all other schemes to
+/// `Operator::from_uri`. `keys`/`values` are extra OpenDAL config (typically a
 /// SCOPE-matched secret). They override URI-parsed values, except the key that
-/// the authority sets (bucket, container or endpoint): OpenDAL inserts it last.
+/// the authority sets (bucket, container or endpoint), which wins over `keys`.
 /// `option_keys`/`option_values` configure the cross-service option sections.
 /// `secret_name` names the matched secret, or is null. The operator records its
 /// metrics in `metrics`, labelled with its scheme, authority and secret name.
@@ -160,7 +159,7 @@ pub unsafe extern "C" fn od_operator_new(
             secret_name: cstr(secret_name).map(str::to_string),
         };
 
-        match Operator::from_uri(parsed) {
+        match build_operator(parsed) {
             Ok(op) => {
                 let applied = config.apply_layers(op, uri_scheme, || (*metrics).metrics(&labels));
                 let op = applied.op;
@@ -181,8 +180,8 @@ pub unsafe extern "C" fn od_operator_new(
                     sections: applied.sections.into_iter().map(Into::into).collect(),
                 }))
             }
-            Err(e) => {
-                set_opendal_error(err, &e);
+            Err((code, message)) => {
+                set_error(err, code, message);
                 std::ptr::null_mut()
             }
         }
@@ -417,29 +416,14 @@ pub unsafe extern "C" fn od_operator_free(op: *mut OdOperator) {
     free_handle(op);
 }
 
-static REGISTERED_SCHEMES: OnceLock<(HashSet<String>, Vec<String>)> = OnceLock::new();
-
-fn registered_schemes() -> &'static (HashSet<String>, Vec<String>) {
-    // Static-library consumers cannot rely on OpenDAL's ctor registration.
-    opendal::init_default_registry();
-    REGISTERED_SCHEMES.get_or_init(|| {
-        let set = opendal::OperatorRegistry::get().schemes();
-        let mut sorted: Vec<_> = set.iter().cloned().collect();
-        sorted.sort();
-        (set, sorted)
-    })
-}
-
-/// Whether `scheme` is a service compiled into this build (i.e. registered in
-/// OpenDAL's operator registry), so we don't hardcode the supported set.
-/// Initializes the default registry on first use. Returns 1/0.
+/// Whether `scheme` is a service compiled into this build. Returns 1/0.
 ///
 /// # Safety
 /// `scheme` must be a valid NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn od_scheme_supported(scheme: *const c_char) -> u8 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match cstr(scheme) {
-        Some(s) => registered_schemes().0.contains(s) as u8,
+        Some(s) => is_supported(s) as u8,
         None => 0,
     }))
     .unwrap_or(0)
@@ -449,14 +433,14 @@ pub struct OdSchemeList {
     schemes: Vec<CString>,
 }
 
-/// Return every scheme registered in OpenDAL's global operator registry.
+/// Return every supported scheme compiled into this build.
 ///
 /// # Safety
 /// `err` must be null or a valid, writable pointer.
 #[no_mangle]
 pub unsafe extern "C" fn od_schemes(err: *mut OdError) -> *mut OdSchemeList {
     ffi_guard!(err, std::ptr::null_mut(), "od_schemes", {
-        let (_, sorted) = registered_schemes();
+        let (_, sorted) = supported_schemes();
         let schemes = match sorted
             .iter()
             .cloned()

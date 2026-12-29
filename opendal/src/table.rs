@@ -195,11 +195,9 @@ pub(crate) fn named(
     let files = if options.versions || options.deleted {
         require_list()?;
         let directory = format!("{file}/");
-        let versions = ListOptions {
-            versions: options.versions,
-            deleted: options.deleted,
-            ..Default::default()
-        };
+        let mut versions = ListOptions::default();
+        versions.versions = options.versions;
+        versions.deleted = options.deleted;
         let (files, others): (Vec<_>, Vec<_>) = block_on(odop.op.list_options(&file, versions))
             .map_err(from_opendal)?
             .into_iter()
@@ -245,42 +243,40 @@ fn optional_cstr(value: *const c_char, name: &str) -> Result<Option<String>, Str
     }
 }
 
-fn timestamp(ms: i64, present: u8, name: &str) -> Result<Option<opendal::raw::Timestamp>, String> {
+fn timestamp(ms: i64, present: u8, name: &str) -> Result<Option<opendal::Timestamp>, String> {
     if present == 0 {
         return Ok(None);
     }
-    opendal::raw::Timestamp::from_millisecond(ms)
+    opendal::Timestamp::from_millisecond(ms)
         .map(Some)
         .map_err(|error| format!("invalid {name}: {error}"))
 }
 
 fn stat_options(raw: OdStatOptions) -> Result<StatOptions, String> {
-    Ok(StatOptions {
-        version: optional_cstr(raw.version, "version")?,
-        if_match: optional_cstr(raw.if_match, "if_match")?,
-        if_none_match: optional_cstr(raw.if_none_match, "if_none_match")?,
-        if_modified_since: timestamp(
-            raw.if_modified_since_ms,
-            raw.has_if_modified_since,
-            "if_modified_since",
-        )?,
-        if_unmodified_since: timestamp(
-            raw.if_unmodified_since_ms,
-            raw.has_if_unmodified_since,
-            "if_unmodified_since",
-        )?,
-        ..Default::default()
-    })
+    let mut options = StatOptions::default();
+    options.version = optional_cstr(raw.version, "version")?;
+    options.if_match = optional_cstr(raw.if_match, "if_match")?;
+    options.if_none_match = optional_cstr(raw.if_none_match, "if_none_match")?;
+    options.if_modified_since = timestamp(
+        raw.if_modified_since_ms,
+        raw.has_if_modified_since,
+        "if_modified_since",
+    )?;
+    options.if_unmodified_since = timestamp(
+        raw.if_unmodified_since_ms,
+        raw.has_if_unmodified_since,
+        "if_unmodified_since",
+    )?;
+    Ok(options)
 }
 
 fn list_options(raw: OdListOptions) -> Result<ListOptions, String> {
-    Ok(ListOptions {
-        start_after: optional_cstr(raw.start_after, "start_after")?,
-        recursive: raw.recursive != 0,
-        versions: raw.versions != 0,
-        deleted: raw.deleted != 0,
-        ..Default::default()
-    })
+    let mut options = ListOptions::default();
+    options.start_after = optional_cstr(raw.start_after, "start_after")?;
+    options.recursive = raw.recursive != 0;
+    options.versions = raw.versions != 0;
+    options.deleted = raw.deleted != 0;
+    Ok(options)
 }
 
 fn cstring(value: &str, field: &str) -> Result<CString, String> {
@@ -338,7 +334,7 @@ impl OwnedRow {
             },
             content_length: metadata.content_length(),
             last_modified_ms: last_modified
-                .map(|value| value.into_inner().as_millisecond())
+                .map(|value| value.as_millisecond())
                 .unwrap_or_default(),
             has_last_modified: last_modified.is_some() as u8,
             is_current: is_current.unwrap_or_default() as u8,
@@ -469,7 +465,10 @@ pub unsafe extern "C" fn od_table_list_open(
             }
         };
         let options = match list_options(raw_options) {
-            Ok(options) => ListOptions { glob, ..options },
+            Ok(mut options) => {
+                options.glob = glob;
+                options
+            }
             Err(message) => {
                 set_error(err, OdErrorCode::InvalidInput, message);
                 return std::ptr::null_mut();
@@ -707,23 +706,17 @@ pub unsafe extern "C" fn od_table_du_open(
                 .map_err(from_opendal)
         };
         let entries: Result<Vec<_>, _> = if let Some((root, glob)) = split {
-            list(
-                &root,
-                ListOptions {
-                    glob: Some(glob.to_owned()),
-                    ..options
-                },
-            )
+            let mut list_opts = options;
+            list_opts.glob = Some(glob.to_owned());
+            list(&root, list_opts)
         } else {
             match named(odop, target, StatOptions::default(), &options) {
                 Ok(Named::Files(files)) => Ok(files),
-                Ok(Named::Directory(directory)) => list(
-                    &directory,
-                    ListOptions {
-                        recursive: true,
-                        ..options
-                    },
-                ),
+                Ok(Named::Directory(directory)) => {
+                    let mut list_opts = options;
+                    list_opts.recursive = true;
+                    list(&directory, list_opts)
+                }
                 Err(error) => Err(error),
             }
         };
@@ -833,46 +826,43 @@ fn copy_options(raw: OdCopyOptions) -> Result<CopyOptions, String> {
     if raw.has_chunk_size != 0 && raw.chunk_size == 0 {
         return Err("copy chunk_size must be positive".to_string());
     }
-    Ok(CopyOptions {
-        if_not_exists: raw.if_not_exists != 0,
-        if_match: optional_cstr(raw.if_match, "if_match")?,
-        if_none_match: optional_cstr(raw.if_none_match, "if_none_match")?,
-        if_version_match: optional_cstr(raw.if_version_match, "if_version_match")?,
-        if_version_not_match: optional_cstr(raw.if_version_not_match, "if_version_not_match")?,
-        source_version: optional_cstr(raw.source_version, "source_version")?,
-        source_content_length_hint: (raw.has_source_content_length_hint != 0)
-            .then_some(raw.source_content_length_hint),
-        concurrent: if raw.has_concurrent != 0 {
-            raw.concurrent
-        } else {
-            0
-        },
-        chunk: (raw.has_chunk_size != 0).then_some(raw.chunk_size),
-        ..CopyOptions::default()
-    })
+    let mut options = CopyOptions::default();
+    options.if_not_exists = raw.if_not_exists != 0;
+    options.if_match = optional_cstr(raw.if_match, "if_match")?;
+    options.if_none_match = optional_cstr(raw.if_none_match, "if_none_match")?;
+    options.if_version_match = optional_cstr(raw.if_version_match, "if_version_match")?;
+    options.if_version_not_match = optional_cstr(raw.if_version_not_match, "if_version_not_match")?;
+    options.source_version = optional_cstr(raw.source_version, "source_version")?;
+    options.source_content_length_hint =
+        (raw.has_source_content_length_hint != 0).then_some(raw.source_content_length_hint);
+    options.concurrent = if raw.has_concurrent != 0 {
+        raw.concurrent
+    } else {
+        0
+    };
+    options.chunk = (raw.has_chunk_size != 0).then_some(raw.chunk_size);
+    Ok(options)
 }
 
 fn copy_reader_options(options: &CopyOptions, source_size: Option<u64>) -> ReaderOptions {
-    ReaderOptions {
-        version: options.source_version.clone(),
-        content_length_hint: source_size,
-        concurrent: options.concurrent.max(1),
-        chunk: options.chunk,
-        ..Default::default()
-    }
+    let mut reader_options = ReaderOptions::default();
+    reader_options.version = options.source_version.clone();
+    reader_options.content_length_hint = source_size;
+    reader_options.concurrent = options.concurrent.max(1);
+    reader_options.chunk = options.chunk;
+    reader_options
 }
 
 fn copy_writer_options(options: &CopyOptions) -> WriteOptions {
-    WriteOptions {
-        if_not_exists: options.if_not_exists,
-        if_match: options.if_match.clone(),
-        if_none_match: options.if_none_match.clone(),
-        if_version_match: options.if_version_match.clone(),
-        if_version_not_match: options.if_version_not_match.clone(),
-        concurrent: options.concurrent,
-        chunk: options.chunk,
-        ..Default::default()
-    }
+    let mut write_options = WriteOptions::default();
+    write_options.if_not_exists = options.if_not_exists;
+    write_options.if_match = options.if_match.clone();
+    write_options.if_none_match = options.if_none_match.clone();
+    write_options.if_version_match = options.if_version_match.clone();
+    write_options.if_version_not_match = options.if_version_not_match.clone();
+    write_options.concurrent = options.concurrent;
+    write_options.chunk = options.chunk;
+    write_options
 }
 
 /// OpenDAL checks copy options per file, after the plan, and never for an
@@ -1092,26 +1082,20 @@ pub unsafe extern "C" fn od_table_copy_open(
             }
         };
         let listing = match source_split {
-            Some((base, glob)) => Some((
-                base,
-                ListOptions {
-                    glob: Some(glob.to_owned()),
-                    ..Default::default()
-                },
-            )),
+            Some((base, glob)) => {
+                let mut list_opts = ListOptions::default();
+                list_opts.glob = Some(glob.to_owned());
+                Some((base, list_opts))
+            }
             None => {
-                let source_stat = StatOptions {
-                    version: options.source_version.clone(),
-                    ..Default::default()
-                };
+                let mut source_stat = StatOptions::default();
+                source_stat.version = options.source_version.clone();
                 match named(source_op, source, source_stat, &ListOptions::default()) {
-                    Ok(Named::Directory(base)) => Some((
-                        base,
-                        ListOptions {
-                            recursive: true,
-                            ..Default::default()
-                        },
-                    )),
+                    Ok(Named::Directory(base)) => {
+                        let mut list_opts = ListOptions::default();
+                        list_opts.recursive = true;
+                        Some((base, list_opts))
+                    }
                     Ok(Named::Files(files)) => {
                         for (path, metadata) in files {
                             if !metadata.is_file() {

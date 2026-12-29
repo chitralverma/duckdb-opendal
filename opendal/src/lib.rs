@@ -23,6 +23,7 @@ mod operator;
 mod profile;
 mod reader;
 mod runtime;
+mod scheme;
 mod stat;
 mod table;
 mod uri;

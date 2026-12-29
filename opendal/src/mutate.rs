@@ -14,8 +14,8 @@ fn guard(scheme: &str, supported: bool, op_name: &str) -> Result<(), MutErr> {
     require(scheme, supported, op_name).map_err(|(_, msg)| MutErr::Unsupported(msg))
 }
 
-/// Create a directory at `path` (recursive, like `mkdir -p`). `path` should end
-/// with '/'. Returns 0 on success, -1 on error.
+/// Create a directory at `path` (recursive, like `mkdir -p`). Returns 0 on
+/// success, -1 on error.
 ///
 /// # Safety
 /// - `op` must be a live handle from `od_operator_new`.
@@ -32,13 +32,7 @@ pub unsafe extern "C" fn od_create_dir(
             None => return Err(MutErr::Invalid("path is null or not UTF-8".into())),
         };
         guard(&o.scheme, o.cap.create_dir(), "create_dir")?;
-        // OpenDAL requires a trailing slash to denote a directory.
-        let p = if p.ends_with('/') {
-            p.to_string()
-        } else {
-            format!("{p}/")
-        };
-        block_on(o.op.create_dir(&p)).map_err(MutErr::Opendal)
+        block_on(o.op.create_dir(p)).map_err(MutErr::Opendal)
     })
 }
 

@@ -204,7 +204,7 @@ statement error
 COPY (SELECT range AS id, repeat(md5(range::VARCHAR), 16) AS payload FROM range(15000))
 TO 's3://warehouse/svc/fault/multipart.csv';
 ----
-InternalFailure
+S3 multipart request failed
 
 statement ok
 PRAGMA disable_profiling;

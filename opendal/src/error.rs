@@ -10,7 +10,7 @@ use std::ffi::{c_char, CString};
 /// Error categories surfaced to the C++ side. Mirrors the subset of
 /// `opendal::ErrorKind` we care about; everything else collapses to `Other`.
 #[repr(C)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OdErrorCode {
     Ok = 0,
     NotFound = 1,

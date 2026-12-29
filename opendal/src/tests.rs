@@ -1196,10 +1196,8 @@ fn names(
     path: &str,
     start_after: Option<&str>,
 ) -> Result<Vec<String>, String> {
-    let options = opendal::options::ListOptions {
-        start_after: start_after.map(str::to_owned),
-        ..Default::default()
-    };
+    let mut options = opendal::options::ListOptions::default();
+    options.start_after = start_after.map(str::to_owned);
     let stat = opendal::options::StatOptions::default();
     match crate::table::named(unsafe { &*op }, path, stat, &options) {
         Ok(crate::table::Named::Files(files)) => {
@@ -1248,10 +1246,8 @@ fn a_path_names_the_file_else_the_directory() {
     assert_eq!(names(op, "x/", None), Ok(vec!["x/".to_owned()]));
     assert_eq!(names(op, "d", None), Ok(vec!["d/".to_owned()]));
     assert_eq!(names(op, "m/", None), Ok(vec!["m/".to_owned()]));
-    let versions = opendal::options::ListOptions {
-        versions: true,
-        ..Default::default()
-    };
+    let mut versions = opendal::options::ListOptions::default();
+    versions.versions = true;
     let stat = opendal::options::StatOptions::default();
     let root = crate::table::named(unsafe { &*op }, "", stat, &versions);
     assert!(matches!(root, Ok(crate::table::Named::Directory(_))));
@@ -1319,5 +1315,79 @@ fn a_fifo_is_an_entry_and_a_broken_link_names_nothing_on_fs() {
 
     let fifo = copy_error(op, "d/p", "");
     assert!(fifo.contains("d/p is not a file"), "{fifo}");
+    unsafe { od_operator_free(op) };
+}
+
+#[test]
+fn create_dir_accepts_bare_paths_and_recursive_remove_keeps_path_boundaries() {
+    let op = build_operator("memory://", &[], &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
+    let mut err = OdError::ok();
+
+    for path in ["", "/", "a/b", "a/c/"] {
+        let raw = CString::new(path).unwrap();
+        assert_eq!(
+            unsafe { od_create_dir(op, raw.as_ptr(), &mut err) },
+            0,
+            "{path}: {:?}",
+            last_error(&err)
+        );
+    }
+    let dir_b = CString::new("a/b").unwrap();
+    let dir_c = CString::new("a/c").unwrap();
+    assert_eq!(unsafe { od_dir_exists(op, dir_b.as_ptr(), &mut err) }, 1);
+    assert_eq!(unsafe { od_dir_exists(op, dir_c.as_ptr(), &mut err) }, 1);
+
+    for path in ["d", "d/child", "d-sibling", "d-sibling/child"] {
+        crate::runtime::block_on(unsafe { &(*op).op }.write(path, "1")).unwrap();
+    }
+
+    let slash_d = CString::new("d/").unwrap();
+    assert_eq!(unsafe { od_remove(op, slash_d.as_ptr(), 1, &mut err) }, 0);
+    assert_eq!(
+        unsafe { od_exists(op, CString::new("d/child").unwrap().as_ptr(), &mut err) },
+        0
+    );
+    assert_eq!(
+        unsafe { od_exists(op, CString::new("d").unwrap().as_ptr(), &mut err) },
+        1
+    );
+    assert_eq!(
+        unsafe {
+            od_exists(
+                op,
+                CString::new("d-sibling/child").unwrap().as_ptr(),
+                &mut err,
+            )
+        },
+        1
+    );
+
+    crate::runtime::block_on(unsafe { &(*op).op }.write("d/child", "1")).unwrap();
+    let bare_d = CString::new("d").unwrap();
+    assert_eq!(unsafe { od_remove(op, bare_d.as_ptr(), 1, &mut err) }, 0);
+    assert_eq!(
+        unsafe { od_exists(op, CString::new("d").unwrap().as_ptr(), &mut err) },
+        0
+    );
+    assert_eq!(
+        unsafe { od_exists(op, CString::new("d/child").unwrap().as_ptr(), &mut err) },
+        0
+    );
+    assert_eq!(
+        unsafe { od_exists(op, CString::new("d-sibling").unwrap().as_ptr(), &mut err) },
+        1
+    );
+    assert_eq!(
+        unsafe {
+            od_exists(
+                op,
+                CString::new("d-sibling/child").unwrap().as_ptr(),
+                &mut err,
+            )
+        },
+        1
+    );
     unsafe { od_operator_free(op) };
 }

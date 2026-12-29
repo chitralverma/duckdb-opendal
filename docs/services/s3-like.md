@@ -75,6 +75,7 @@ SELECT * FROM read_parquet('s3://warehouse/events/2026.parquet');
 
 For all `config` keys, see the OpenDAL
 [`s3` configuration reference](https://opendal.apache.org/services/s3/#configuration-reference).
+The `provider` key is not supported; use the service's own scheme.
 
 To connect another S3-compatible store through `s3://`, point `endpoint` at the
 service. Self-hosted gateways usually need path-style addressing:
@@ -99,27 +100,27 @@ CREATE SECRET generic_s3 (
 
 ## S3-compatible services
 
-| Scheme | Provider | Required in `config` | Default endpoint | Signing region | Default addressing | Reference |
-| ------ | -------- | -------------------- | ---------------- | -------------- | ------------------ | --------- |
-| `akamai://` | [Akamai Cloud Object Storage](https://techdocs.akamai.com/cloud-computing/docs/endpoint-types#supported-endpoint-types-by-region) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | virtual-hosted | [`akamai`](https://opendal.apache.org/services/akamai/#configuration-reference) |
-| `exoscale://` | [Exoscale Simple Object Storage](https://community.exoscale.com/product/storage/object-storage/quick-start/) | `zone` | `https://sos-<zone>.exo.io` | `zone` | path | [`exoscale`](https://opendal.apache.org/services/exoscale/#configuration-reference) |
-| `garage://` | [Garage](https://garagehq.deuxfleurs.fr/documentation/reference-manual/s3-compatibility/) | `endpoint`, `region` | *(none)* | `region` | path | [`garage`](https://opendal.apache.org/services/garage/#configuration-reference) |
-| `hetzner://` | [Hetzner Object Storage](https://docs.hetzner.com/storage/object-storage/getting-started/using-s3-api-tools/) | `location` (or `endpoint` and `region`) | `https://<location>.your-objectstorage.com` | `location` (`region` overrides) | virtual-hosted | [`hetzner`](https://opendal.apache.org/services/hetzner/#configuration-reference) |
-| `ibm-cos://` | [IBM Cloud Object Storage](https://cloud.ibm.com/docs/cloud-object-storage?topic=cloud-object-storage-endpoints) | `endpoint` | *(none)* | `us-standard` (`region` overrides) | path | [`ibm-cos`](https://opendal.apache.org/services/ibm-cos/#configuration-reference) |
-| `idrive-e2://` | [IDrive e2](https://www.idrive.com/s3-storage-e2/region-endpoints) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | path only | [`idrive-e2`](https://opendal.apache.org/services/idrive-e2/#configuration-reference) |
-| `ionos://` | [IONOS Cloud Object Storage](https://docs.ionos.com/cloud/backup-and-storage/ionos-object-storage/endpoints) | `region` | `https://s3.<region>.ionoscloud.com` | `region` | path only | [`ionos`](https://opendal.apache.org/services/ionos/#configuration-reference) |
-| `minio://` | MinIO | `endpoint` | *(none)* | `auto` (`region` overrides) | path | [`minio`](https://opendal.apache.org/services/minio/#configuration-reference) |
-| `neon://` | [Neon Object Storage](https://neon.com/docs/storage/get-started) | `endpoint` (`region` for custom `endpoint`) | *(none)* | from branch URL (`region` overrides) | path only | [`neon`](https://opendal.apache.org/services/neon/#configuration-reference) |
-| `oci://` | [Oracle Cloud Infrastructure Object Storage](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/s3compatibleapi.htm) | `region`, `namespace` (`namespace` optional with `endpoint`) | `https://<namespace>.compat.objectstorage.<region>.oci.customer-oci.com` | `region` | path only | [`oci`](https://opendal.apache.org/services/oci/#configuration-reference) |
-| `ovhcloud://` | [OVHcloud Object Storage](https://docs.ovhcloud.com/en/guides/storage-and-backup/object-storage/s3-location) | `region` | `https://s3.<region>.io.cloud.ovh.net` | `region` | virtual-hosted | [`ovhcloud`](https://opendal.apache.org/services/ovhcloud/#configuration-reference) |
-| `qingstor://` | [QingStor Object Storage](https://docsv4.qingcloud.com/user_guide/storage/object_storage/s3/intro/) | `zone` | `https://s3.<zone>.qsstor.com` | `zone` | path | [`qingstor`](https://opendal.apache.org/services/qingstor/#configuration-reference) |
-| `r2://` | [Cloudflare R2](https://developers.cloudflare.com/r2/api/s3/api/) | `account_id` (or `endpoint`) | `https://<account_id>.r2.cloudflarestorage.com` | `auto` | path only | [`r2`](https://opendal.apache.org/services/r2/#configuration-reference) |
-| `rustfs://` | [RustFS](https://docs.rustfs.com/en/developer/sdk) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | path | [`rustfs`](https://opendal.apache.org/services/rustfs/#configuration-reference) |
-| `scaleway://` | [Scaleway Object Storage](https://github.com/scaleway/docs-content/blob/main/pages/object-storage/api-clients/cli-tools-and-clients.mdx) | `region` | `https://s3.<region>.scw.cloud` | `region` | path | [`scaleway`](https://opendal.apache.org/services/scaleway/#configuration-reference) |
-| `seaweedfs://` | [SeaweedFS](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | path | [`seaweedfs`](https://opendal.apache.org/services/seaweedfs/#configuration-reference) |
-| `spaces://` | [DigitalOcean Spaces](https://docs.digitalocean.com/products/spaces/reference/aws-sdks/) | `datacenter` (optional with `endpoint`) | `https://<datacenter>.digitaloceanspaces.com` | `us-east-1` (`region` overrides) | virtual-hosted | [`spaces`](https://opendal.apache.org/services/spaces/#configuration-reference) |
-| `tigris://` | [Tigris](https://www.tigrisdata.com/docs/sdks/s3/) | *(none)* | `https://t3.storage.dev` | `auto` (`region` overrides) | virtual-hosted | [`tigris`](https://opendal.apache.org/services/tigris/#configuration-reference) |
-| `wasabi://` | [Wasabi Object Storage](https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions) | `region` | `https://s3.<region>.wasabisys.com` | `region` | path | [`wasabi`](https://opendal.apache.org/services/wasabi/#configuration-reference) |
+| Scheme | Provider | Required in `config` | Default endpoint | Signing region | Default addressing |
+| ------ | -------- | -------------------- | ---------------- | -------------- | ------------------ |
+| `akamai://` | [Akamai Cloud Object Storage](https://techdocs.akamai.com/cloud-computing/docs/endpoint-types#supported-endpoint-types-by-region) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | virtual-hosted |
+| `exoscale://` | [Exoscale Simple Object Storage](https://community.exoscale.com/product/storage/object-storage/quick-start/) | `zone` | `https://sos-<zone>.exo.io` | `zone` | path |
+| `garage://` | [Garage](https://garagehq.deuxfleurs.fr/documentation/reference-manual/s3-compatibility/) | `endpoint`, `region` | *(none)* | `region` | path |
+| `hetzner://` | [Hetzner Object Storage](https://docs.hetzner.com/storage/object-storage/getting-started/using-s3-api-tools/) | `location` (or `endpoint` and `region`) | `https://<location>.your-objectstorage.com` | `location` (`region` overrides) | virtual-hosted |
+| `ibm-cos://` | [IBM Cloud Object Storage](https://cloud.ibm.com/docs/cloud-object-storage?topic=cloud-object-storage-endpoints) | `endpoint` | *(none)* | `us-standard` (`region` overrides) | path |
+| `idrive-e2://` | [IDrive e2](https://www.idrive.com/s3-storage-e2/region-endpoints) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | path only |
+| `ionos://` | [IONOS Cloud Object Storage](https://docs.ionos.com/cloud/backup-and-storage/ionos-object-storage/endpoints) | `region` | `https://s3.<region>.ionoscloud.com` | `region` | path only |
+| `minio://` | MinIO | `endpoint` | *(none)* | `auto` (`region` overrides) | path |
+| `neon://` | [Neon Object Storage](https://neon.com/docs/storage/get-started) | `endpoint` (`region` for custom `endpoint`) | *(none)* | from branch URL (`region` overrides) | path only |
+| `oci://` | [Oracle Cloud Infrastructure Object Storage](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/s3compatibleapi.htm) | `region`, `namespace` (`namespace` optional with `endpoint`) | `https://<namespace>.compat.objectstorage.<region>.oci.customer-oci.com` | `region` | path only |
+| `ovhcloud://` | [OVHcloud Object Storage](https://docs.ovhcloud.com/en/guides/storage-and-backup/object-storage/s3-location) | `region` | `https://s3.<region>.io.cloud.ovh.net` | `region` | virtual-hosted |
+| `qingstor://` | [QingStor Object Storage](https://docsv4.qingcloud.com/user_guide/storage/object_storage/s3/intro/) | `zone` | `https://s3.<zone>.qsstor.com` | `zone` | path |
+| `r2://` | [Cloudflare R2](https://developers.cloudflare.com/r2/api/s3/api/) | `account_id` (or `endpoint`) | `https://<account_id>.r2.cloudflarestorage.com` | `auto` | path only |
+| `rustfs://` | [RustFS](https://docs.rustfs.com/en/developer/sdk) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | path |
+| `scaleway://` | [Scaleway Object Storage](https://github.com/scaleway/docs-content/blob/main/pages/object-storage/api-clients/cli-tools-and-clients.mdx) | `region` | `https://s3.<region>.scw.cloud` | `region` | path |
+| `seaweedfs://` | [SeaweedFS](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API) | `endpoint` | *(none)* | `us-east-1` (`region` overrides) | path |
+| `spaces://` | [DigitalOcean Spaces](https://docs.digitalocean.com/products/spaces/reference/aws-sdks/) | `datacenter` (optional with `endpoint`) | `https://<datacenter>.digitaloceanspaces.com` | `us-east-1` (`region` overrides) | virtual-hosted |
+| `tigris://` | [Tigris](https://www.tigrisdata.com/docs/sdks/s3/) | *(none)* | `https://t3.storage.dev` | `auto` (`region` overrides) | virtual-hosted |
+| `wasabi://` | [Wasabi Object Storage](https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions) | `region` | `https://s3.<region>.wasabisys.com` | `region` | path |
 
 Services marked `path only` reject `enable_virtual_host_style`.
 
@@ -146,7 +147,8 @@ CREATE SECRET r2_lake (
 - **Multipart uploads.** R2 requires equal-size parts, so `r2://` writes 8 MiB
   parts by default unless `io_config` sets `write.chunk_size`. When connecting
   to R2 through `s3://`, set `write.chunk_size` yourself or large writes fail
-  at completion.
+  at completion with `S3 multipart request failed` (the server's error text is
+  not shown).
 - **Local emulator.** Cloudflare's
   [Miniflare](https://developers.cloudflare.com/r2/local-development/) (what
   `wrangler dev` runs) serves a local R2 bucket over the S3 API once the
@@ -172,9 +174,11 @@ CREATE SECRET r2_lake (
 Scheme: `garage://`
 
 - Set `region` to `s3_region` from the cluster's `[s3_api]` configuration.
-- Garage does not implement S3 object versioning. `opendal_info` reports the
-  version capabilities as `true`, but `versions := true` and `deleted := true`
-  in `opendal_ls` and `opendal_du` fail with `NotImplemented`.
+- Garage does not implement S3 object versioning. Versioned `opendal_stat` and
+  `opendal_copy` fail with `Unsupported`. `opendal_info` reports
+  `list_with_versions`, `list_with_deleted`, `copy_with_source_version`, and
+  `restore_with_version` as `true`, but `versions := true` and
+  `deleted := true` in `opendal_ls` and `opendal_du` fail with `NotImplemented`.
 
 ### IONOS Cloud Object Storage
 

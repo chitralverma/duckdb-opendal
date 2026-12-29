@@ -82,7 +82,7 @@ pub unsafe extern "C" fn od_stat(
             Ok(meta) => {
                 let last_modified_ms = meta
                     .last_modified()
-                    .map(|t| t.into_inner().as_millisecond())
+                    .map(|t| t.as_millisecond())
                     .unwrap_or(-1);
                 let etag = meta
                     .etag()
