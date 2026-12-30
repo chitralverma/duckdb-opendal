@@ -59,5 +59,6 @@ CREATE SECRET gcs_emulator (
   the service does not support that precondition.
 - Large writes are resumable uploads; tune concurrency and chunk size with
   `io_config` (see [configuration](../configuration.md)).
-- Errors from listing pages after the first omit the server error text and
-  request `uri` (see [multi-request errors](README.md#multi-request-errors)).
+- Errors from listing pages after the first and from listings with `start_after`
+  omit the server error text and request `uri` (see
+  [multi-request errors](README.md#multi-request-errors)).

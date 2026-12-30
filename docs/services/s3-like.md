@@ -51,10 +51,11 @@ These keys work in `config` across `s3` and the S3-compatible services:
   [shared schemes](../coexistence.md#terms). `httpfs` serves the other 18
   services through `s3://`, and none of those 18 schemes are claimed by DuckDB
   core or a core extension.
-- **Multipart uploads and paginated listings.** Large writes use multipart
-  uploads. Tune concurrency and part size with `io_config` (see
+- **Multipart uploads and listings.** Large writes use multipart uploads. Tune
+  concurrency and part size with `io_config` (see
   [configuration](../configuration.md#io_config)). Errors from multipart
-  uploads and listing pages after the first omit the server error text (see
+  uploads, listing pages after the first, and listings with `start_after` omit
+  the server error text (see
   [multi-request errors](README.md#multi-request-errors)).
 - **Signature errors.** If a service rejects requests with a signature error,
   check `region` and `enable_virtual_host_style`.

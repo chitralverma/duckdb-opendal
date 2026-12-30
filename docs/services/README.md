@@ -73,23 +73,30 @@ Things that hold for all of them:
 
 ### Multi-request errors
 
-Errors from multipart or block uploads and from listing pages after the first
-show a fixed message without the service error code or body:
+Errors from multipart or block uploads, listing pages after the first, and
+listings with `start_after` show a fixed message without the service error code
+or body:
 
 - **S3-family services.** Multipart errors show `S3 multipart request failed`
   for all codes except `NoSuchUpload`, `BadDigest`, and
-  `XAmzContentChecksumMismatch`. Listing errors after page 1 show
-  `S3 listing failed`.
+  `XAmzContentChecksumMismatch`. Listing errors after page 1, and each page of
+  a listing with `start_after`, show `S3 listing failed`. Error URIs redact
+  `uploadId` and listing cursor parameters (`continuation-token`,
+  `start-after`, `key-marker`, and `version-id-marker`).
 - **`azblob://`.** Block-upload errors (`PutBlock`, `PutBlockList`, and
   `GetBlockList`) show `<operation> failed (<status>)`. Listing errors after
   page 1 show `ListBlobs failed with a continuation marker`. Both omit the
   request `uri`.
-- **`gcs://`.** Listing errors after page 1 show
-  `ListObjects failed with a continuation cursor` and omit the request `uri`.
+- **`gcs://`.** Listing errors after page 1, and each page of a listing with
+  `start_after`, show `ListObjects failed with a continuation cursor` and omit
+  the request `uri`.
 
 The error kind, HTTP status, response headers, and operation name remain in the
-error. Run a small write or `opendal_stat` on the same path to see the full
-service error.
+error. A small write shows the full service error only when the same failure
+also affects a single request, such as credentials, permissions, or a missing
+bucket. For an error specific to multipart or block uploads, the service error
+code is not available in the DuckDB error. Use the HTTP status and response
+request-ID headers with the service logs.
 
 ## Guide template
 
