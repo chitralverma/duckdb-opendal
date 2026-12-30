@@ -71,6 +71,26 @@ Things that hold for all of them:
 - **Stuck?** That same function reports whether the URL is usable, which secret
   matched, and what is missing.
 
+### Multi-request errors
+
+Errors from multipart or block uploads and from listing pages after the first
+show a fixed message without the service error code or body:
+
+- **S3-family services.** Multipart errors show `S3 multipart request failed`
+  for all codes except `NoSuchUpload`, `BadDigest`, and
+  `XAmzContentChecksumMismatch`. Listing errors after page 1 show
+  `S3 listing failed`.
+- **`azblob://`.** Block-upload errors (`PutBlock`, `PutBlockList`, and
+  `GetBlockList`) show `<operation> failed (<status>)`. Listing errors after
+  page 1 show `ListBlobs failed with a continuation marker`. Both omit the
+  request `uri`.
+- **`gcs://`.** Listing errors after page 1 show
+  `ListObjects failed with a continuation cursor` and omit the request `uri`.
+
+The error kind, HTTP status, response headers, and operation name remain in the
+error. Run a small write or `opendal_stat` on the same path to see the full
+service error.
+
 ## Guide template
 
 Every service guide has the same shape, so they stay comparable and easy to keep

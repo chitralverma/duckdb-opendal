@@ -51,9 +51,11 @@ These keys work in `config` across `s3` and the S3-compatible services:
   [shared schemes](../coexistence.md#terms). `httpfs` serves the other 18
   services through `s3://`, and none of those 18 schemes are claimed by DuckDB
   core or a core extension.
-- **Multipart uploads.** Large writes use multipart uploads. Tune concurrency
-  and part size with `io_config` (see
-  [configuration](../configuration.md#io_config)).
+- **Multipart uploads and paginated listings.** Large writes use multipart
+  uploads. Tune concurrency and part size with `io_config` (see
+  [configuration](../configuration.md#io_config)). Errors from multipart
+  uploads and listing pages after the first omit the server error text (see
+  [multi-request errors](README.md#multi-request-errors)).
 - **Signature errors.** If a service rejects requests with a signature error,
   check `region` and `enable_virtual_host_style`.
 
@@ -75,7 +77,8 @@ SELECT * FROM read_parquet('s3://warehouse/events/2026.parquet');
 
 For all `config` keys, see the OpenDAL
 [`s3` configuration reference](https://opendal.apache.org/services/s3/#configuration-reference).
-The `provider` key is not supported; use the service's own scheme.
+The `provider` key is not supported. Remove it if present, or use the
+service's own scheme.
 
 To connect another S3-compatible store through `s3://`, point `endpoint` at the
 service. Self-hosted gateways usually need path-style addressing:
@@ -147,8 +150,7 @@ CREATE SECRET r2_lake (
 - **Multipart uploads.** R2 requires equal-size parts, so `r2://` writes 8 MiB
   parts by default unless `io_config` sets `write.chunk_size`. When connecting
   to R2 through `s3://`, set `write.chunk_size` yourself or large writes fail
-  at completion with `S3 multipart request failed` (the server's error text is
-  not shown).
+  at completion (see [multi-request errors](README.md#multi-request-errors)).
 - **Local emulator.** Cloudflare's
   [Miniflare](https://developers.cloudflare.com/r2/local-development/) (what
   `wrangler dev` runs) serves a local R2 bucket over the S3 API once the
