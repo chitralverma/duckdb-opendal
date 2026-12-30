@@ -74,8 +74,8 @@ Things that hold for all of them:
 ### Multi-request errors
 
 Errors from multipart or block uploads, listing pages after the first, and
-listings with `start_after` show a fixed message without the service error code
-or body:
+listings with `start_after` show a fixed message without the service error
+body:
 
 - **S3-family services.** Multipart errors show `S3 multipart request failed`
   for all codes except `NoSuchUpload`, `BadDigest`, and
@@ -92,11 +92,12 @@ or body:
   the request `uri`.
 
 The error kind, HTTP status, response headers, and operation name remain in the
-error. A small write shows the full service error only when the same failure
-also affects a single request, such as credentials, permissions, or a missing
-bucket. For an error specific to multipart or block uploads, the service error
-code is not available in the DuckDB error. Use the HTTP status and response
-request-ID headers with the service logs.
+error. On `azblob://`, the `x-ms-error-code` response header still names the
+service error code. A small write shows the full service error only when the
+same failure also affects a single request, such as credentials, permissions,
+or a missing bucket. For an S3-family error specific to multipart uploads, the
+service error code is not available in the DuckDB error. Use the HTTP status
+and response request-ID headers with the service logs.
 
 ## Guide template
 
