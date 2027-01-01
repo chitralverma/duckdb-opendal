@@ -86,8 +86,10 @@ upload IDs or listing cursors:
 | `gcs://`      | Listing after page 1, or with `start_after` | `ListObjects failed with a continuation cursor` |
 
 Except for the `gcs://` upload error, the HTTP status and response headers
-remain. On `azblob://`, `x-ms-error-code` names the cause. For other services,
-use the request ID header with the service logs.
+remain. On S3-compatible multipart uploads, `NoSuchUpload`, `BadDigest`, and
+`XAmzContentChecksumMismatch` still appear as the message. On `azblob://`,
+`x-ms-error-code` names the cause. For other services, use the request ID header
+with the service logs.
 
 ## Guide template
 
