@@ -72,6 +72,8 @@ plain HTTP.
 
 ## Notes
 
+- Host names must be ASCII. Encode internationalized host names as Punycode
+  (`xn--...`).
 - **Query strings are rejected** (`?token=…`), so pre-signed URLs do not work
   here. Use the service's own scheme (`s3://`, `azblob://`, …) with a secret
   instead — see [configuration](../configuration.md) for the URL rules.

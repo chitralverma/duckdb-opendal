@@ -112,9 +112,9 @@ CREATE SECRET sftp_local (
   it, the overwrite fails.
 - Each secret opens up to 64 SSH connections to the server. Pool waits and
   connection setup follow [`timeout_config`](../configuration.md#timeout_config).
-  The service sends no HTTP requests, so
-  [`concurrent_limit`](../configuration.md#io_config) does not lower this
-  number.
+  Turning `timeout_config` off removes that limit. The service sends no HTTP
+  requests, so [`concurrent_limit`](../configuration.md#io_config) does not
+  lower this number.
 - DuckDB's [external file cache](../caching.md#duckdbs-external-file-cache)
   does not keep `sftp://` data. The extension's [data cache](../caching.md)
   can keep it. SFTP gives modification times in whole seconds, so an overwrite

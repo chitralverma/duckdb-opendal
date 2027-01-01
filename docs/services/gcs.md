@@ -57,8 +57,8 @@ CREATE SECRET gcs_emulator (
 - There is no server-side rename. Overwriting an existing object copies and
   deletes, and `opendal_copy(..., if_not_exists := true)` is rejected because
   the service does not support that precondition.
-- Large writes are resumable uploads; tune concurrency and chunk size with
+- Large writes upload in parts; tune concurrency and chunk size with
   `io_config` (see [configuration](../configuration.md)).
-- Errors from resumable upload chunks, listing pages after the first, and
-  listings with `start_after` omit the server error text and request `uri` (see
-  [multi-request errors](README.md#multi-request-errors)).
+- Errors from conditional write upload chunks, listing pages after the first,
+  and listings with `start_after` omit the server error text and request `uri`
+  (see [multi-request errors](README.md#multi-request-errors)).

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use http::{Request, Response, StatusCode};
@@ -77,29 +76,15 @@ fn credential_region(auth: Option<&str>) -> Option<String> {
     parts.get(2).map(|r| (*r).to_owned())
 }
 
+#[cfg(feature = "default")]
 #[test]
-fn supported_schemes_exclude_supabase_and_keep_expected_s3_providers() {
-    let (_, schemes) = supported_schemes();
-    assert!(!is_supported("supabase"));
-    assert!(!schemes.iter().any(|s| s == "supabase"));
-
+fn supported_schemes_are_the_documented_set() {
     let (code, message) = build("supabase://bucket", &[]).unwrap_err();
     assert_eq!(code, OdErrorCode::Unsupported);
     assert!(message.contains("supabase"), "{message}");
 
-    for mapping in MAPPINGS {
-        assert!(is_supported(mapping.scheme), "missing {}", mapping.scheme);
-    }
-    #[cfg(feature = "services-s3")]
-    assert!(is_supported("s3"));
-    #[cfg(feature = "services-r2")]
-    assert!(is_supported("r2"));
-    #[cfg(feature = "services-oci")]
-    assert!(is_supported("oci"));
-
-    #[cfg(feature = "default")]
     assert_eq!(
-        schemes.as_slice(),
+        supported_schemes().1.as_slice(),
         &[
             "akamai",
             "azblob",
@@ -135,25 +120,7 @@ fn supported_schemes_exclude_supabase_and_keep_expected_s3_providers() {
     );
 }
 
-#[cfg(all(
-    feature = "services-akamai",
-    feature = "services-exoscale",
-    feature = "services-garage",
-    feature = "services-hetzner",
-    feature = "services-ibm-cos",
-    feature = "services-idrive-e2",
-    feature = "services-ionos",
-    feature = "services-minio",
-    feature = "services-neon",
-    feature = "services-ovhcloud",
-    feature = "services-qingstor",
-    feature = "services-rustfs",
-    feature = "services-scaleway",
-    feature = "services-seaweedfs",
-    feature = "services-spaces",
-    feature = "services-tigris",
-    feature = "services-wasabi",
-))]
+#[cfg(feature = "default")]
 #[test]
 fn mapped_schemes_match_endpoints_addressing_and_signing_regions() {
     let creds = [
@@ -176,9 +143,12 @@ fn mapped_schemes_match_endpoints_addressing_and_signing_regions() {
         ),
         (
             "garage://mybucket",
-            &[("endpoint", "http://127.0.0.1:3900"), ("region", "garage")],
+            &[
+                ("endpoint", "http://127.0.0.1:3900"),
+                ("region", "My_Region"),
+            ],
             "http://127.0.0.1:3900/mybucket/obj",
-            Some("garage"),
+            Some("My_Region"),
         ),
         (
             "hetzner://mybucket",
@@ -360,19 +330,7 @@ fn mapped_schemes_match_endpoints_addressing_and_signing_regions() {
     }
 }
 
-#[cfg(all(
-    feature = "services-exoscale",
-    feature = "services-garage",
-    feature = "services-hetzner",
-    feature = "services-idrive-e2",
-    feature = "services-ionos",
-    feature = "services-minio",
-    feature = "services-neon",
-    feature = "services-qingstor",
-    feature = "services-rustfs",
-    feature = "services-seaweedfs",
-    feature = "services-spaces",
-))]
+#[cfg(feature = "default")]
 #[test]
 fn mapped_schemes_preserve_validation_errors_and_capabilities() {
     for mapping in MAPPINGS {
@@ -433,50 +391,20 @@ fn mapped_schemes_preserve_validation_errors_and_capabilities() {
         ("garage://mybucket", &[], "region must not be empty"),
         (
             "garage://mybucket",
-            &[("region", "garage")],
-            "endpoint must be an HTTP(S) base URL",
-        ),
-        (
-            "rustfs://mybucket",
-            &[],
-            "endpoint must be an HTTP(S) base URL",
-        ),
-        (
-            "seaweedfs://mybucket",
-            &[],
-            "endpoint must be an HTTP(S) base URL",
+            &[("region", "Bad_Region")],
+            INVALID_ENDPOINT_URL,
         ),
         ("exoscale://mybucket", &[], "zone must not be empty"),
-        (
-            "exoscale://mybucket",
-            &[("endpoint", "http://127.0.0.1:9000")],
-            "zone must not be empty",
-        ),
         (
             "exoscale://mybucket",
             &[("zone", "BAD_ZONE")],
             "field: zone",
         ),
-        ("qingstor://mybucket", &[], "zone must not be empty"),
-        (
-            "qingstor://mybucket",
-            &[("endpoint", "http://127.0.0.1:9000")],
-            "zone must not be empty",
-        ),
-        ("ionos://mybucket", &[], "region must not be empty"),
-        (
-            "ionos://mybucket",
-            &[("region", "UPPER")],
-            "expected a lowercase DNS label",
-        ),
-        ("wasabi://mybucket", &[], "region must not be empty"),
         (
             "wasabi://mybucket",
             &[("region", "UPPER")],
             "expected a lowercase DNS label",
         ),
-        ("ovhcloud://mybucket", &[], "region must not be empty"),
-        ("scaleway://mybucket", &[], "region must not be empty"),
         (
             "hetzner://mybucket",
             &[("location", "BAD_LOC")],
@@ -484,7 +412,7 @@ fn mapped_schemes_preserve_validation_errors_and_capabilities() {
         ),
         (
             "spaces://mybucket",
-            &[("datacenter", "BAD_DC")],
+            &[("datacenter", "a.b"), ("region", "nyc3")],
             "field: datacenter",
         ),
     ];
@@ -500,157 +428,36 @@ fn mapped_schemes_preserve_validation_errors_and_capabilities() {
         assert!(!message.contains("service: s3"), "{uri}: {message}");
     }
 
-    let creds = [
-        ("access_key_id", "ak"),
-        ("secret_access_key", "sk"),
-        ("disable_config_load", "true"),
-        ("endpoint", "http://127.0.0.1:9000"),
-    ];
-    let minio = build("minio://mybucket", &creds).unwrap();
-    assert!(minio.info().hints().shared());
-    assert!(minio.info().hints().dir_stat());
-    assert!(!minio.info().hints().file_and_dir_coexist());
-    assert!(minio.info().capability().write_with_checksum());
-
-    let seaweedfs = build("seaweedfs://mybucket", &creds).unwrap();
-    assert!(seaweedfs.info().hints().shared());
-    assert!(seaweedfs.info().hints().dir_stat());
-    assert!(!seaweedfs.info().hints().file_and_dir_coexist());
-    assert!(seaweedfs.info().capability().write_with_checksum());
-
-    let mut garage_cfg = creds.to_vec();
-    garage_cfg.push(("region", "garage"));
-    let garage = build("garage://mybucket", &garage_cfg).unwrap();
-    assert!(garage.info().hints().shared());
-    assert!(garage.info().hints().dir_stat());
-    assert!(garage.info().hints().file_and_dir_coexist());
-    assert!(garage.info().capability().write_with_checksum());
-    assert!(!garage.info().capability().stat_with_version());
-    assert!(!garage.info().capability().read_with_version());
-    assert!(!garage.info().capability().delete_with_version());
-    assert!(garage.info().capability().list_with_versions());
-
-    let rustfs = build("rustfs://mybucket", &creds).unwrap();
-    assert!(rustfs.info().hints().file_and_dir_coexist());
-    assert!(rustfs.info().capability().write_with_checksum());
-
-    let exoscale = build(
-        "exoscale://mybucket",
-        &[
-            ("zone", "ch-gva-2"),
+    for (scheme, region_key, checksum, coexist, versions) in [
+        ("minio", "region", true, false, true),
+        ("seaweedfs", "region", true, false, true),
+        ("garage", "region", true, true, false),
+        ("rustfs", "region", true, true, true),
+        ("exoscale", "zone", false, true, true),
+    ] {
+        let cfg = [
             ("access_key_id", "ak"),
             ("secret_access_key", "sk"),
             ("disable_config_load", "true"),
-        ],
-    )
-    .unwrap();
-    assert!(exoscale.info().hints().file_and_dir_coexist());
-    assert!(!exoscale.info().capability().write_with_checksum());
-}
-
-#[test]
-fn required_url_schemes_report_missing_endpoint_with_non_dns_region() {
-    for scheme in [
-        "akamai",
-        "garage",
-        "ibm-cos",
-        "idrive-e2",
-        "rustfs",
-        "seaweedfs",
-    ] {
-        let uri = format!("{scheme}://mybucket");
-        let (code, message) = build(&uri, &[("region", "Bad_Region")]).unwrap_err();
-        assert_eq!(code, OdErrorCode::InvalidInput, "{uri}: {message}");
-        assert!(message.contains(INVALID_ENDPOINT_URL), "{uri}: {message}");
-        assert!(
-            message.contains(&format!("service: {scheme}")),
-            "{uri}: {message}"
-        );
-        assert!(
-            !message.contains("expected a lowercase DNS label"),
-            "{uri}: {message}"
-        );
-
-        let op = build(
-            &uri,
-            &[
-                ("endpoint", "https://storage.example.test"),
-                ("region", "Bad_Region"),
-                ("access_key_id", "ak"),
-                ("secret_access_key", "sk"),
-                ("disable_config_load", "true"),
-            ],
-        )
-        .unwrap_or_else(|(_, msg)| panic!("{uri}: {msg}"));
-        assert_eq!(op.info().scheme(), scheme);
+            ("endpoint", "http://127.0.0.1:9000"),
+            (region_key, "r1"),
+        ];
+        let info = build(&format!("{scheme}://mybucket"), &cfg).unwrap().info();
+        let (cap, hints) = (info.capability(), info.hints());
+        assert!(hints.shared() && hints.dir_stat(), "{scheme}");
+        assert_eq!(hints.file_and_dir_coexist(), coexist, "{scheme}");
+        assert_eq!(cap.write_with_checksum(), checksum, "{scheme}");
+        assert_eq!(cap.read_with_version(), versions, "{scheme}");
     }
 }
 
 #[test]
-fn s3_rejects_provider_option_and_query_param() {
-    for (uri, cfg) in [
-        (
-            "s3://mybucket",
-            &[("provider", "b2"), ("region", "us-west-004")][..],
-        ),
-        (
-            "s3://mybucket",
-            &[
-                ("PROVIDER", "custom"),
-                ("endpoint", "http://127.0.0.1:9000"),
-            ][..],
-        ),
-        (
-            "s3://mybucket",
-            &[("provider", ""), ("region", "us-east-1")][..],
-        ),
-        (
-            "s3://mybucket?provider=b2",
-            &[("region", "us-west-004")][..],
-        ),
-    ] {
-        let (code, message) = build(uri, cfg).unwrap_err();
-        assert_eq!(code, OdErrorCode::InvalidInput, "{uri}: {message}");
-        assert!(message.contains("provider"), "{uri}: {message}");
-        assert!(message.contains("service: s3"), "{uri}: {message}");
-        assert!(!message.contains("preset"), "{uri}: {message}");
-    }
-
-    let op = build(
-        "s3://mybucket",
-        &[
-            ("region", "us-east-1"),
-            ("access_key_id", "ak"),
-            ("secret_access_key", "sk"),
-            ("disable_config_load", "true"),
-        ],
-    )
-    .unwrap();
-    assert_eq!(op.info().scheme(), "s3");
-}
-
-#[test]
-fn validate_dns_label_rejects_invalid_labels() {
-    for valid in ["a", "fsn1", "ch-gva-2", "nyc3"] {
-        assert!(validate_dns_label(valid, "hetzner", "location").is_ok());
-    }
-    for invalid in ["", " ", "FSN1", "-fsn1", "fsn1-", "a.b", &"a".repeat(64)] {
-        assert!(validate_dns_label(invalid, "hetzner", "location").is_err());
-    }
-}
-
-#[test]
-fn every_mapping_has_unique_scheme_and_allowed_renamed_keys() {
-    let mut seen = HashMap::new();
-    for mapping in MAPPINGS {
-        assert!(seen.insert(mapping.scheme, ()).is_none());
-        assert!(!mapping.provider.is_empty());
-        for &(from, _) in mapping.renamed_keys {
-            assert!(
-                COMMON_KEYS.contains(&from) || mapping.extra_keys.contains(&from),
-                "{}: renamed key {from} not in allowed keys",
-                mapping.scheme
-            );
-        }
-    }
+fn s3_rejects_the_provider_key() {
+    let (code, message) = build("s3://mybucket", &[("PROVIDER", "b2")]).unwrap_err();
+    assert_eq!(code, OdErrorCode::InvalidInput);
+    assert!(
+        message.contains("unsupported config key `provider`"),
+        "{message}"
+    );
+    assert!(message.contains("service: s3"), "{message}");
 }

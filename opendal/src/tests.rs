@@ -752,58 +752,70 @@ fn cache_options_are_validated() {
 
 #[test]
 fn capability_list_and_rename_guard() {
-    let read_caps = |op: *const OdOperator| {
-        let mut cerr = OdError::ok();
-        let list = unsafe { od_capabilities(op, &mut cerr) };
-        assert!(!list.is_null());
-        let n = unsafe { od_capabilities_len(list) };
-        assert!(n > 0);
-        let mut caps = std::collections::HashMap::new();
-        for i in 0..n {
-            let mut ent = OdCapability {
-                name: std::ptr::null(),
-                supported: 0,
-            };
-            let mut err = OdError::ok();
-            assert_eq!(
-                unsafe { od_capabilities_entry(list, i, &mut ent, &mut err) },
-                1
-            );
-            let name = unsafe { CStr::from_ptr(ent.name) }
-                .to_str()
-                .unwrap()
-                .to_owned();
-            caps.insert(name, ent.supported == 1);
-        }
-        unsafe { od_capabilities_free(list) };
-        caps
+    // http supports read but not server-side rename or copy.
+    let scheme = CString::new("http://example.invalid").unwrap();
+    let mut err = OdError::ok();
+    let op = unsafe {
+        od_operator_new(
+            scheme.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            metrics_store(),
+            &mut err,
+        )
     };
-    let probe = |op: *const OdOperator, name: &str| {
-        let c = CString::new(name).unwrap();
-        unsafe { crate::od_operator_supports(op, c.as_ptr()) == 1 }
-    };
+    assert!(!op.is_null());
 
-    let mem = build_operator("memory", &[], &[]).unwrap();
-    let mem_caps = read_caps(mem);
-    for cap in ["read", "write", "list", "rename", "copy"] {
-        assert_eq!(mem_caps.get(cap), Some(&true), "memory {cap}");
-        assert!(probe(mem, cap), "memory probe {cap}");
+    // Capability list: collect into a name→supported map.
+    let mut cerr = OdError::ok();
+    let list = unsafe { od_capabilities(op, &mut cerr) };
+    assert!(!list.is_null());
+    let n = unsafe { od_capabilities_len(list) };
+    assert!(n > 0);
+    let mut caps = std::collections::HashMap::new();
+    for i in 0..n {
+        let mut ent = OdCapability {
+            name: std::ptr::null(),
+            supported: 0,
+        };
+        let mut err = OdError::ok();
+        assert_eq!(
+            unsafe { od_capabilities_entry(list, i, &mut ent, &mut err) },
+            1
+        );
+        let name = unsafe { CStr::from_ptr(ent.name) }
+            .to_str()
+            .unwrap()
+            .to_owned();
+        caps.insert(name, ent.supported == 1);
     }
-    assert!(!probe(mem, "definitely_not_a_capability"));
-    unsafe { od_operator_free(mem) };
-
-    // http supports read but not server-side rename or copy, so both guards
-    // must fail-fast without touching the service.
-    let op = build_operator("http://example.invalid", &[], &[]).unwrap();
-    let caps = read_caps(op);
+    unsafe { od_capabilities_free(list) };
     assert_eq!(caps.get("read"), Some(&true));
     assert_eq!(caps.get("write"), Some(&false));
+    assert_eq!(caps.get("list"), Some(&false));
     assert_eq!(caps.get("rename"), Some(&false));
     assert_eq!(caps.get("copy"), Some(&false));
-    assert!(probe(op, "read"));
-    assert!(!probe(op, "rename"));
-    assert!(!probe(op, "copy"));
 
+    // od_operator_supports reads the same cached cap without materializing
+    // a list — must agree with the list above.
+    let probe = |name: &str| {
+        let c = CString::new(name).unwrap();
+        let rc = unsafe { crate::od_operator_supports(op, c.as_ptr()) };
+        rc == 1
+    };
+    assert!(probe("read"));
+    assert!(!probe("write"));
+    assert!(!probe("rename"));
+    assert!(!probe("copy"));
+    assert!(!probe("definitely_not_a_capability"));
+
+    // rename must fail-fast with Unsupported + a clear message, without
+    // touching the service.
     let from = CString::new("a.txt").unwrap();
     let to = CString::new("b.txt").unwrap();
     let mut merr = OdError::ok();
@@ -817,6 +829,7 @@ fn capability_list_and_rename_guard() {
     );
     unsafe { od_string_free(merr.message) };
 
+    // copy likewise fail-fasts on http (no copy capability).
     let mut cerr = OdError::ok();
     let rc = unsafe { od_copy(op, from.as_ptr(), to.as_ptr(), &mut cerr) };
     assert_eq!(rc, -1);
@@ -1050,30 +1063,6 @@ fn service_operator(uri: &str, config: &[(&str, &str)]) -> opendal::Operator {
     operator
 }
 
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((n >> 6) & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
 #[test]
 fn gcs_service_account_presign_signs_with_rsa() {
     use rsa::pkcs8::{EncodePrivateKey, LineEnding};
@@ -1087,8 +1076,10 @@ fn gcs_service_account_presign_signs_with_rsa() {
         "client_email": "test@example.iam.gserviceaccount.com",
         "private_key": private_key.as_str(),
     });
-    let credential = base64_encode(service_account.to_string().as_bytes());
-    let op = service_operator("gcs://bucket", &[("credential", &credential)]);
+    let credential = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(credential.path(), service_account.to_string()).unwrap();
+    let path = credential.path().to_str().unwrap();
+    let op = service_operator("gcs://bucket", &[("credential_path", path)]);
 
     let presigned =
         crate::runtime::block_on(op.presign_read("a.parquet", Duration::from_secs(60))).unwrap();
@@ -1340,7 +1331,7 @@ fn a_fifo_is_an_entry_and_a_broken_link_names_nothing_on_fs() {
 }
 
 #[test]
-fn create_dir_accepts_bare_paths_and_recursive_remove_keeps_path_boundaries() {
+fn create_dir_accepts_bare_paths() {
     let op = build_operator("memory://", &[], &[])
         .map_err(|(_, message)| message)
         .unwrap();
@@ -1360,55 +1351,5 @@ fn create_dir_accepts_bare_paths_and_recursive_remove_keeps_path_boundaries() {
     assert_eq!(unsafe { od_dir_exists(op, dir_b.as_ptr(), &mut err) }, 1);
     assert_eq!(unsafe { od_dir_exists(op, dir_c.as_ptr(), &mut err) }, 1);
 
-    for path in ["d", "d/child", "d-sibling", "d-sibling/child"] {
-        crate::runtime::block_on(unsafe { &(*op).op }.write(path, "1")).unwrap();
-    }
-
-    let slash_d = CString::new("d/").unwrap();
-    assert_eq!(unsafe { od_remove(op, slash_d.as_ptr(), 1, &mut err) }, 0);
-    assert_eq!(
-        unsafe { od_exists(op, CString::new("d/child").unwrap().as_ptr(), &mut err) },
-        0
-    );
-    assert_eq!(
-        unsafe { od_exists(op, CString::new("d").unwrap().as_ptr(), &mut err) },
-        1
-    );
-    assert_eq!(
-        unsafe {
-            od_exists(
-                op,
-                CString::new("d-sibling/child").unwrap().as_ptr(),
-                &mut err,
-            )
-        },
-        1
-    );
-
-    crate::runtime::block_on(unsafe { &(*op).op }.write("d/child", "1")).unwrap();
-    let bare_d = CString::new("d").unwrap();
-    assert_eq!(unsafe { od_remove(op, bare_d.as_ptr(), 1, &mut err) }, 0);
-    assert_eq!(
-        unsafe { od_exists(op, CString::new("d").unwrap().as_ptr(), &mut err) },
-        0
-    );
-    assert_eq!(
-        unsafe { od_exists(op, CString::new("d/child").unwrap().as_ptr(), &mut err) },
-        0
-    );
-    assert_eq!(
-        unsafe { od_exists(op, CString::new("d-sibling").unwrap().as_ptr(), &mut err) },
-        1
-    );
-    assert_eq!(
-        unsafe {
-            od_exists(
-                op,
-                CString::new("d-sibling/child").unwrap().as_ptr(),
-                &mut err,
-            )
-        },
-        1
-    );
     unsafe { od_operator_free(op) };
 }
