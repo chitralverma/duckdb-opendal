@@ -45,7 +45,7 @@ impl HttpTransport for CaptureTransport {
         });
         Ok(Response::builder()
             .status(StatusCode::NOT_FOUND)
-            .body(HttpBody::new(futures::stream::empty(), Some(0)))
+            .body(HttpBody::empty())
             .unwrap())
     }
 }

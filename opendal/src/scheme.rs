@@ -497,13 +497,13 @@ fn validate_dns_label(
 
 #[cfg(feature = "services-neon")]
 fn neon_region(endpoint: &str) -> Result<String, &'static str> {
-    let parsed = opendal::raw::parse_http_endpoint_url(endpoint)
+    let parsed = opendal::raw::parse_http_endpoint(endpoint, None)
         .map_err(|_| "region is required for a custom endpoint")?;
-    if parsed.scheme() != "https" {
+    if parsed.scheme_str() != Some("https") {
         return Err("region is required for a custom endpoint");
     }
     parsed
-        .host_str()
+        .host()
         .and_then(|host| host.strip_suffix(".aws.neon.tech"))
         .and_then(|value| value.split_once(".storage."))
         .and_then(|(_, value)| value.split_once('.'))

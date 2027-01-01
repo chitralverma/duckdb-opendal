@@ -491,7 +491,7 @@ impl HttpTransport for SlowObject {
             return Ok(http::Response::builder()
                 .header(http::header::CONTENT_LENGTH, OBJECT.len())
                 .header(http::header::ETAG, "\"v1\"")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap());
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -604,10 +604,7 @@ pub(super) fn ok(body: Buffer) -> http::Response<HttpBody> {
     let length = body.len();
     http::Response::builder()
         .header(http::header::CONTENT_LENGTH, length)
-        .body(HttpBody::new(
-            futures::stream::iter([Ok(body)]),
-            Some(length as u64),
-        ))
+        .body(HttpBody::from_buffer(body))
         .unwrap()
 }
 

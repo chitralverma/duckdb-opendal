@@ -2,7 +2,6 @@
 
 use std::ffi::{c_char, CString};
 
-use futures::TryStreamExt;
 use human_units::iec::Prefix;
 use opendal::options::{CopyOptions, ListOptions, ReaderOptions, StatOptions, WriteOptions};
 use opendal::raw::{normalize_path, OpCopy, OpRead, OpWrite};
@@ -587,7 +586,7 @@ pub unsafe extern "C" fn od_table_cursor_next(
                 CursorSource::Entries(entries) => entries
                     .next()
                     .map(|(path, metadata)| OwnedRow::from_parts(path, metadata)),
-                CursorSource::List(lister) => match block_on(lister.try_next()) {
+                CursorSource::List(lister) => match block_on(lister.next()) {
                     Ok(entry) => entry.map(OwnedRow::new),
                     Err(error) => {
                         set_opendal_error(err, &error);

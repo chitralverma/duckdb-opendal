@@ -82,34 +82,32 @@ services-wasabi = ["opendal/services-s3"]
 [dependencies.opendal]
 default-features = false
 features = [
-  "auto-simulate",
   "http-transport-reqwest-rustls-no-provider",
   "layers-hedge",
   "layers-retry",
   "layers-timeout",
   "layers-concurrent-limit",
   "layers-cache",
-  "reqsign-rustcrypto",
+  "reqsign-default-crypto",
 ]
 git = "https://github.com/apache/opendal.git"
-rev = "556176a37f0be688f44692af382f53a6c1112099"
+rev = "6e11ae0b880a352db14a9cf3610bcf5cb8617f28"
 
 [dependencies]
 bytes = "1"
 foyer = "0.22.3" # match opendal-service-foyer's version
-futures = "0.3"
 human-units = { version = "=0.6.1", default-features = false, features = [
   "std",
   "iec-units",
 ] }
-opendal-executor-tokio = { git = "https://github.com/apache/opendal.git", rev = "556176a37f0be688f44692af382f53a6c1112099" }
-opendal-http-transport-reqwest = { git = "https://github.com/apache/opendal.git", rev = "556176a37f0be688f44692af382f53a6c1112099", default-features = false, features = [
+opendal-executor-tokio = { git = "https://github.com/apache/opendal.git", rev = "6e11ae0b880a352db14a9cf3610bcf5cb8617f28" }
+opendal-http-transport-reqwest = { git = "https://github.com/apache/opendal.git", rev = "6e11ae0b880a352db14a9cf3610bcf5cb8617f28", default-features = false, features = [
   "rustls-no-provider",
 ] }
 # The metrics layer, which the `opendal` crate has no feature for.
-opendal-layer-observe-metrics-common = { git = "https://github.com/apache/opendal.git", rev = "556176a37f0be688f44692af382f53a6c1112099" }
+opendal-layer-observe-metrics-common = { git = "https://github.com/apache/opendal.git", rev = "6e11ae0b880a352db14a9cf3610bcf5cb8617f28" }
 # The cache backend, used directly so it does not register a `foyer` scheme.
-opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "556176a37f0be688f44692af382f53a6c1112099" }
+opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "6e11ae0b880a352db14a9cf3610bcf5cb8617f28" }
 percent-encoding = "2"
 rustls = { version = "0.23.48", default-features = false, features = [
   "aws_lc_rs",
@@ -126,5 +124,6 @@ cbindgen = "0.29"
 toml = "1.2"
 
 [dev-dependencies]
+futures = "0.3"
 rsa = "0.10"
 tempfile = "3"

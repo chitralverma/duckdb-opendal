@@ -87,17 +87,21 @@ body:
   `GetBlockList`) show `<operation> failed (<status>)`. Listing errors after
   page 1 show `ListBlobs failed with a continuation marker`. Both omit the
   request `uri`.
-- **`gcs://`.** Listing errors after page 1, and each page of a listing with
-  `start_after`, show `ListObjects failed with a continuation cursor` and omit
-  the request `uri`.
+- **`gcs://`.** Resumable upload chunk errors show
+  `GCS resumable upload request failed` and keep only the error kind and
+  operation context (no HTTP status, response headers, or request `uri`).
+  Listing errors after page 1, and each page of a listing with `start_after`,
+  show `ListObjects failed with a continuation cursor` and omit the request
+  `uri`.
 
-The error kind, HTTP status, response headers, and operation name remain in the
-error. On `azblob://`, the `x-ms-error-code` response header still names the
-service error code. A small write shows the full service error only when the
-same failure also affects a single request, such as credentials, permissions,
-or a missing bucket. For an S3-family error specific to multipart uploads, the
-service error code is not available in the DuckDB error. Use the HTTP status
-and response request-ID headers with the service logs.
+Except for `gcs://` resumable upload chunk errors, the error kind, HTTP status,
+response headers, and operation name remain in the error. On `azblob://`, the
+`x-ms-error-code` response header still names the service error code. A small
+write shows the full service error only when the same failure also affects a
+single request, such as credentials, permissions, or a missing bucket. For an
+S3-family error specific to multipart uploads, the service error code is not
+available in the DuckDB error. Use the HTTP status and response request-ID
+headers with the service logs.
 
 ## Guide template
 
