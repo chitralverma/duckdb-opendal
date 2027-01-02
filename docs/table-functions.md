@@ -113,8 +113,10 @@ its path relative to the fixed part of the source.
 Options: `if_not_exists`, `if_match`, `if_none_match`, `if_version_match`,
 `if_version_not_match` (conditions on the destination), `concurrent`,
 `chunk_size`, and (single file only) `source_version` and
-`source_content_length_hint`. A condition the service does not support fails
-before anything is copied; `opendal_info` lists what each service advertises.
+`source_content_length_hint`. A condition that `opendal_info` does not
+advertise fails before anything is copied. Some S3-compatible stores ignore
+destination conditions they advertise; see
+[s3-like](services/s3-like.md#notes).
 
 Good to know:
 

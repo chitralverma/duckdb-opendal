@@ -1,4 +1,4 @@
-# S3 and S3-compatible services
+# `s3://` — Amazon S3 and S3-compatible services
 
 `s3://` connects to Amazon S3 and any store that speaks the S3 API. Built-in
 `provider` defaults cover 15+ S3-compatible services (plus `'custom'` for any
@@ -24,40 +24,7 @@ s3://bucket/path/to/object
 The authority is the **bucket** (for example
 `s3://warehouse/events/2026.parquet`).
 
-## Common secret options
-
-These keys work in `config` on `s3://`, both with and without `provider`:
-
-- `access_key_id` and `secret_access_key` supply static credentials. When
-  `provider` is set, they must be set together. Without both, the service falls
-  back to `AWS_*` environment variables and the shared AWS credentials file.
-  Generic `s3://` without `provider` also checks AWS IAM credential providers.
-- `disable_config_load` (`'true'` or `'false'`) turns off `AWS_*` environment
-  variables and shared credential files. When `provider` is set, supply both
-  `access_key_id` and `secret_access_key` when `'true'` unless `skip_signature`
-  is set.
-- `endpoint` sets an explicit HTTP(S) base URL without the bucket.
-- `root` sets a prefix inside the bucket. The default is `/`.
-- `enable_virtual_host_style` (`'true'` or `'false'`) chooses virtual-hosted or
-  path-style URLs. Virtual-hosted addressing requires a DNS endpoint and a
-  lowercase DNS-label bucket name. When pointing a virtual-hosted provider at
-  an IP address or local server, set `enable_virtual_host_style` to `'false'`.
-
-## Notes
-
-- **Counterpart:** [`httpfs`](../coexistence.md#claimed-schemes). `s3://` is a
-  [shared scheme](../coexistence.md#terms). `httpfs` also serves `s3a://`,
-  `s3n://`, and URLs with query parameters such as `versionId` or a pre-signed
-  signature. `s3://` in this extension rejects query strings.
-- **Multipart uploads.** Large writes use multipart uploads. Tune concurrency
-  and part size with `io_config` (see
-  [configuration](../configuration.md#io_config)). Multipart uploads and paged
-  or `start_after` listings use
-  [redacted multi-request errors](README.md#multi-request-errors).
-- **Signature errors.** If a service rejects requests with a signature error,
-  check `region` and `enable_virtual_host_style`.
-
-## Amazon S3 (`s3://`)
+## Secret
 
 ```sql
 CREATE SECRET warehouse (
@@ -94,7 +61,26 @@ CREATE SECRET generic_s3 (
 );
 ```
 
-## S3 providers (`s3://` with `provider`)
+### Common secret options
+
+These keys work in `config` on `s3://`, both with and without `provider`:
+
+- `access_key_id` and `secret_access_key` supply static credentials. When
+  `provider` is set, they must be set together. Without both, the service falls
+  back to `AWS_*` environment variables and the shared AWS credentials file.
+  Generic `s3://` without `provider` also checks AWS IAM credential providers.
+- `disable_config_load` (`'true'` or `'false'`) turns off `AWS_*` environment
+  variables and shared credential files. When `provider` is set, supply both
+  `access_key_id` and `secret_access_key` when `'true'` unless `skip_signature`
+  is set.
+- `endpoint` sets an explicit HTTP(S) base URL without the bucket.
+- `root` sets a prefix inside the bucket. The default is `/`.
+- `enable_virtual_host_style` (`'true'` or `'false'`) chooses virtual-hosted or
+  path-style URLs. Virtual-hosted addressing requires a DNS endpoint and a
+  lowercase DNS-label bucket name. When pointing a virtual-hosted provider at
+  an IP address or local server, set `enable_virtual_host_style` to `'false'`.
+
+### S3 providers (`s3://` with `provider`)
 
 Set `provider` in a `TYPE s3` secret to apply a provider's default endpoint,
 signing region, addressing style, and credential policy. Providers do not run
@@ -168,3 +154,22 @@ Provider notes:
   the signing region.
 - **`wasabi`:** Builds endpoints for Wasabi's documented regions. Set
   `endpoint` for any other region or alias.
+
+## Notes
+
+- **Counterpart:** [`httpfs`](../coexistence.md#claimed-schemes). `s3://` is a
+  [shared scheme](../coexistence.md#terms). `httpfs` also serves `s3a://`,
+  `s3n://`, and URLs with query parameters such as `versionId` or a pre-signed
+  signature. `s3://` in this extension rejects query strings.
+- **Multipart uploads:** Large writes use multipart uploads. Tune concurrency
+  and part size with `io_config` (see
+  [configuration](../configuration.md#io_config)). Multipart uploads and paged
+  or `start_after` listings use
+  [redacted multi-request errors](README.md#multi-request-errors).
+- **Signature errors:** If a service rejects requests with a signature error,
+  check `region` and `enable_virtual_host_style`.
+- **Destination conditions on copy:** Some S3-compatible stores (including
+  some MinIO, `pgsty/silo`, and Ceph RGW releases) ignore `If-None-Match` or
+  `If-Match` on `CopyObject` and overwrite an existing object instead of
+  failing. Do not rely on `if_not_exists := true` or `if_match` in
+  `opendal_copy` unless you verify that your store enforces them.

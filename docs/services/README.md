@@ -94,8 +94,9 @@ service logs.
 
 ## Guide template
 
-Every service with its own URL scheme and secret type has its own guide in
-`docs/services/<svc>.md`. Services that are supported only as an `s3://`
+Every service with its own URL scheme and secret type has a guide in
+`docs/services/<svc>.md` (closely related services can share one guide, such as
+[azure.md](azure.md)). Services that are supported only as an `s3://`
 `provider` preset stay in [s3-like.md](s3-like.md).
 
 Every service guide has the same shape, so they stay comparable and easy to keep
@@ -112,9 +113,9 @@ current:
 ## Notes                              gotchas, limits, scheme conflicts
 ```
 
-Add extra sections where a guide earns them (`s3-like` has a section for S3
-providers, and `http` has one for partitioned datasets), but keep the order and
-the names above.
+Add extra sections where a guide earns them (`http` has one for partitioned
+datasets, and `s3-like` and `sftp` group extra options under **Secret**), but
+keep the order and the names above.
 
 When a service with its own guide also exposes an S3-compatible API (for
 example, [`gcs://`](gcs.md#s3-compatible-api)), add an **S3-compatible API**

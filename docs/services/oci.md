@@ -54,10 +54,10 @@ For all `config` keys, see the OpenDAL
   [configuration](../configuration.md#io_config)). Multipart uploads and paged
   or `start_after` listings use
   [redacted multi-request errors](README.md#multi-request-errors).
-- **Using `s3://` directly:** For OCI's virtual-hosted endpoint
-  (`https://vhcompat.objectstorage.<region>.oci.customer-oci.com`) or S3 options
-  that `TYPE oci` omits, connect through [`s3://`](s3-like.md) with
-  `'provider': 'custom'`, `'endpoint'`, `'region'`, and
+- **Using `s3://` directly:** To use S3 options that `TYPE oci` omits, connect
+  through [`s3://`](s3-like.md) with `'provider': 'custom'`, an explicit
+  `endpoint`, and `region`. For OCI's virtual-hosted endpoint
+  (`https://vhcompat.objectstorage.<region>.oci.customer-oci.com`), also set
   `'enable_virtual_host_style': 'true'`.
 - **Testing:** This project tests `oci://` against `pgsty/silo`, a maintained
   MinIO fork (`test/services/s3-like/`), not against live OCI.

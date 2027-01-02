@@ -51,9 +51,8 @@ CREATE SECRET gcs_emulator (
 ## S3-compatible API
 
 GCS also exposes an S3-compatible XML API at `https://storage.googleapis.com`
-for HMAC keys. To access a GCS bucket through that API instead of the native
-JSON API (`gcs://`), create a `TYPE s3` secret with `'provider': 'custom'` and
-your GCS HMAC keys:
+for HMAC keys. To access a GCS bucket with HMAC keys instead of `gcs://`,
+create a `TYPE s3` secret with `'provider': 'custom'`:
 
 ```sql
 CREATE SECRET warehouse_s3 (
@@ -73,14 +72,18 @@ SELECT * FROM read_parquet('s3://warehouse/events/2026.parquet');
 
 See [S3 and S3-compatible services](s3-like.md) for shared `s3://` options,
 addressing, and multipart settings. Prefer `gcs://` when you authenticate with
-a service account or application default credentials.
+a service account or application default credentials. Do not rely on
+`opendal_copy(..., if_not_exists := true)` over GCS's S3-compatible API:
+`s3://` sends `If-None-Match: *`, which GCS documents for retrieval requests
+and not for multipart uploads (`gcs://` rejects `if_not_exists` upfront).
 
 ## Notes
 
 - **Counterpart:** [`httpfs`](../coexistence.md#claimed-schemes). `gcs://` is a
   [shared scheme](../coexistence.md#terms). `httpfs` also serves `gs://`. It
   uses the S3-compatible XML API with HMAC keys or a bearer token. `gcs://`
-  uses the JSON API with the credentials in [Secret](#secret).
+  uses the JSON API (and the XML API for multipart uploads) with the
+  credentials in [Secret](#secret).
 - There is no server-side rename. Overwriting an existing object copies and
   deletes, and `opendal_copy(..., if_not_exists := true)` is rejected because
   the service does not support that precondition.
