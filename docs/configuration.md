@@ -218,11 +218,11 @@ attempt](#timeout_config). An attempt that waits past its limit fails. A
 stat can wait behind large reads until all its attempts fail. To prevent this,
 raise `operation_timeout` or `concurrent_limit`.
 
-A file can have at most 10,000 parts on `s3`, `r2`, `oci`, `supabase` and `gcs`,
-and 50,000 blocks on `azblob`. S3-compatible providers can impose their own part
-limits. Without `write.chunk_size`, each part holds one DuckDB write of about 8
-to 10 MB, so a file on `s3` can reach about 80 GiB. For a larger file, raise
-`write.chunk_size`, and raise
+A file can have at most 10,000 parts on `s3`, `r2` and `gcs`, and 50,000 blocks
+on `azblob`. Other S3-compatible providers, `oci` and `supabase` can impose
+their own part limits. Without `write.chunk_size`, each part holds one DuckDB
+write of about 8 to 10 MB, so a file on `s3` can reach about 80 GiB. For a
+larger file, raise `write.chunk_size`, and raise
 [`io_timeout`](#timeout_config) so that each part still uploads in time.
 
 ### `retry_config`
