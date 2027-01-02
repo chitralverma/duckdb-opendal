@@ -7,15 +7,18 @@ your build ships depends on how it was compiled:
 FROM opendal_schemes();
 ```
 
-| Service                           | Scheme                                                                                                  | Guide                 |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------- |
-| Local filesystem                  | `fs://`, `file://`                                                                                      | [fs](fs.md)           |
-| In-process memory                 | `memory://`                                                                                             | [memory](memory.md)   |
-| S3 and 20+ S3-compatible services | `s3://` (with [`provider`](s3-like.md#s3-providers-s3-with-provider)), `r2://`, `oci://`, `supabase://` | [s3-like](s3-like.md) |
-| Google Cloud Storage              | `gcs://`                                                                                                | [gcs](gcs.md)         |
-| Azure Blob, Data Lake Gen2, Files | `azblob://`, `azdls://`, `azfile://`                                                                    | [azure](azure.md)     |
-| HTTP servers (read-only)          | `http://`, `https://`                                                                                   | [http](http.md)       |
-| SFTP servers                      | `sftp://`                                                                                               | [sftp](sftp.md)       |
+| Service                            | Scheme                                                                | Guide                   |
+| ---------------------------------- | --------------------------------------------------------------------- | ----------------------- |
+| Local filesystem                   | `fs://`, `file://`                                                    | [fs](fs.md)             |
+| In-process memory                  | `memory://`                                                           | [memory](memory.md)     |
+| S3 and 15+ S3-compatible providers | `s3://` (with [`provider`](s3-like.md#s3-providers-s3-with-provider)) | [s3-like](s3-like.md)   |
+| Cloudflare R2                      | `r2://`                                                               | [r2](r2.md)             |
+| Oracle Cloud Infrastructure        | `oci://`                                                              | [oci](oci.md)           |
+| Supabase Storage                   | `supabase://`                                                         | [supabase](supabase.md) |
+| Google Cloud Storage               | `gcs://`                                                              | [gcs](gcs.md)           |
+| Azure Blob, Data Lake Gen2, Files  | `azblob://`, `azdls://`, `azfile://`                                  | [azure](azure.md)       |
+| HTTP servers (read-only)           | `http://`, `https://`                                                 | [http](http.md)         |
+| SFTP servers                       | `sftp://`                                                             | [sftp](sftp.md)         |
 
 ## How every service works
 
@@ -42,18 +45,20 @@ CREATE SECRET <name> (
 );
 ```
 
-| Scheme                                               | Authority    | Usually required in `config`                                        |
-| ---------------------------------------------------- | ------------ | ------------------------------------------------------------------- |
-| `fs://`                                              | *(empty)*    | `root`                                                              |
-| `memory://`                                          | *(empty)*    | —                                                                   |
-| `s3://`                                    | bucket       | credentials, `region` (or `provider`; see [s3-like](s3-like.md#s3-providers-s3-with-provider)) |
-| `r2://`, `oci://`, `supabase://`           | bucket       | `account_id`, `namespace` or `project_ref` (or `endpoint`), credentials                        |
-| `gcs://`                                             | bucket       | credentials                                                         |
-| `azblob://`                                          | container    | `endpoint`, credentials                                             |
-| `azdls://`                                           | account host | `filesystem`, credential                                            |
-| `azfile://`                                          | account host | `share_name`, credential                                            |
-| `http://`, `https://`                                | host         | — (credentials only if required)                                    |
-| `sftp://`                                            | host         | `user`, `password` or `key`                                         |
+| Scheme                | Authority    | Usually required in `config`                                                                   |
+| --------------------- | ------------ | ---------------------------------------------------------------------------------------------- |
+| `fs://`               | *(empty)*    | `root`                                                                                         |
+| `memory://`           | *(empty)*    | —                                                                                              |
+| `s3://`               | bucket       | credentials, `region` (or `provider`; see [s3-like](s3-like.md#s3-providers-s3-with-provider)) |
+| `r2://`               | bucket       | `account_id` (or `endpoint`), credentials                                                      |
+| `oci://`              | bucket       | `namespace` (or `endpoint`), `region`, credentials                                             |
+| `supabase://`         | bucket       | `project_ref` (or `endpoint`), `region`, credentials                                           |
+| `gcs://`              | bucket       | credentials                                                                                    |
+| `azblob://`           | container    | `endpoint`, credentials                                                                        |
+| `azdls://`            | account host | `filesystem`, credential                                                                       |
+| `azfile://`           | account host | `share_name`, credential                                                                       |
+| `http://`, `https://` | host         | — (credentials only if required)                                                               |
+| `sftp://`             | host         | `user`, `password` or `key`                                                                    |
 
 Things that hold for all of them:
 
@@ -78,16 +83,20 @@ Things that hold for all of them:
 To avoid leaking upload IDs or listing cursors, multi-request errors on these
 services replace the service error body with a generic message:
 
-| Service                   | Redacted operations                                                   | What remains in the error                                                                          |
-| ------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Service                                   | Redacted operations                                                   | What remains in the error                                                                          |
+| ----------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `s3://`, `r2://`, `oci://`, `supabase://` | Multipart uploads and chunked copies; paged or `start_after` listings | HTTP status, headers, and known codes (`NoSuchUpload`, `BadDigest`, `XAmzContentChecksumMismatch`) |
-| `azblob://`               | Block uploads; paged listings                                         | HTTP status and headers (including `x-ms-error-code`)                                              |
-| `gcs://`                  | Conditional write chunks; paged or `start_after` listings             | HTTP status and headers on listings (omitted on upload chunks)                                     |
+| `azblob://`                               | Block uploads; paged listings                                         | HTTP status and headers (including `x-ms-error-code`)                                              |
+| `gcs://`                                  | Conditional write chunks; paged or `start_after` listings             | HTTP status and headers on listings (omitted on upload chunks)                                     |
 
 When the error does not name the cause, look up the request ID header in the
 service logs.
 
 ## Guide template
+
+Every service with its own URL scheme and secret type has its own guide in
+`docs/services/<svc>.md`. Services that are supported only as an `s3://`
+`provider` preset stay in [s3-like.md](s3-like.md).
 
 Every service guide has the same shape, so they stay comparable and easy to keep
 current:
@@ -98,12 +107,20 @@ current:
 ## Secret                             a working CREATE SECRET + link to the
                                       OpenDAL configuration reference
 ## Emulator                           optional: local/emulated setup
+## S3-compatible API                  optional: TYPE s3 setup when the service
+                                      also exposes an S3-compatible API
 ## Notes                              gotchas, limits, scheme conflicts
 ```
 
-Add extra sections where a guide earns them (`s3-like` has sections for S3
-providers and standalone S3-backed schemes), but keep the order and the names
-above.
+Add extra sections where a guide earns them (`s3-like` has a section for S3
+providers, and `http` has one for partitioned datasets), but keep the order and
+the names above.
+
+When a service with its own guide also exposes an S3-compatible API (for
+example, [`gcs://`](gcs.md#s3-compatible-api)), add an **S3-compatible API**
+section with a working `TYPE s3` secret example (using its `provider` preset or
+`'custom'`), explain how it differs from the native scheme, and link to
+[s3-like.md](s3-like.md) for shared `s3://` options.
 
 If the service has a [counterpart](../coexistence.md#terms) in DuckDB core or a
 core extension, the first bullet in **Notes** is `**Counterpart:**`, linked to
