@@ -165,7 +165,7 @@ Each release pins a DuckDB version and an Apache OpenDAL release or revision:
 
 | Extension          | DuckDB | OpenDAL   |
 | ------------------ | ------ | --------- |
-| 0.3.1 (unreleased) | v2.0.x | `bb5000b` |
+| 0.3.1 (unreleased) | v2.0.x | `ef097f8` |
 | 0.3.0              | v2.0.x | `1491b7e` |
 | 0.2.0              | v2.0.x | `fce9cde` |
 | 0.1.0              | v1.5.x | `3180510` |

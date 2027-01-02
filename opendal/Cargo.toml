@@ -19,97 +19,57 @@ panic = "unwind"
 strip = true
 
 [features]
-# Compiled-in OpenDAL services; each maps to opendal/services-<name>. Build a
-# subset with `--no-default-features --features services-<name>`. OpenDAL always
-# builds `memory`, so it has no feature.
+# Compiled-in services. Build a subset with
+# `--no-default-features --features services-<name>`. OpenDAL always builds
+# `memory`, so it has no feature.
 default = [
-  "services-akamai",
   "services-azblob",
   "services-azdls",
   "services-azfile",
-  "services-exoscale",
   "services-fs",
-  "services-garage",
   "services-gcs",
-  "services-hetzner",
   "services-http",
-  "services-ibm-cos",
-  "services-idrive-e2",
-  "services-ionos",
-  "services-minio",
-  "services-neon",
-  "services-oci",
-  "services-ovhcloud",
-  "services-qingstor",
-  "services-r2",
-  "services-rustfs",
   "services-s3",
-  "services-scaleway",
-  "services-seaweedfs",
   "services-sftp",
-  "services-spaces",
-  "services-tigris",
-  "services-wasabi",
 ]
-services-akamai = ["opendal/services-akamai"]
 services-azblob = ["opendal/services-azblob"]
 services-azdls = ["opendal/services-azdls"]
 services-azfile = ["opendal/services-azfile"]
-services-exoscale = ["opendal/services-exoscale"]
 services-fs = ["opendal/services-fs"]
-services-garage = ["opendal/services-garage"]
 services-gcs = ["opendal/services-gcs"]
-services-hetzner = ["opendal/services-hetzner"]
 services-http = ["opendal/services-http"]
-services-ibm-cos = ["opendal/services-ibm-cos"]
-services-idrive-e2 = ["opendal/services-idrive-e2"]
-services-ionos = ["opendal/services-ionos"]
-services-minio = ["opendal/services-minio"]
-services-neon = ["opendal/services-neon"]
-services-oci = ["opendal/services-oci"]
-services-ovhcloud = ["opendal/services-ovhcloud"]
-services-qingstor = ["opendal/services-qingstor"]
-services-r2 = ["opendal/services-r2"]
-services-rustfs = ["opendal/services-rustfs"]
 services-s3 = ["opendal/services-s3"]
-services-scaleway = ["opendal/services-scaleway"]
-services-seaweedfs = ["opendal/services-seaweedfs"]
 services-sftp = ["opendal/services-sftp"]
-services-spaces = ["opendal/services-spaces"]
-services-tigris = ["opendal/services-tigris"]
-services-wasabi = ["opendal/services-wasabi"]
 
 [dependencies.opendal]
 default-features = false
 features = [
-  "auto-simulate",
   "http-transport-reqwest-rustls-no-provider",
   "layers-hedge",
   "layers-retry",
   "layers-timeout",
   "layers-concurrent-limit",
   "layers-cache",
-  "reqsign-rustcrypto",
+  "reqsign-default-crypto",
 ]
 git = "https://github.com/apache/opendal.git"
-rev = "bb5000bf39070e8c1db6186290320ebeb663dcca"
+rev = "ef097f8c83e62816b28905c74c1370348a651b03"
 
 [dependencies]
 bytes = "1"
 foyer = "0.22.3" # match opendal-service-foyer's version
-futures = "0.3"
 human-units = { version = "=0.6.1", default-features = false, features = [
   "std",
   "iec-units",
 ] }
-opendal-executor-tokio = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca" }
-opendal-http-transport-reqwest = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca", default-features = false, features = [
+opendal-executor-tokio = { git = "https://github.com/apache/opendal.git", rev = "ef097f8c83e62816b28905c74c1370348a651b03" }
+opendal-http-transport-reqwest = { git = "https://github.com/apache/opendal.git", rev = "ef097f8c83e62816b28905c74c1370348a651b03", default-features = false, features = [
   "rustls-no-provider",
 ] }
 # The metrics layer, which the `opendal` crate has no feature for.
-opendal-layer-observe-metrics-common = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca" }
+opendal-layer-observe-metrics-common = { git = "https://github.com/apache/opendal.git", rev = "ef097f8c83e62816b28905c74c1370348a651b03" }
 # The cache backend, used directly so it does not register a `foyer` scheme.
-opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "bb5000bf39070e8c1db6186290320ebeb663dcca" }
+opendal-service-foyer = { git = "https://github.com/apache/opendal.git", rev = "ef097f8c83e62816b28905c74c1370348a651b03" }
 percent-encoding = "2"
 rustls = { version = "0.23.48", default-features = false, features = [
   "aws_lc_rs",
@@ -126,5 +86,6 @@ cbindgen = "0.29"
 toml = "1.2"
 
 [dev-dependencies]
+futures = "0.3"
 rsa = "0.10"
 tempfile = "3"

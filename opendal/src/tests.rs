@@ -752,9 +752,8 @@ fn cache_options_are_validated() {
 
 #[test]
 fn capability_list_and_rename_guard() {
-    // memory supports read/write/list but NOT server-side rename, so the
-    // capability list must reflect that and the rename guard must fail-fast.
-    let scheme = CString::new("memory").unwrap();
+    // http supports read but not server-side rename or copy.
+    let scheme = CString::new("http://example.invalid").unwrap();
     let mut err = OdError::ok();
     let op = unsafe {
         od_operator_new(
@@ -797,8 +796,8 @@ fn capability_list_and_rename_guard() {
     }
     unsafe { od_capabilities_free(list) };
     assert_eq!(caps.get("read"), Some(&true));
-    assert_eq!(caps.get("write"), Some(&true));
-    assert_eq!(caps.get("list"), Some(&true));
+    assert_eq!(caps.get("write"), Some(&false));
+    assert_eq!(caps.get("list"), Some(&false));
     assert_eq!(caps.get("rename"), Some(&false));
     assert_eq!(caps.get("copy"), Some(&false));
 
@@ -810,7 +809,7 @@ fn capability_list_and_rename_guard() {
         rc == 1
     };
     assert!(probe("read"));
-    assert!(probe("write"));
+    assert!(!probe("write"));
     assert!(!probe("rename"));
     assert!(!probe("copy"));
     assert!(!probe("definitely_not_a_capability"));
@@ -825,12 +824,12 @@ fn capability_list_and_rename_guard() {
     assert_eq!(merr.code as i32, OdErrorCode::Unsupported as i32);
     let msg = unsafe { CStr::from_ptr(merr.message) }.to_str().unwrap();
     assert!(
-        msg.contains("memory") && msg.contains("rename"),
+        msg.contains("http") && msg.contains("rename"),
         "unexpected msg: {msg}"
     );
     unsafe { od_string_free(merr.message) };
 
-    // copy likewise fail-fasts on memory (no copy capability).
+    // copy likewise fail-fasts on http (no copy capability).
     let mut cerr = OdError::ok();
     let rc = unsafe { od_copy(op, from.as_ptr(), to.as_ptr(), &mut cerr) };
     assert_eq!(rc, -1);
@@ -993,6 +992,8 @@ fn service_config_rejects_registry_keys() {
         "Layers",
         "layer.retry.max_times",
         "context.http.proxy",
+        "fallbacks",
+        "fallbacks.recursive_list",
     ] {
         let (code, message) = build_operator("memory://", &[(key, "retry")], &[]).unwrap_err();
         assert!(code == OdErrorCode::InvalidInput, "{key}: {message}");
@@ -1009,29 +1010,9 @@ fn scheme_membership_reads_registry() {
         (unsafe { od_scheme_supported(c.as_ptr()) }) == 1
     };
     // Baseline compiled-in services.
-    assert!(sup("memory"));
-    assert!(sup("fs"));
-    assert!(sup("s3"));
-    assert!(sup("minio"));
-    assert!(sup("r2"));
     for scheme in [
-        "akamai",
-        "exoscale",
-        "garage",
-        "hetzner",
-        "ibm-cos",
-        "idrive-e2",
-        "ionos",
-        "neon",
-        "oci",
-        "ovhcloud",
-        "qingstor",
-        "rustfs",
-        "scaleway",
-        "seaweedfs",
-        "spaces",
-        "tigris",
-        "wasabi",
+        "azblob", "azdls", "azfile", "file", "fs", "gcs", "http", "https", "memory", "oci", "r2",
+        "s3", "sftp", "supabase",
     ] {
         assert!(sup(scheme), "expected scheme '{scheme}'");
     }
@@ -1075,9 +1056,10 @@ fn gcs_service_account_presign_signs_with_rsa() {
         "client_email": "test@example.iam.gserviceaccount.com",
         "private_key": private_key.as_str(),
     });
-    let credential =
-        opendal::reqsign_core::hash::base64_encode(service_account.to_string().as_bytes());
-    let op = service_operator("gcs://bucket", &[("credential", &credential)]);
+    let credential = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(credential.path(), service_account.to_string()).unwrap();
+    let path = credential.path().to_str().unwrap();
+    let op = service_operator("gcs://bucket", &[("credential_path", path)]);
 
     let presigned =
         crate::runtime::block_on(op.presign_read("a.parquet", Duration::from_secs(60))).unwrap();
@@ -1131,6 +1113,17 @@ fn azdls_and_azfile_sign_with_shared_key() {
     }
 }
 
+pub(crate) struct PendingStream;
+
+impl opendal::HttpBodyStream for PendingStream {
+    fn poll_next(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<opendal::Result<opendal::Buffer>>> {
+        std::task::Poll::Pending
+    }
+}
+
 /// Answers each request at once. The body of the first answer never arrives.
 #[derive(Clone, Default)]
 struct StalledFirstBody(Arc<AtomicUsize>);
@@ -1143,10 +1136,9 @@ impl opendal::HttpTransport for StalledFirstBody {
         const BODY: &[u8] = b"data";
         let size = Some(BODY.len() as u64);
         let body = if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
-            opendal::HttpBody::new(futures::stream::pending(), size)
+            opendal::HttpBody::new(PendingStream, size)
         } else {
-            let chunk = opendal::Buffer::from(bytes::Bytes::from_static(BODY));
-            opendal::HttpBody::new(futures::stream::iter([Ok(chunk)]), size)
+            opendal::HttpBody::from_buffer(opendal::Buffer::from(bytes::Bytes::from_static(BODY)))
         };
         let range = format!("bytes 0-{}/{}", BODY.len() - 1, BODY.len());
         Ok(http::Response::builder()
@@ -1196,10 +1188,8 @@ fn names(
     path: &str,
     start_after: Option<&str>,
 ) -> Result<Vec<String>, String> {
-    let options = opendal::options::ListOptions {
-        start_after: start_after.map(str::to_owned),
-        ..Default::default()
-    };
+    let mut options = opendal::options::ListOptions::default();
+    options.start_after = start_after.map(str::to_owned);
     let stat = opendal::options::StatOptions::default();
     match crate::table::named(unsafe { &*op }, path, stat, &options) {
         Ok(crate::table::Named::Files(files)) => {
@@ -1248,10 +1238,8 @@ fn a_path_names_the_file_else_the_directory() {
     assert_eq!(names(op, "x/", None), Ok(vec!["x/".to_owned()]));
     assert_eq!(names(op, "d", None), Ok(vec!["d/".to_owned()]));
     assert_eq!(names(op, "m/", None), Ok(vec!["m/".to_owned()]));
-    let versions = opendal::options::ListOptions {
-        versions: true,
-        ..Default::default()
-    };
+    let mut versions = opendal::options::ListOptions::default();
+    versions.versions = true;
     let stat = opendal::options::StatOptions::default();
     let root = crate::table::named(unsafe { &*op }, "", stat, &versions);
     assert!(matches!(root, Ok(crate::table::Named::Directory(_))));
@@ -1319,5 +1307,29 @@ fn a_fifo_is_an_entry_and_a_broken_link_names_nothing_on_fs() {
 
     let fifo = copy_error(op, "d/p", "");
     assert!(fifo.contains("d/p is not a file"), "{fifo}");
+    unsafe { od_operator_free(op) };
+}
+
+#[test]
+fn create_dir_accepts_bare_paths() {
+    let op = build_operator("memory://", &[], &[])
+        .map_err(|(_, message)| message)
+        .unwrap();
+    let mut err = OdError::ok();
+
+    for path in ["", "/", "a/b", "a/c/"] {
+        let raw = CString::new(path).unwrap();
+        assert_eq!(
+            unsafe { od_create_dir(op, raw.as_ptr(), &mut err) },
+            0,
+            "{path}: {:?}",
+            last_error(&err)
+        );
+    }
+    let dir_b = CString::new("a/b").unwrap();
+    let dir_c = CString::new("a/c").unwrap();
+    assert_eq!(unsafe { od_dir_exists(op, dir_b.as_ptr(), &mut err) }, 1);
+    assert_eq!(unsafe { od_dir_exists(op, dir_c.as_ptr(), &mut err) }, 1);
+
     unsafe { od_operator_free(op) };
 }

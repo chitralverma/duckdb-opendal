@@ -1,4 +1,4 @@
-# pgsty/silo for the S3-compatible services test tier (minio:// and 14 hosted services).
+# pgsty/silo for the s3-like test tier (s3 providers, oci://, and supabase://).
 # MinIO publishes no community images. pgsty/silo is the maintained MinIO fork that OpenDAL CI uses.
 # The image also ships `mc`, so `init` uses the same image.
 

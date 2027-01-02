@@ -155,6 +155,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "asyncband"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68f8c3aee04858b8465f8ff6877f5fc2cbc9a56125b13963eb69e3e3ff93200c"
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -173,6 +179,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
 dependencies = [
  "aws-lc-sys",
+ "untrusted 0.7.1",
  "zeroize",
 ]
 
@@ -1545,14 +1552,12 @@ checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core",
  "jiff-static",
- "jiff-tzdb-platform",
  "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "wasm-bindgen",
- "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1574,21 +1579,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "jiff-tzdb"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
-
-[[package]]
-name = "jiff-tzdb-platform"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
-dependencies = [
- "jiff-tzdb",
 ]
 
 [[package]]
@@ -1732,16 +1722,6 @@ checksum = "6bd8c0d6c6ed0cd30b3652886bb8711dc4bb01d637a68105a3d5158039b418e6"
 dependencies = [
  "cc",
  "libc",
-]
-
-[[package]]
-name = "md-5"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
-dependencies = [
- "cfg-if",
- "digest 0.11.3",
 ]
 
 [[package]]
@@ -1909,7 +1889,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "opendal"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "opendal-core",
  "opendal-http-transport-reqwest",
@@ -1918,6 +1898,7 @@ dependencies = [
  "opendal-layer-hedge",
  "opendal-layer-retry",
  "opendal-layer-timeout",
+ "opendal-reqsign",
  "opendal-service-azblob",
  "opendal-service-azdls",
  "opendal-service-azfile",
@@ -1931,34 +1912,22 @@ dependencies = [
 [[package]]
 name = "opendal-core"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "anyhow",
- "asyncband 0.8.1",
- "base64",
+ "asyncband 0.9.0",
  "bytes",
- "futures",
  "http",
  "jiff",
- "log",
- "md-5",
  "percent-encoding",
- "quick-xml 0.43.0",
- "reqsign",
- "reqsign-core",
- "reqsign-crypto-rustcrypto",
  "serde",
  "serde_json",
- "tokio",
- "url",
- "uuid",
- "web-time",
 ]
 
 [[package]]
 name = "opendal-executor-tokio"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "opendal-core",
  "tokio",
@@ -1967,9 +1936,10 @@ dependencies = [
 [[package]]
 name = "opendal-http-transport-reqwest"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
- "futures",
+ "bytes",
+ "futures-core",
  "http",
  "opendal-core",
  "reqwest",
@@ -1979,22 +1949,21 @@ dependencies = [
 [[package]]
 name = "opendal-layer-cache"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "bytes",
- "futures",
  "opendal-core",
  "sha2",
  "tokio",
+ "web-time",
 ]
 
 [[package]]
 name = "opendal-layer-concurrent-limit"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
- "asyncband 0.8.1",
- "futures",
+ "asyncband 0.9.0",
  "http",
  "opendal-core",
 ]
@@ -2002,9 +1971,8 @@ dependencies = [
 [[package]]
 name = "opendal-layer-hedge"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
- "futures",
  "opendal-core",
  "tokio",
 ]
@@ -2012,17 +1980,17 @@ dependencies = [
 [[package]]
 name = "opendal-layer-observe-metrics-common"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
- "futures",
  "http",
  "opendal-core",
+ "web-time",
 ]
 
 [[package]]
 name = "opendal-layer-retry"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "backon",
  "log",
@@ -2032,17 +2000,30 @@ dependencies = [
 [[package]]
 name = "opendal-layer-timeout"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
- "futures",
  "opendal-core",
  "tokio",
 ]
 
 [[package]]
+name = "opendal-reqsign"
+version = "0.60.0"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "http",
+ "opendal-core",
+ "reqsign-core",
+ "reqsign-crypto-aws-lc-rs",
+ "reqsign-crypto-rustcrypto",
+]
+
+[[package]]
 name = "opendal-service-azblob"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "base64",
  "bytes",
@@ -2050,6 +2031,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "opendal-service-azure-common",
  "quick-xml 0.43.0",
  "reqsign-azure-storage",
@@ -2057,21 +2039,21 @@ dependencies = [
  "reqsign-core",
  "reqsign-file-read-tokio",
  "serde",
- "sha2",
  "uuid",
 ]
 
 [[package]]
 name = "opendal-service-azdls"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
- "asyncband 0.8.1",
+ "asyncband 0.9.0",
  "base64",
  "bytes",
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "opendal-service-azure-common",
  "quick-xml 0.43.0",
  "reqsign-azure-storage",
@@ -2085,12 +2067,13 @@ dependencies = [
 [[package]]
 name = "opendal-service-azfile"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "bytes",
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "opendal-service-azure-common",
  "quick-xml 0.43.0",
  "reqsign-azure-storage",
@@ -2103,7 +2086,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-azure-common"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "http",
  "opendal-core",
@@ -2112,9 +2095,9 @@ dependencies = [
 [[package]]
 name = "opendal-service-foyer"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
- "asyncband 0.8.1",
+ "asyncband 0.9.0",
  "foyer",
  "log",
  "opendal-core",
@@ -2124,7 +2107,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-fs"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "bytes",
  "libc",
@@ -2139,7 +2122,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-gcs"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "async-trait",
  "base64",
@@ -2148,6 +2131,7 @@ dependencies = [
  "http",
  "log",
  "opendal-core",
+ "opendal-reqsign",
  "percent-encoding",
  "quick-xml 0.43.0",
  "reqsign-command-execute-tokio",
@@ -2163,7 +2147,7 @@ dependencies = [
 [[package]]
 name = "opendal-service-http"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "http",
  "log",
@@ -2174,31 +2158,29 @@ dependencies = [
 [[package]]
 name = "opendal-service-s3"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
  "base64",
  "bytes",
  "crc-fast",
  "http",
  "log",
- "md-5",
  "opendal-core",
+ "opendal-reqsign",
  "quick-xml 0.43.0",
  "reqsign-aws-v4",
  "reqsign-command-execute-tokio",
  "reqsign-core",
  "reqsign-file-read-tokio",
  "serde",
- "url",
 ]
 
 [[package]]
 name = "opendal-service-sftp"
 version = "0.60.0"
-source = "git+https://github.com/apache/opendal.git?rev=bb5000bf39070e8c1db6186290320ebeb663dcca#bb5000bf39070e8c1db6186290320ebeb663dcca"
+source = "git+https://github.com/apache/opendal.git?rev=ef097f8c83e62816b28905c74c1370348a651b03#ef097f8c83e62816b28905c74c1370348a651b03"
 dependencies = [
- "asyncband 0.8.1",
- "futures",
+ "asyncband 0.9.0",
  "hmac",
  "log",
  "opendal-core",
@@ -2593,18 +2575,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "reqsign"
-version = "0.21.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "973cb8c06065ae231a314dc288cc0db85eed2bc7ae65b51c85b7548a709a279e"
-dependencies = [
- "reqsign-azure-storage",
- "reqsign-core",
- "reqsign-crypto-rustcrypto",
- "reqsign-google",
-]
-
-[[package]]
 name = "reqsign-aws-core"
 version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2643,9 +2613,9 @@ dependencies = [
 
 [[package]]
 name = "reqsign-azure-storage"
-version = "4.0.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "517ebd7e7b1b2ecaa7fc082e8c6154aa61baafd1b1648964011a3c2557c7aa1a"
+checksum = "9eb7b0a83fda90a945818c15015f0f6e038ca64254dc351c73af12842441802f"
 dependencies = [
  "anyhow",
  "asyncband 0.8.1",
@@ -2673,9 +2643,9 @@ dependencies = [
 
 [[package]]
 name = "reqsign-core"
-version = "4.0.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d935aaf17bab409aed00d26fc22db7cd6cd9573dc3beb4929a0aaf068176d4d"
+checksum = "967c81f125f8e89395c05f7138dcbe400910f67cca01edc81bfc8c8a2840ab99"
 dependencies = [
  "anyhow",
  "asyncband 0.8.1",
@@ -2686,22 +2656,28 @@ dependencies = [
  "jiff",
  "log",
  "percent-encoding",
- "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "reqsign-crypto-aws-lc-rs"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32bac991d703bdaaf178163c6fe52603c14318ae92127cd416e71d903a1c3e17"
+dependencies = [
+ "aws-lc-rs",
+ "pem-rfc7468",
+ "reqsign-core",
+ "zeroize",
 ]
 
 [[package]]
 name = "reqsign-crypto-rustcrypto"
-version = "1.0.0"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df76c72cddf65ed5f5f329a14f045c4a034efaee35618dc609a90aa518b3c196"
+checksum = "10b74319c9c9b23ebe489fc883f033238d7a353fa3e0d0fd8a06707e9c0992f0"
 dependencies = [
- "aes-gcm",
- "getrandom 0.4.4",
  "hmac",
- "md-5",
- "p256",
  "reqsign-core",
- "rsa",
  "sha1",
  "sha2",
 ]
@@ -2795,7 +2771,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted",
+ "untrusted 0.9.0",
  "windows-sys 0.52.0",
 ]
 
@@ -2822,9 +2798,9 @@ dependencies = [
 
 [[package]]
 name = "russh"
-version = "0.66.2"
+version = "0.67.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25af06e8bdcf60aef54e1aae1f26aa586eabdd7692c5167e15f7d5906c9963ec"
+checksum = "40833aaf5f9a97e05238fc541e7439389c61588b5b9249bc74bf93e13821b50f"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -2853,6 +2829,7 @@ dependencies = [
  "hmac",
  "inout",
  "keccak",
+ "libc",
  "log",
  "md5",
  "ml-kem",
@@ -3038,7 +3015,7 @@ dependencies = [
  "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -3772,6 +3749,12 @@ dependencies = [
 
 [[package]]
 name = "untrusted"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
+
+[[package]]
+name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
@@ -3817,7 +3800,6 @@ checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
- "serde_core",
  "uuid-rng-internal",
  "wasm-bindgen",
 ]

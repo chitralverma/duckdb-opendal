@@ -1,5 +1,5 @@
 # name: test/services/seaweedfs/seaweedfs.test
-# description: seaweedfs://-specific behavior (config contract)
+# description: s3:// provider=seaweedfs behavior (config contract)
 # group: [seaweedfs]
 
 require opendal
@@ -12,41 +12,49 @@ require-env OPENDAL_SEAWEEDFS_ENDPOINT
 set ignore_error_messages
 
 statement ok
-CREATE SECRET seaweedfs_no_endpoint (TYPE seaweedfs, SCOPE 'seaweedfs://no-endpoint', config MAP{});
-
-query II
-SELECT usable, message LIKE '%endpoint must be an HTTP(S) base URL%'
-FROM opendal_info('seaweedfs://no-endpoint/a.parquet');
-----
-false	true
-
-# A `seaweedfs` secret rejects generic S3 keys. It does not ignore them.
-statement ok
-CREATE SECRET seaweedfs_s3_key (
-    TYPE seaweedfs, SCOPE 'seaweedfs://s3-key',
-    config MAP{'endpoint': '{OPENDAL_SEAWEEDFS_ENDPOINT}', 'skip_signature': 'true'}
+CREATE SECRET seaweedfs_no_endpoint (
+    TYPE s3, SCOPE 's3://no-endpoint',
+    config MAP{'provider': 'seaweedfs'}
 );
 
 query II
-SELECT usable, message LIKE '%unknown field `skip_signature`%'
-FROM opendal_info('seaweedfs://s3-key/a.parquet');
+SELECT usable, message LIKE '%endpoint is required for this provider%'
+FROM opendal_info('s3://no-endpoint/a.parquet');
 ----
 false	true
 
-# DuckDB writes an existing `seaweedfs://` file to a temp object, then moves it over the target.
-# The S3 API has no rename, so the move copies the object and deletes the temp object.
+# An S3 provider rejects `skip_signature` combined with direct credentials.
 statement ok
-COPY (SELECT 1 AS x) TO 'seaweedfs://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+CREATE SECRET seaweedfs_skip_sig (
+    TYPE s3, SCOPE 's3://skip-sig',
+    config MAP{
+        'provider': 'seaweedfs',
+        'endpoint': '{OPENDAL_SEAWEEDFS_ENDPOINT}',
+        'access_key_id': 'k',
+        'secret_access_key': 's',
+        'skip_signature': 'true'
+    }
+);
+
+query II
+SELECT usable, message LIKE '%skip_signature cannot be combined with direct credentials%'
+FROM opendal_info('s3://skip-sig/a.parquet');
+----
+false	true
+
+# Overwriting an existing object replaces its contents without leaving stray objects.
+statement ok
+COPY (SELECT 1 AS x) TO 's3://warehouse/svc/ow/data.parquet' (FORMAT parquet);
 
 statement ok
-COPY (SELECT range AS x FROM range(5)) TO 'seaweedfs://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+COPY (SELECT range AS x FROM range(5)) TO 's3://warehouse/svc/ow/data.parquet' (FORMAT parquet);
 
 query I
-SELECT count(*) FROM read_parquet('seaweedfs://warehouse/svc/ow/data.parquet');
+SELECT count(*) FROM read_parquet('s3://warehouse/svc/ow/data.parquet');
 ----
 5
 
 query I
-SELECT count(*) FROM glob('seaweedfs://warehouse/svc/ow/*');
+SELECT count(*) FROM glob('s3://warehouse/svc/ow/*');
 ----
 1

@@ -48,14 +48,50 @@ CREATE SECRET gcs_emulator (
 );
 ```
 
+## S3-compatible API
+
+GCS also exposes an S3-compatible XML API at `https://storage.googleapis.com`
+for HMAC keys. To access a GCS bucket with HMAC keys instead of `gcs://`,
+create a `TYPE s3` secret with `'provider': 'custom'`:
+
+```sql
+CREATE SECRET warehouse_s3 (
+    TYPE s3,
+    SCOPE 's3://warehouse',
+    config MAP{
+        'provider': 'custom',
+        'endpoint': 'https://storage.googleapis.com',
+        'region': 'auto',
+        'access_key_id': '<hmac-access-id>',
+        'secret_access_key': '<hmac-secret>'
+    }
+);
+
+SELECT * FROM read_parquet('s3://warehouse/events/2026.parquet');
+```
+
+See [S3 and S3-compatible services](s3-like.md) for shared `s3://` options,
+addressing, and multipart settings. Prefer `gcs://` when you authenticate with
+a service account or application default credentials. Do not rely on
+`opendal_copy(..., if_not_exists := true)` over GCS's S3-compatible API:
+`s3://` sends `If-None-Match: *`, which GCS documents for retrieval requests
+and not for multipart uploads. On `gcs://`, copies from another service or
+bucket enforce `if_not_exists`, while copies within the same bucket and secret
+reject it upfront.
+
 ## Notes
 
 - **Counterpart:** [`httpfs`](../coexistence.md#claimed-schemes). `gcs://` is a
   [shared scheme](../coexistence.md#terms). `httpfs` also serves `gs://`. It
-  uses the S3-compatible XML API with HMAC keys or a bearer token. This service
-  uses the JSON API with the credentials above.
+  uses the S3-compatible XML API with HMAC keys or a bearer token. `gcs://`
+  uses the JSON API (and the XML API for multipart uploads) with the
+  credentials in [Secret](#secret).
 - There is no server-side rename. Overwriting an existing object copies and
-  deletes, and `opendal_copy(..., if_not_exists := true)` is rejected because
-  the service does not support that precondition.
-- Large writes are resumable uploads; tune concurrency and chunk size with
-  `io_config` (see [configuration](../configuration.md)).
+  deletes. `opendal_copy(..., if_not_exists := true)` works when copying from
+  another service or bucket, but is rejected for copies within the same bucket
+  and secret because `gcs://` does not support that option for server-side
+  copies.
+- Large writes upload in parts; tune concurrency and chunk size with
+  `io_config` (see [configuration](../configuration.md)). Conditional write
+  chunks and paged or `start_after` listings use
+  [redacted multi-request errors](README.md#multi-request-errors).

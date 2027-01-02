@@ -37,6 +37,14 @@ fn headers_go_to_duckdb_as_name_and_value_lines() {
     );
 }
 
+struct Chunks(std::vec::IntoIter<opendal::Result<Buffer>>);
+
+impl HttpBodyStream for Chunks {
+    fn poll_next(&mut self, _: &mut Context<'_>) -> Poll<Option<opendal::Result<Buffer>>> {
+        Poll::Ready(self.0.next())
+    }
+}
+
 struct Fixed {
     status: u16,
     chunks: Vec<opendal::Result<Buffer>>,
@@ -60,7 +68,7 @@ impl HttpTransport for Fixed {
             .collect();
         Ok(Response::builder()
             .status(self.status)
-            .body(HttpBody::new(futures::stream::iter(chunks), None))
+            .body(HttpBody::new(Chunks(chunks.into_iter()), None))
             .unwrap())
     }
 }

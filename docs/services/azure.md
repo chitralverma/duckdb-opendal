@@ -90,3 +90,5 @@ for the Data Lake or Files endpoints — `azdls` and `azfile` need a real accoun
   `azblob://`, `azdls://` or `azfile://`.
 - On a hierarchical-namespace account, prefer `azdls://` over `azblob://`: it
   exposes real directories, directory rename and recursive delete.
+- `azblob://` block uploads and paged listings use
+  [redacted multi-request errors](README.md#multi-request-errors).

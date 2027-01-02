@@ -2,17 +2,17 @@ use std::cell::RefCell;
 use std::ffi::{c_char, c_void};
 use std::future::Future;
 use std::panic::catch_unwind;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use futures::{Stream, StreamExt};
 use http::{HeaderMap, Method, Request, Response, Uri};
 use opendal::layers::RetryEvent;
 use opendal::raw::{BoxedStaticFuture, Layer, Servicer};
-use opendal::{Buffer, Execute, HttpBody, HttpTransport, HttpTransporter, OperationContext};
+use opendal::{
+    Buffer, Execute, HttpBody, HttpBodyStream, HttpTransport, HttpTransporter, OperationContext,
+};
 
 use crate::ffi::free_handle;
 use crate::profile::{OdProfileStats, ProfileStats};
@@ -436,10 +436,6 @@ impl<E: Execute> Execute for SinkExecutor<E> {
         self.0.try_execute(inherit_sink(task))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.0.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.0.sleep(duration)
     }
@@ -527,18 +523,16 @@ impl Drop for Attempt {
     }
 }
 
-type BodyStream = Box<dyn Stream<Item = opendal::Result<Buffer>> + Send + Sync + Unpin>;
+type BodyStream = Box<dyn HttpBodyStream>;
 
 struct LoggedBody {
     stream: BodyStream,
     attempt: Option<Attempt>,
 }
 
-impl Stream for LoggedBody {
-    type Item = opendal::Result<Buffer>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let item = ready!(self.stream.poll_next_unpin(cx));
+impl HttpBodyStream for LoggedBody {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<opendal::Result<Buffer>>> {
+        let item = ready!(self.stream.poll_next(cx));
         match &item {
             Some(Ok(_)) => {}
             Some(Err(error)) => {

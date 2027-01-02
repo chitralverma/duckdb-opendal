@@ -491,7 +491,7 @@ impl HttpTransport for SlowObject {
             return Ok(http::Response::builder()
                 .header(http::header::CONTENT_LENGTH, OBJECT.len())
                 .header(http::header::ETAG, "\"v1\"")
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap());
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -604,10 +604,7 @@ pub(super) fn ok(body: Buffer) -> http::Response<HttpBody> {
     let length = body.len();
     http::Response::builder()
         .header(http::header::CONTENT_LENGTH, length)
-        .body(HttpBody::new(
-            futures::stream::iter([Ok(body)]),
-            Some(length as u64),
-        ))
+        .body(HttpBody::from_buffer(body))
         .unwrap()
 }
 
@@ -804,4 +801,110 @@ fn rejects_zero_durations() {
         };
         assert!(error.contains("duration must be positive"), "{error}");
     }
+}
+
+use crate::tests::PendingStream;
+
+#[derive(Clone, Default)]
+struct StalledS3 {
+    part_1: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    part_2: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    started: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl HttpTransport for StalledS3 {
+    async fn fetch(
+        &self,
+        request: http::Request<Buffer>,
+    ) -> opendal::Result<http::Response<HttpBody>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let uri = request.uri().to_string();
+        let is_copy = request.headers().contains_key("x-amz-copy-source");
+        if uri.contains("partNumber=1&") && self.part_1.fetch_add(1, SeqCst) == 0 {
+            self.started.notify_one();
+            futures::future::pending::<()>().await;
+        }
+        if is_copy && uri.contains("partNumber=2&") && self.part_2.fetch_add(1, SeqCst) == 0 {
+            return Ok(http::Response::builder()
+                .body(HttpBody::new(PendingStream, None))
+                .unwrap());
+        }
+        let mut response = if request.method() == http::Method::HEAD {
+            http::Response::builder()
+                .header(http::header::CONTENT_LENGTH, 15 << 20)
+                .body(HttpBody::empty())
+                .unwrap()
+        } else {
+            let body = if uri.contains("?uploads") {
+                "<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>"
+            } else if is_copy {
+                "<CopyPartResult><ETag>\"e\"</ETag></CopyPartResult>"
+            } else if request.method() == http::Method::POST {
+                "<CompleteMultipartUploadResult><ETag>\"e\"</ETag></CompleteMultipartUploadResult>"
+            } else {
+                ""
+            };
+            ok(Buffer::from(body))
+        };
+        response
+            .headers_mut()
+            .insert(http::header::ETAG, "\"e\"".parse().unwrap());
+        Ok(response)
+    }
+}
+
+fn stalled_s3(io_timeout: &str) -> (Operator, StalledS3) {
+    let transport = StalledS3::default();
+    let executor = opendal::Executor::with(crate::logging::SinkExecutor(
+        opendal_executor_tokio::TokioExecutor::default(),
+    ));
+    let context = OperationContext::from_parts(HttpTransporter::new(transport.clone()), executor);
+    let op = parse(&[
+        ("timeout.io_timeout", io_timeout),
+        ("retry.min_delay", "1ms"),
+        ("retry.max_delay", "2ms"),
+        ("retry.jitter", "false"),
+    ])
+    .unwrap()
+    .apply_layers(s3().with_context(context), "s3", metrics)
+    .op;
+    (op, transport)
+}
+
+#[test]
+fn a_stalled_part_upload_is_retried() {
+    let (op, transport) = stalled_s3("500ms");
+    let part = bytes::Bytes::from(vec![0u8; 5 << 20]);
+    let started = transport.started.clone();
+    crate::runtime::block_on(async move {
+        let mut writer = op.writer_with("o").concurrent(2).chunk(5 << 20).await?;
+        for _ in 0..3 {
+            writer.write(part.clone()).await?;
+        }
+        started.notified().await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        writer.write(part.clone()).await?;
+        writer.write(part).await?;
+        writer.close().await
+    })
+    .unwrap();
+    assert_eq!(
+        transport.part_1.load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
+}
+
+#[test]
+fn a_stalled_part_copy_is_retried() {
+    let (op, transport) = stalled_s3("200ms");
+    crate::runtime::block_on(async { op.copy_with("a", "b").chunk(5 << 20).concurrent(2).await })
+        .unwrap();
+    assert_eq!(
+        transport.part_1.load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
+    assert_eq!(
+        transport.part_2.load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
 }

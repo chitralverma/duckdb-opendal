@@ -55,27 +55,24 @@ impl HttpTransport for MockS3 {
                 if self.head_attempts.fetch_add(1, Ordering::SeqCst) == 0 {
                     return Ok(Response::builder()
                         .status(StatusCode::SERVICE_UNAVAILABLE)
-                        .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                        .body(HttpBody::empty())
                         .unwrap());
                 }
                 Ok(Response::builder()
                     .status(StatusCode::OK)
                     .header(http::header::CONTENT_LENGTH, self.body.len())
-                    .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                    .body(HttpBody::empty())
                     .unwrap())
             }
             Method::GET => Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::CONTENT_LENGTH, self.body.len())
-                .body(HttpBody::new(
-                    futures::stream::iter([Ok(Buffer::from(self.body))]),
-                    Some(self.body.len() as u64),
-                ))
+                .body(HttpBody::from_buffer(Buffer::from(self.body)))
                 .unwrap()),
             Method::PUT => Ok(Response::builder()
                 .status(StatusCode::OK)
                 .header(http::header::ETAG, HeaderValue::from_static("\"etag\""))
-                .body(HttpBody::new(futures::stream::empty(), Some(0)))
+                .body(HttpBody::empty())
                 .unwrap()),
             _ => unreachable!("unexpected method: {}", request.method()),
         }

@@ -368,7 +368,7 @@ pub unsafe extern "C" fn od_operator_sections_option(
     .unwrap_or(0)
 }
 
-/// Reject the option keys that `OperatorRegistry::load` turns into layers and contexts.
+/// Reject the option keys that `OperatorRegistry::load` turns into layers, contexts, and fallbacks.
 fn registry_key_error(key: &str) -> Option<String> {
     let reason = if key == "layers" || key.starts_with("layer.") {
         let parameters: Vec<&str> = SECTIONS
@@ -376,7 +376,7 @@ fn registry_key_error(key: &str) -> Option<String> {
             .map(|section| section.parameter.to_str().unwrap_or_default())
             .collect();
         format!("use one of {}", parameters.join(", "))
-    } else if key.starts_with("context.") {
+    } else if key == "fallbacks" || key.starts_with("fallbacks.") || key.starts_with("context.") {
         "config takes service settings only".to_string()
     } else {
         return None;
