@@ -89,7 +89,8 @@ reject it upfront.
 - There is no server-side rename. Overwriting an existing object copies and
   deletes. `opendal_copy(..., if_not_exists := true)` works when copying from
   another service or bucket, but is rejected for copies within the same bucket
-  and secret because GCS server-side copy does not support that precondition.
+  and secret because `gcs://` does not support that option for server-side
+  copies.
 - Large writes upload in parts; tune concurrency and chunk size with
   `io_config` (see [configuration](../configuration.md)). Conditional write
   chunks and paged or `start_after` listings use
