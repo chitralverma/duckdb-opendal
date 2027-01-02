@@ -29,7 +29,7 @@ From DuckDB v2.0 core and its core extensions:
 | [`httpfs`](https://github.com/duckdb/duckdb-httpfs) | `HTTPFileSystem`             | `http://`, `https://`             | HTTP servers                 | [`http`](services/http.md): **`http://`**, **`https://`**                             |
 | `httpfs`                                            | `S3FileSystem`               | `s3://`, `s3a://`, `s3n://`       | S3 and S3-compatible stores  | [`s3`](services/s3-like.md): **`s3://`** (including [S3 providers](services/s3-like.md#s3-providers-s3-with-provider)), plus `oci://` and `supabase://` |
 | `httpfs`                                            | `S3FileSystem`               | `gcs://`, `gs://`                 | Google Cloud Storage         | [`gcs`](services/gcs.md): **`gcs://`**                                                |
-| `httpfs`                                            | `S3FileSystem`               | `r2://`                           | Cloudflare R2                | [`r2`](services/s3-like.md#cloudflare-r2): **`r2://`**                                |
+| `httpfs`                                            | `S3FileSystem`               | `r2://`                           | Cloudflare R2                | [`r2`](services/s3-like.md#cloudflare-r2-r2): **`r2://`**                             |
 | `httpfs`                                            | `HuggingFaceFileSystem`      | `hf://`                           | Hugging Face Hub             | none                                                                                  |
 | [`azure`](https://github.com/duckdb/duckdb-azure)   | `AzureBlobStorageFileSystem` | `azure://`, `az://`               | Azure Blob Storage           | [`azblob`](services/azure.md): `azblob://`                                            |
 | `azure`                                             | `AzureDfsStorageFileSystem`  | `abfss://`, `abfs://`             | Azure Data Lake Storage Gen2 | [`azdls`](services/azure.md): `azdls://`                                              |
@@ -139,8 +139,12 @@ load if it does not accept this.
 `httpfs` is such an extension. It registers the `s3`, `gcs` and `r2` secret
 types, so after `opendal` is loaded, `LOAD httpfs` fails with
 `Attempted to register an already registered secret type`. Every autoload of
-`httpfs` fails in the same way, for example on a `gs://`, `s3a://` or `hf://` URL
-or on `SET s3_region`. Extensions that load `httpfs` fail too.
+`httpfs` fails in the same way, for example on a `gs://`, `s3a://` or `hf://` URL,
+on `SET s3_region`, or on `ATTACH` for any scheme that `httpfs` claims
+(`http://`, `https://`, `s3://`, `gcs://` or `r2://`). DuckDB checks that
+`httpfs` is loaded for `ATTACH` on those schemes even when `opendal` serves the
+URL, so load `httpfs` before `opendal` to `ATTACH` a database there. Extensions
+that load `httpfs` fail too.
 
 A load before `opendal` has one cost: if that extension reports that it is
 manually set, it wins over `opendal_override_schemes` (see

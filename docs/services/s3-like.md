@@ -9,10 +9,11 @@ and secret type for account, namespace, and project settings.
 This project tests `s3://` against Floci (`test/services/s3/`), Garage
 (`provider = 'garage'`, `test/services/garage/`), RustFS
 (`provider = 'rustfs'`, `test/services/rustfs/`), SeaweedFS
-(`provider = 'seaweedfs'`, `test/services/seaweedfs/`), and the remaining S3
-providers plus `oci://` and `supabase://` against `pgsty/silo`, a maintained
-MinIO fork (`test/services/s3-like/`), not against each hosted vendor's live
-service. It tests `r2://` against Miniflare (`test/services/r2/`).
+(`provider = 'seaweedfs'`, `test/services/seaweedfs/`), and 18 S3 providers
+plus `oci://` and `supabase://` against `pgsty/silo`, a maintained MinIO fork
+(`test/services/s3-like/`), not against each hosted vendor's live service (`cos`
+is covered by config validation only because its buckets require a numeric APPID
+suffix). It tests `r2://` against Miniflare (`test/services/r2/`).
 
 ## URL
 
@@ -27,22 +28,24 @@ or `r2://warehouse/events/2026.parquet`).
 
 These keys work in `config` across `s3`, `r2`, `oci`, and `supabase`:
 
-- `access_key_id` and `secret_access_key` must be set together. Without them,
-  each service falls back to `AWS_*` environment variables and the shared AWS
-  credentials file. Generic `s3://` without `provider` also checks AWS IAM
-  credential providers.
+- `access_key_id` and `secret_access_key` supply static credentials. When
+  `provider` is set, or on `r2://`, `oci://`, or `supabase://`, they must be set
+  together. Without both, each service falls back to `AWS_*` environment
+  variables and the shared AWS credentials file. Generic `s3://` without
+  `provider` also checks AWS IAM credential providers.
 - `disable_config_load` (`'true'` or `'false'`) turns off `AWS_*` environment
   variables and shared credential files. When `provider` is set, or on `r2://`,
   `oci://`, or `supabase://`, set both `access_key_id` and `secret_access_key`
   when `'true'` (unless `s3://` sets `skip_signature`).
 - `endpoint` sets an explicit HTTP(S) base URL without the bucket.
 - `root` sets a prefix inside the bucket. The default is `/`.
-- `enable_virtual_host_style` (`'true'` or `'false'`) chooses virtual-hosted
-  or path-style URLs on `s3://` (including `provider` presets). Virtual-hosted
-  addressing requires a DNS endpoint and a lowercase DNS-label bucket name.
-  When pointing a virtual-hosted provider at an IP address or local server, set
-  `enable_virtual_host_style` to `'false'`. `r2://`, `oci://`, and `supabase://`
-  always use path-style addressing and reject `enable_virtual_host_style`.
+
+On `s3://` (including `provider` presets), `enable_virtual_host_style` (`'true'`
+or `'false'`) chooses virtual-hosted or path-style URLs. Virtual-hosted
+addressing requires a DNS endpoint and a lowercase DNS-label bucket name. When
+pointing a virtual-hosted provider at an IP address or local server, set
+`enable_virtual_host_style` to `'false'`. `r2://`, `oci://`, and `supabase://`
+always use path-style addressing and reject `enable_virtual_host_style`.
 
 ## Notes
 
