@@ -1,21 +1,21 @@
 # S3 and S3-compatible services
 
 `s3://` connects to Amazon S3 and any store that speaks the S3 API. Built-in
-defaults cover 21 named S3-compatible services. Eighteen use `s3://` with a
-`provider` preset in `config` (plus `'custom'` for any other S3-compatible
-store). Three have their own URL scheme and secret type for account, namespace,
-or project settings: Cloudflare R2 (`r2://`), Oracle Cloud Infrastructure
-Object Storage (`oci://`), and Supabase Storage (`supabase://`).
+defaults cover 20+ S3-compatible services. Most use `s3://` with a `provider`
+value in `config` (or `'custom'` for any other S3-compatible store). Three
+services with extra connection keys have their own URL scheme and secret type:
+Cloudflare R2 (`r2://`, `account_id`), Oracle Cloud Infrastructure Object
+Storage (`oci://`, `namespace`), and Supabase Storage (`supabase://`,
+`project_ref`).
 
-This project tests `s3://` against Floci (`test/services/s3/`), `r2://` against
-Miniflare (`test/services/r2/`), Garage (`provider = 'garage'`,
-`test/services/garage/`), RustFS (`provider = 'rustfs'`,
-`test/services/rustfs/`), SeaweedFS (`provider = 'seaweedfs'`,
-`test/services/seaweedfs/`), and 17 named S3 providers plus `'custom'`,
-`oci://`, and `supabase://` against `pgsty/silo`, a maintained MinIO fork
-(`test/services/s3-like/`), not against each hosted vendor's live service (`cos`
-is covered by config validation only because its buckets require a numeric APPID
-suffix).
+This project tests `s3://` against Floci (`test/services/s3/`), Garage
+(`provider = 'garage'`, `test/services/garage/`), RustFS
+(`provider = 'rustfs'`, `test/services/rustfs/`), SeaweedFS
+(`provider = 'seaweedfs'`, `test/services/seaweedfs/`), and the other S3
+providers (except `cos`, which is covered by config validation only) plus
+`oci://` and `supabase://` against `pgsty/silo`, a maintained MinIO fork
+(`test/services/s3-like/`), not against each hosted vendor's live service. It
+tests `r2://` against Miniflare (`test/services/r2/`).
 
 ## URL
 

@@ -7,15 +7,15 @@ your build ships depends on how it was compiled:
 FROM opendal_schemes();
 ```
 
-| Service                           | Scheme                                                                                                     | Guide                 |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------- |
-| Local filesystem                  | `fs://`, `file://`                                                                                         | [fs](fs.md)           |
-| In-process memory                 | `memory://`                                                                                                | [memory](memory.md)   |
-| S3 and 21 S3-compatible services  | `s3://` (18 [providers](s3-like.md#s3-providers-s3-with-provider) + `custom`), `r2://`, `oci://`, `supabase://` | [s3-like](s3-like.md) |
-| Google Cloud Storage              | `gcs://`                                                                                                   | [gcs](gcs.md)         |
-| Azure Blob, Data Lake Gen2, Files | `azblob://`, `azdls://`, `azfile://`                                                                       | [azure](azure.md)     |
-| HTTP servers (read-only)          | `http://`, `https://`                                                                                      | [http](http.md)       |
-| SFTP servers                      | `sftp://`                                                                                                  | [sftp](sftp.md)       |
+| Service                           | Scheme                                                                                                  | Guide                 |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------- |
+| Local filesystem                  | `fs://`, `file://`                                                                                      | [fs](fs.md)           |
+| In-process memory                 | `memory://`                                                                                             | [memory](memory.md)   |
+| S3 and 20+ S3-compatible services | `s3://` (with [`provider`](s3-like.md#s3-providers-s3-with-provider)), `r2://`, `oci://`, `supabase://` | [s3-like](s3-like.md) |
+| Google Cloud Storage              | `gcs://`                                                                                                | [gcs](gcs.md)         |
+| Azure Blob, Data Lake Gen2, Files | `azblob://`, `azdls://`, `azfile://`                                                                    | [azure](azure.md)     |
+| HTTP servers (read-only)          | `http://`, `https://`                                                                                   | [http](http.md)       |
+| SFTP servers                      | `sftp://`                                                                                               | [sftp](sftp.md)       |
 
 ## How every service works
 
