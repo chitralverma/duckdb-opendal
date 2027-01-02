@@ -814,18 +814,14 @@ impl opendal::HttpBodyStream for PendingStream {
     }
 }
 
-#[derive(Default)]
-struct StalledS3Parts {
-    upload_part_1: std::sync::atomic::AtomicUsize,
-    copy_part_1: std::sync::atomic::AtomicUsize,
-    copy_part_2: std::sync::atomic::AtomicUsize,
-    upload_started: tokio::sync::Notify,
+#[derive(Clone, Default)]
+struct StalledS3 {
+    part_1: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    part_2: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    started: std::sync::Arc<tokio::sync::Notify>,
 }
 
-#[derive(Clone, Default)]
-struct SharedStalledS3(std::sync::Arc<StalledS3Parts>);
-
-impl HttpTransport for SharedStalledS3 {
+impl HttpTransport for StalledS3 {
     async fn fetch(
         &self,
         request: http::Request<Buffer>,
@@ -833,40 +829,32 @@ impl HttpTransport for SharedStalledS3 {
         use std::sync::atomic::Ordering::SeqCst;
         let uri = request.uri().to_string();
         let is_copy = request.headers().contains_key("x-amz-copy-source");
-        if !is_copy
-            && uri.contains("partNumber=1&")
-            && self.0.upload_part_1.fetch_add(1, SeqCst) == 0
-        {
-            self.0.upload_started.notify_one();
+        if uri.contains("partNumber=1&") && self.part_1.fetch_add(1, SeqCst) == 0 {
+            self.started.notify_one();
             futures::future::pending::<()>().await;
         }
-        if is_copy && uri.contains("partNumber=1&") && self.0.copy_part_1.fetch_add(1, SeqCst) == 0
-        {
-            futures::future::pending::<()>().await;
-        }
-        if is_copy && uri.contains("partNumber=2&") && self.0.copy_part_2.fetch_add(1, SeqCst) == 0
-        {
+        if is_copy && uri.contains("partNumber=2&") && self.part_2.fetch_add(1, SeqCst) == 0 {
             return Ok(http::Response::builder()
-                .header(http::header::ETAG, "\"e\"")
                 .body(HttpBody::new(PendingStream, None))
                 .unwrap());
         }
-        let body = if request.method() == http::Method::HEAD {
-            return Ok(http::Response::builder()
+        let mut response = if request.method() == http::Method::HEAD {
+            http::Response::builder()
                 .header(http::header::CONTENT_LENGTH, 15 << 20)
-                .header(http::header::ETAG, "\"e\"")
                 .body(HttpBody::empty())
-                .unwrap());
-        } else if uri.contains("?uploads") {
-            "<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>"
-        } else if is_copy {
-            "<CopyPartResult><ETag>\"e\"</ETag></CopyPartResult>"
-        } else if request.method() == http::Method::POST {
-            "<CompleteMultipartUploadResult><ETag>\"e\"</ETag></CompleteMultipartUploadResult>"
+                .unwrap()
         } else {
-            ""
+            let body = if uri.contains("?uploads") {
+                "<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>"
+            } else if is_copy {
+                "<CopyPartResult><ETag>\"e\"</ETag></CopyPartResult>"
+            } else if request.method() == http::Method::POST {
+                "<CompleteMultipartUploadResult><ETag>\"e\"</ETag></CompleteMultipartUploadResult>"
+            } else {
+                ""
+            };
+            ok(Buffer::from(body))
         };
-        let mut response = ok(Buffer::from(body));
         response
             .headers_mut()
             .insert(http::header::ETAG, "\"e\"".parse().unwrap());
@@ -874,12 +862,13 @@ impl HttpTransport for SharedStalledS3 {
     }
 }
 
-fn stalled_s3_operator(transport: SharedStalledS3, io_timeout: &str) -> Operator {
+fn stalled_s3(io_timeout: &str) -> (Operator, StalledS3) {
+    let transport = StalledS3::default();
     let executor = opendal::Executor::with(crate::logging::SinkExecutor(
         opendal_executor_tokio::TokioExecutor::default(),
     ));
-    let context = OperationContext::from_parts(HttpTransporter::new(transport), executor);
-    parse(&[
+    let context = OperationContext::from_parts(HttpTransporter::new(transport.clone()), executor);
+    let op = parse(&[
         ("timeout.io_timeout", io_timeout),
         ("retry.min_delay", "1ms"),
         ("retry.max_delay", "2ms"),
@@ -887,21 +876,21 @@ fn stalled_s3_operator(transport: SharedStalledS3, io_timeout: &str) -> Operator
     ])
     .unwrap()
     .apply_layers(s3().with_context(context), "s3", metrics)
-    .op
+    .op;
+    (op, transport)
 }
 
 #[test]
 fn a_stalled_part_upload_is_retried() {
-    let transport = SharedStalledS3::default();
-    let op = stalled_s3_operator(transport.clone(), "500ms");
+    let (op, transport) = stalled_s3("500ms");
     let part = bytes::Bytes::from(vec![0u8; 5 << 20]);
-    let started = transport.0.clone();
+    let started = transport.started.clone();
     crate::runtime::block_on(async move {
         let mut writer = op.writer_with("o").concurrent(2).chunk(5 << 20).await?;
         for _ in 0..3 {
             writer.write(part.clone()).await?;
         }
-        started.upload_started.notified().await;
+        started.notified().await;
         tokio::time::sleep(Duration::from_millis(150)).await;
         writer.write(part.clone()).await?;
         writer.write(part).await?;
@@ -909,34 +898,22 @@ fn a_stalled_part_upload_is_retried() {
     })
     .unwrap();
     assert_eq!(
-        transport
-            .0
-            .upload_part_1
-            .load(std::sync::atomic::Ordering::SeqCst),
+        transport.part_1.load(std::sync::atomic::Ordering::SeqCst),
         2
     );
 }
 
 #[test]
 fn a_stalled_part_copy_is_retried() {
-    let transport = SharedStalledS3::default();
-    let op = stalled_s3_operator(transport.clone(), "200ms");
-    crate::runtime::block_on(
-        async move { op.copy_with("a", "b").chunk(5 << 20).concurrent(2).await },
-    )
-    .unwrap();
+    let (op, transport) = stalled_s3("200ms");
+    crate::runtime::block_on(async { op.copy_with("a", "b").chunk(5 << 20).concurrent(2).await })
+        .unwrap();
     assert_eq!(
-        transport
-            .0
-            .copy_part_1
-            .load(std::sync::atomic::Ordering::SeqCst),
+        transport.part_1.load(std::sync::atomic::Ordering::SeqCst),
         2
     );
     assert_eq!(
-        transport
-            .0
-            .copy_part_2
-            .load(std::sync::atomic::Ordering::SeqCst),
+        transport.part_2.load(std::sync::atomic::Ordering::SeqCst),
         2
     );
 }

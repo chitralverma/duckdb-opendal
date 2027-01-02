@@ -177,10 +177,10 @@ Scheme: `garage://`
 
 - Set `region` to `s3_region` from the cluster's `[s3_api]` configuration.
 - Garage does not implement S3 object versioning. Version options on
-  `opendal_stat` and destination version preconditions on `opendal_copy` fail
-  with `Unsupported`. `versions := true` and `deleted := true` in `opendal_ls`
-  and `opendal_du` fail with `NotImplemented`, even though `opendal_info`
-  reports versioned list, source-version copy, and restore as `true`.
+  `opendal_stat` and `opendal_copy` fail with `Unsupported`. `versions := true`
+  and `deleted := true` in `opendal_ls` and `opendal_du` fail with
+  `NotImplemented`, even though `opendal_info` reports versioned list,
+  source-version copy, and restore as `true`.
 
 ### IONOS Cloud Object Storage
 
