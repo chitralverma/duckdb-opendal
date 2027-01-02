@@ -110,11 +110,11 @@ CREATE SECRET sftp_local (
   the old one. SFTP version 3 cannot rename over a file, so this needs the
   `posix-rename@openssh.com` extension, which OpenSSH has. On a server without
   it, the overwrite fails.
-- Each secret opens up to 64 SSH connections to the server. Pool waits and
-  connection setup follow [`timeout_config`](../configuration.md#timeout_config).
-  Turning `timeout_config` off removes that limit. The service sends no HTTP
-  requests, so [`concurrent_limit`](../configuration.md#io_config) does not
-  lower this number.
+- Each secret opens up to 64 SSH connections to the server. Because SFTP sends
+  no HTTP requests, [`concurrent_limit`](../configuration.md#io_config) does
+  not change this cap. Pool waits and connection setup use
+  [`timeout_config`](../configuration.md#timeout_config), with no wait timeout
+  when disabled.
 - DuckDB's [external file cache](../caching.md#duckdbs-external-file-cache)
   does not keep `sftp://` data. The extension's [data cache](../caching.md)
   can keep it. SFTP gives modification times in whole seconds, so an overwrite

@@ -51,12 +51,11 @@ These keys work in `config` across `s3` and the S3-compatible services:
   [shared schemes](../coexistence.md#terms). `httpfs` serves the other 18
   services through `s3://`, and none of those 18 schemes are claimed by DuckDB
   core or a core extension.
-- **Multipart uploads and listings.** Large writes use multipart uploads. Tune
-  concurrency and part size with `io_config` (see
-  [configuration](../configuration.md#io_config)). Errors from multipart
-  uploads, listing pages after the first, and listings with `start_after` omit
-  the server error text (see
-  [multi-request errors](README.md#multi-request-errors)).
+- **Multipart uploads.** Large writes use multipart uploads. Tune concurrency
+  and part size with `io_config` (see
+  [configuration](../configuration.md#io_config)). Multipart uploads and paged
+  or `start_after` listings use
+  [redacted multi-request errors](README.md#multi-request-errors).
 - **Signature errors.** If a service rejects requests with a signature error,
   check `region` and `enable_virtual_host_style`.
 
@@ -78,8 +77,8 @@ SELECT * FROM read_parquet('s3://warehouse/events/2026.parquet');
 
 For all `config` keys, see the OpenDAL
 [`s3` configuration reference](https://opendal.apache.org/services/s3/#configuration-reference).
-The `provider` key is not supported. Remove it if present, or use the
-service's own scheme.
+The `provider` key is not supported; use a service's own scheme from
+[S3-compatible services](#s3-compatible-services) instead.
 
 To connect another S3-compatible store through `s3://`, point `endpoint` at the
 service. Self-hosted gateways usually need path-style addressing:
@@ -151,7 +150,7 @@ CREATE SECRET r2_lake (
 - **Multipart uploads.** R2 requires equal-size parts, so `r2://` writes 8 MiB
   parts by default unless `io_config` sets `write.chunk_size`. When connecting
   to R2 through `s3://`, set `write.chunk_size` yourself or large writes fail
-  at completion (see [multi-request errors](README.md#multi-request-errors)).
+  at completion.
 - **Local emulator.** Cloudflare's
   [Miniflare](https://developers.cloudflare.com/r2/local-development/) (what
   `wrangler dev` runs) serves a local R2 bucket over the S3 API once the
@@ -177,11 +176,11 @@ CREATE SECRET r2_lake (
 Scheme: `garage://`
 
 - Set `region` to `s3_region` from the cluster's `[s3_api]` configuration.
-- Garage does not implement S3 object versioning. Versioned `opendal_stat` and
-  `opendal_copy` fail with `Unsupported`. `opendal_info` reports
-  `list_with_versions`, `list_with_deleted`, `copy_with_source_version`, and
-  `restore_with_version` as `true`, but `versions := true` and
-  `deleted := true` in `opendal_ls` and `opendal_du` fail with `NotImplemented`.
+- Garage does not implement S3 object versioning. Version options on
+  `opendal_stat` and destination version preconditions on `opendal_copy` fail
+  with `Unsupported`. `versions := true` and `deleted := true` in `opendal_ls`
+  and `opendal_du` fail with `NotImplemented`, even though `opendal_info`
+  reports versioned list, source-version copy, and restore as `true`.
 
 ### IONOS Cloud Object Storage
 

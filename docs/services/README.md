@@ -27,7 +27,9 @@ scheme://authority/path/to/object
 
 The **authority** (right after `://`) is the container the service addresses — a
 bucket, a container, an account host, or nothing at all. The rest is the object
-path and nothing else: it is never re-read as configuration.
+path and nothing else: it is never re-read as configuration. Host names in URLs
+and endpoints must be ASCII; encode internationalized host names as Punycode
+(`xn--...`).
 
 Everything else — credentials, endpoints, any service-specific setting — lives
 in a DuckDB secret whose `SCOPE` matches the URLs it should serve:
@@ -73,23 +75,17 @@ Things that hold for all of them:
 
 ### Multi-request errors
 
-These errors show a fixed message, because the service error text can contain
-upload IDs or listing cursors:
+To avoid leaking upload IDs or listing cursors, multi-request errors on these
+services replace the service error body with a generic message:
 
-| Service       | Operation                                   | Message                                         |
-| ------------- | ------------------------------------------- | ----------------------------------------------- |
-| S3-compatible | Multipart upload                            | `S3 multipart request failed`                   |
-| S3-compatible | Listing after page 1, or with `start_after` | `S3 listing failed`                             |
-| `azblob://`   | Block upload                                | `<operation> failed (<status>)`                 |
-| `azblob://`   | Listing after page 1                        | `ListBlobs failed with a continuation marker`   |
-| `gcs://`      | Conditional write upload chunk              | `GCS resumable upload request failed`           |
-| `gcs://`      | Listing after page 1, or with `start_after` | `ListObjects failed with a continuation cursor` |
+| Service                   | Redacted operations                                                   | What remains in the error                                                                          |
+| ------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `s3://` and S3-compatible | Multipart uploads and chunked copies; paged or `start_after` listings | HTTP status, headers, and known codes (`NoSuchUpload`, `BadDigest`, `XAmzContentChecksumMismatch`) |
+| `azblob://`               | Block uploads; paged listings                                         | HTTP status and headers (including `x-ms-error-code`)                                              |
+| `gcs://`                  | Conditional write chunks; paged or `start_after` listings             | HTTP status and headers on listings (omitted on upload chunks)                                     |
 
-Except for the `gcs://` upload error, the HTTP status and response headers
-remain. On S3-compatible multipart uploads, `NoSuchUpload`, `BadDigest`, and
-`XAmzContentChecksumMismatch` still appear as the message. On `azblob://`,
-`x-ms-error-code` names the cause. For other services, use the request ID header
-with the service logs.
+When the error does not name the cause, look up the request ID header in the
+service logs.
 
 ## Guide template
 
