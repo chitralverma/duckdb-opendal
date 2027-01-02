@@ -75,7 +75,9 @@ addressing, and multipart settings. Prefer `gcs://` when you authenticate with
 a service account or application default credentials. Do not rely on
 `opendal_copy(..., if_not_exists := true)` over GCS's S3-compatible API:
 `s3://` sends `If-None-Match: *`, which GCS documents for retrieval requests
-and not for multipart uploads (`gcs://` rejects `if_not_exists` upfront).
+and not for multipart uploads. On `gcs://`, copies from another service or
+bucket enforce `if_not_exists`, while copies within the same bucket and secret
+reject it upfront.
 
 ## Notes
 
@@ -85,8 +87,9 @@ and not for multipart uploads (`gcs://` rejects `if_not_exists` upfront).
   uses the JSON API (and the XML API for multipart uploads) with the
   credentials in [Secret](#secret).
 - There is no server-side rename. Overwriting an existing object copies and
-  deletes, and `opendal_copy(..., if_not_exists := true)` is rejected because
-  the service does not support that precondition.
+  deletes. `opendal_copy(..., if_not_exists := true)` works when copying from
+  another service or bucket, but is rejected for copies within the same bucket
+  and secret because GCS server-side copy does not support that precondition.
 - Large writes upload in parts; tune concurrency and chunk size with
   `io_config` (see [configuration](../configuration.md)). Conditional write
   chunks and paged or `start_after` listings use
