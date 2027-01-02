@@ -436,10 +436,6 @@ impl<E: Execute> Execute for SinkExecutor<E> {
         self.0.try_execute(inherit_sink(task))
     }
 
-    fn timeout(&self) -> Option<BoxedStaticFuture<()>> {
-        self.0.timeout()
-    }
-
     fn sleep(&self, duration: Duration) -> Option<BoxedStaticFuture<()>> {
         self.0.sleep(duration)
     }

@@ -215,7 +215,7 @@ Requests above the limit wait in a queue, in the order they arrive. The wait is
 part of the attempt, so it counts toward the [limit for each
 attempt](#timeout_config). An attempt that waits past its limit fails. A
 [retry](#retry_config) sends it again at the end of the queue, but a
-[write](#timeout_config) can fail without a retry. On a slow link, a
+[write](#timeout_config) fails without a retry. On a slow link, a
 stat can wait behind large reads until all its attempts fail. To prevent this,
 raise `operation_timeout` or `concurrent_limit`.
 
@@ -225,7 +225,7 @@ A file can have at most 10,000 parts on `s3`, `minio`, `r2` and `gcs`, and
 provider's part limit. Without `write.chunk_size`, each part holds
 one DuckDB write of about 8 to 10 MB, so a file on `s3` can reach about 80 GiB.
 For a larger file, raise `write.chunk_size`, and raise
-[`io_timeout`](#timeout_config) so that each part still uploads in time.
+[`io_timeout`](#timeout_config) so that each write and close call still finishes in time.
 
 ### `retry_config`
 
@@ -239,7 +239,7 @@ For a larger file, raise `write.chunk_size`, and raise
 | `max_delay` | `10s`                  | Longest backoff, before `jitter`                 |
 
 Retries cover transient failures: throttling, connection resets and timeouts.
-A [write that times out](#timeout_config) can fail without a retry.
+A [write that reaches `io_timeout`](#timeout_config) fails without a retry.
 Permanent errors such as "not found" or "access denied" fail immediately.
 
 A file write uploads up to [`write.concurrent`](#io_config) parts at the same
@@ -258,19 +258,18 @@ your value when it would conflict.
 | ------------------- | ---------------------- | ------------------------------------------------------------------------------- |
 | `enabled`           | On for remote services | Turn timeouts on or off (see [Secrets](#secrets))                               |
 | `operation_timeout` | `30s`                  | Limit for each attempt of a stat, directory check, rename or directory creation |
-| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, uploaded part, delete or copy         |
+| `io_timeout`        | `2m`                   | Limit for each attempt of one read chunk, write or close call, delete or copy   |
 | `list_timeout`      | `io_timeout`           | Limit for each attempt to get the next entry of a listing                       |
 
 The timeouts must be positive. To turn them off, set `enabled` to `false`.
 
-`io_timeout` limits a whole call, not each wait for data, and parallel reads
-and writes share the link. On a slow link, raise `io_timeout`, or set smaller
-`chunk_size` and `concurrent` values in `io_config`.
-
-A write that reaches `io_timeout` can fail without a retry, because the service
-may already hold part of the data. This can happen at any `write.concurrent`
-value. A file smaller than one part uploads when the file closes, and a timeout
-of that upload always fails the write. On a slow link, raise `io_timeout`.
+`io_timeout` limits each whole call, not each wait for data or each background
+part upload, and parallel reads and writes share the link. On a write,
+`io_timeout` bounds each write call and the final close, which waits for all
+in-flight parts and the commit. A write that reaches `io_timeout` fails without
+a retry, because the service may already hold part of the data. On a slow link,
+raise `io_timeout`, or set smaller `chunk_size` and `concurrent` values in
+`io_config`.
 
 A timed-out copy that [runs on the server](table-functions.md#opendal_copy) is
 retried. Any other copy is a write. A copy that runs on the server can be one
