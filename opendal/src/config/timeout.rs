@@ -1,8 +1,16 @@
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
+use http::{Request, Response};
 use opendal::layers::{TimeoutLayer, TimeoutOperation};
-use opendal::Operator;
+use opendal::raw::{Layer, Operation, Servicer};
+use opendal::{
+    Buffer, Error, ErrorKind, HttpBody, HttpBodyStream, HttpTransport, HttpTransporter,
+    OperationContext, Operator,
+};
 
 use super::value::{unknown, HumanDuration};
 use super::{Options, Section, ENABLED};
@@ -57,11 +65,87 @@ impl TimeoutConfig {
         options.set(OPERATION_TIMEOUT, self.operation_timeout);
         options.set(IO_TIMEOUT, self.io_timeout);
         options.set(LIST_TIMEOUT, self.list_timeout);
-        op.layer(
+        op.layer(RequestDeadline(self.io_timeout.get())).layer(
             TimeoutLayer::new()
                 .with_timeout(self.operation_timeout.get())
                 .with_io_timeout(self.io_timeout.get())
                 .with_operation_timeout(TimeoutOperation::List, self.list_timeout.get()),
         )
     }
+}
+
+// `TimeoutLayer` does not bound individual background write or copy requests;
+// enforce `io_timeout` on those HTTP exchanges so a stalled part can retry.
+#[derive(Debug)]
+struct RequestDeadline(Duration);
+
+impl Layer for RequestDeadline {
+    fn apply_context(&self, _: Servicer, inner: OperationContext) -> OperationContext {
+        let transport = HttpTransporter::new(DeadlineTransport {
+            inner: inner.http_transport().clone(),
+            limit: self.0,
+        });
+        inner.with_http_transport(transport)
+    }
+}
+
+#[derive(Debug)]
+struct DeadlineTransport {
+    inner: HttpTransporter,
+    limit: Duration,
+}
+
+impl HttpTransport for DeadlineTransport {
+    async fn fetch(&self, request: Request<Buffer>) -> opendal::Result<Response<HttpBody>> {
+        let operation = match request.extensions().get::<Operation>().copied() {
+            Some(op @ (Operation::Write | Operation::Copy)) => op,
+            _ => return self.inner.fetch(request).await,
+        };
+        let Some(deadline) = tokio::time::Instant::now().checked_add(self.limit) else {
+            return self.inner.fetch(request).await;
+        };
+        match tokio::time::timeout_at(deadline, self.inner.fetch(request)).await {
+            Ok(Ok(response)) => {
+                let (parts, body) = response.into_parts();
+                let limit = self.limit;
+                let body = body.map_inner(|stream| {
+                    Box::new(DeadlineBody {
+                        stream,
+                        sleep: Box::pin(tokio::time::sleep_until(deadline)),
+                        operation,
+                        limit,
+                    })
+                });
+                Ok(Response::from_parts(parts, body))
+            }
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(request_timeout(operation, self.limit)),
+        }
+    }
+}
+
+struct DeadlineBody {
+    stream: Box<dyn HttpBodyStream>,
+    sleep: Pin<Box<tokio::time::Sleep>>,
+    operation: Operation,
+    limit: Duration,
+}
+
+impl HttpBodyStream for DeadlineBody {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<opendal::Result<Buffer>>> {
+        if let Poll::Ready(item) = self.stream.poll_next(cx) {
+            return Poll::Ready(item);
+        }
+        match self.sleep.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Some(Err(request_timeout(self.operation, self.limit)))),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+fn request_timeout(operation: Operation, limit: Duration) -> Error {
+    Error::new(ErrorKind::Unexpected, "HTTP request timeout reached")
+        .with_operation(operation)
+        .with_context("timeout", limit.as_secs_f64().to_string())
+        .set_temporary()
 }
