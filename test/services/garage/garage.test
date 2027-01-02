@@ -1,5 +1,5 @@
 # name: test/services/garage/garage.test
-# description: garage://-specific behavior (config contract, no object versioning)
+# description: s3:// provider=garage behavior (config contract, no object versioning)
 # group: [garage]
 
 require opendal
@@ -15,65 +15,70 @@ set ignore_error_messages
 
 statement ok
 CREATE SECRET garage_no_endpoint (
-    TYPE garage, SCOPE 'garage://no-endpoint',
-    config MAP{'region': '{OPENDAL_GARAGE_REGION}'}
+    TYPE s3, SCOPE 's3://no-endpoint',
+    config MAP{'provider': 'garage', 'region': '{OPENDAL_GARAGE_REGION}'}
 );
 
 query II
-SELECT usable, message LIKE '%endpoint must be an HTTP(S) base URL%'
-FROM opendal_info('garage://no-endpoint/a.parquet');
+SELECT usable, message LIKE '%endpoint is required for this provider%'
+FROM opendal_info('s3://no-endpoint/a.parquet');
 ----
 false	true
 
 statement ok
 CREATE SECRET garage_no_region (
-    TYPE garage, SCOPE 'garage://no-region',
-    config MAP{'endpoint': '{OPENDAL_GARAGE_ENDPOINT}'}
+    TYPE s3, SCOPE 's3://no-region',
+    config MAP{'provider': 'garage', 'endpoint': '{OPENDAL_GARAGE_ENDPOINT}'}
 );
 
 query II
 SELECT usable, message LIKE '%region must not be empty%'
-FROM opendal_info('garage://no-region/a.parquet');
+FROM opendal_info('s3://no-region/a.parquet');
 ----
 false	true
 
-# A `garage` secret rejects generic S3 keys. It does not ignore them.
+# An S3 provider rejects AWS IAM options such as `profile`.
 statement ok
-CREATE SECRET garage_s3_key (
-    TYPE garage, SCOPE 'garage://s3-key',
+CREATE SECRET garage_aws_option (
+    TYPE s3, SCOPE 's3://aws-option',
     config MAP{
+        'provider': 'garage',
         'endpoint': '{OPENDAL_GARAGE_ENDPOINT}',
         'region': '{OPENDAL_GARAGE_REGION}',
-        'disable_ec2_metadata': 'true'
+        'profile': 'default'
     }
 );
 
 query II
-SELECT usable, message LIKE '%unknown field `disable_ec2_metadata`%'
-FROM opendal_info('garage://s3-key/a.parquet');
+SELECT usable, message LIKE '%cannot be used with an S3 provider%'
+FROM opendal_info('s3://aws-option/a.parquet');
 ----
 false	true
 
-# DuckDB writes an existing `garage://` file to a temp object, then moves it over the target.
-# The S3 API has no rename, so the move copies the object and deletes the temp object.
+# Overwriting an existing object replaces its contents without leaving stray objects.
 statement ok
-COPY (SELECT 1 AS x) TO 'garage://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+COPY (SELECT 1 AS x) TO 's3://warehouse/svc/ow/data.parquet' (FORMAT parquet);
 
 statement ok
-COPY (SELECT range AS x FROM range(5)) TO 'garage://warehouse/svc/ow/data.parquet' (FORMAT parquet);
+COPY (SELECT range AS x FROM range(5)) TO 's3://warehouse/svc/ow/data.parquet' (FORMAT parquet);
 
 query I
-SELECT count(*) FROM read_parquet('garage://warehouse/svc/ow/data.parquet');
+SELECT count(*) FROM read_parquet('s3://warehouse/svc/ow/data.parquet');
 ----
 5
 
 query I
-SELECT count(*) FROM glob('garage://warehouse/svc/ow/*');
+SELECT count(*) FROM glob('s3://warehouse/svc/ow/*');
 ----
 1
 
-# Garage does not implement S3 object versioning (ListObjectVersions returns HTTP 501).
+# Garage does not implement S3 object versioning.
 statement error
-FROM opendal_ls('garage://warehouse/svc/ow/', versions := true);
+FROM opendal_stat('s3://warehouse/svc/ow/data.parquet', version := 'v1');
+----
+Unsupported
+
+statement error
+FROM opendal_ls('s3://warehouse/svc/ow/', versions := true);
 ----
 NotImplemented

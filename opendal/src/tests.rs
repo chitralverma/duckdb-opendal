@@ -1010,29 +1010,9 @@ fn scheme_membership_reads_registry() {
         (unsafe { od_scheme_supported(c.as_ptr()) }) == 1
     };
     // Baseline compiled-in services.
-    assert!(sup("memory"));
-    assert!(sup("fs"));
-    assert!(sup("s3"));
-    assert!(sup("minio"));
-    assert!(sup("r2"));
     for scheme in [
-        "akamai",
-        "exoscale",
-        "garage",
-        "hetzner",
-        "ibm-cos",
-        "idrive-e2",
-        "ionos",
-        "neon",
-        "oci",
-        "ovhcloud",
-        "qingstor",
-        "rustfs",
-        "scaleway",
-        "seaweedfs",
-        "spaces",
-        "tigris",
-        "wasabi",
+        "azblob", "azdls", "azfile", "file", "fs", "gcs", "http", "https", "memory", "oci", "r2",
+        "s3", "sftp", "supabase",
     ] {
         assert!(sup(scheme), "expected scheme '{scheme}'");
     }
@@ -1133,7 +1113,7 @@ fn azdls_and_azfile_sign_with_shared_key() {
     }
 }
 
-struct PendingStream;
+pub(crate) struct PendingStream;
 
 impl opendal::HttpBodyStream for PendingStream {
     fn poll_next(

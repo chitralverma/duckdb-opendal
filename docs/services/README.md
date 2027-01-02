@@ -11,7 +11,7 @@ FROM opendal_schemes();
 | --------------------------------- | --------------------------------------------------------------------------- | --------------------- |
 | Local filesystem                  | `fs://`, `file://`                                                          | [fs](fs.md)           |
 | In-process memory                 | `memory://`                                                                 | [memory](memory.md)   |
-| S3 and 15+ S3-compatible services | `s3://`, `minio://`, `r2://`, and [more](s3-like.md#s3-compatible-services) | [s3-like](s3-like.md) |
+| S3 and S3-compatible services     | `s3://`, `r2://`, `oci://`, `supabase://` | [s3-like](s3-like.md) |
 | Google Cloud Storage              | `gcs://`                                                                    | [gcs](gcs.md)         |
 | Azure Blob, Data Lake Gen2, Files | `azblob://`, `azdls://`, `azfile://`                                        | [azure](azure.md)     |
 | HTTP servers (read-only)          | `http://`, `https://`                                                       | [http](http.md)       |
@@ -46,8 +46,8 @@ CREATE SECRET <name> (
 | ---------------------------------------------------- | ------------ | ------------------------------------------------------------------- |
 | `fs://`                                              | *(empty)*    | `root`                                                              |
 | `memory://`                                          | *(empty)*    | —                                                                   |
-| `s3://`                                              | bucket       | credentials, `region`                                               |
-| `minio://`, `r2://`, and other S3-compatible schemes | bucket       | varies by service; see [s3-like](s3-like.md#s3-compatible-services) |
+| `s3://`                                    | bucket       | credentials, `region` (or `provider`; see [s3-like](s3-like.md#s3-providers-s3-with-provider)) |
+| `r2://`, `oci://`, `supabase://`           | bucket       | `account_id`, `namespace` or `project_ref` (or `endpoint`), credentials                        |
 | `gcs://`                                             | bucket       | credentials                                                         |
 | `azblob://`                                          | container    | `endpoint`, credentials                                             |
 | `azdls://`                                           | account host | `filesystem`, credential                                            |
@@ -80,7 +80,7 @@ services replace the service error body with a generic message:
 
 | Service                   | Redacted operations                                                   | What remains in the error                                                                          |
 | ------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `s3://` and S3-compatible | Multipart uploads and chunked copies; paged or `start_after` listings | HTTP status, headers, and known codes (`NoSuchUpload`, `BadDigest`, `XAmzContentChecksumMismatch`) |
+| `s3://`, `r2://`, `oci://`, `supabase://` | Multipart uploads and chunked copies; paged or `start_after` listings | HTTP status, headers, and known codes (`NoSuchUpload`, `BadDigest`, `XAmzContentChecksumMismatch`) |
 | `azblob://`               | Block uploads; paged listings                                         | HTTP status and headers (including `x-ms-error-code`)                                              |
 | `gcs://`                  | Conditional write chunks; paged or `start_after` listings             | HTTP status and headers on listings (omitted on upload chunks)                                     |
 
@@ -101,9 +101,9 @@ current:
 ## Notes                              gotchas, limits, scheme conflicts
 ```
 
-Add extra sections where a guide earns them (`s3-like` has a table and
-per-service sections for S3-compatible services), but keep the order and the
-names above.
+Add extra sections where a guide earns them (`s3-like` has sections for S3
+providers and standalone S3-backed schemes), but keep the order and the names
+above.
 
 If the service has a [counterpart](../coexistence.md#terms) in DuckDB core or a
 core extension, the first bullet in **Notes** is `**Counterpart:**`, linked to

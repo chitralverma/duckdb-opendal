@@ -23,61 +23,23 @@ strip = true
 # `--no-default-features --features services-<name>`. OpenDAL always builds
 # `memory`, so it has no feature.
 default = [
-  "services-akamai",
   "services-azblob",
   "services-azdls",
   "services-azfile",
-  "services-exoscale",
   "services-fs",
-  "services-garage",
   "services-gcs",
-  "services-hetzner",
   "services-http",
-  "services-ibm-cos",
-  "services-idrive-e2",
-  "services-ionos",
-  "services-minio",
-  "services-neon",
-  "services-oci",
-  "services-ovhcloud",
-  "services-qingstor",
-  "services-r2",
-  "services-rustfs",
   "services-s3",
-  "services-scaleway",
-  "services-seaweedfs",
   "services-sftp",
-  "services-spaces",
-  "services-tigris",
-  "services-wasabi",
 ]
-services-akamai = ["opendal/services-s3"]
 services-azblob = ["opendal/services-azblob"]
 services-azdls = ["opendal/services-azdls"]
 services-azfile = ["opendal/services-azfile"]
-services-exoscale = ["opendal/services-s3"]
 services-fs = ["opendal/services-fs"]
-services-garage = ["opendal/services-s3"]
 services-gcs = ["opendal/services-gcs"]
-services-hetzner = ["opendal/services-s3"]
 services-http = ["opendal/services-http"]
-services-ibm-cos = ["opendal/services-s3"]
-services-idrive-e2 = ["opendal/services-s3"]
-services-ionos = ["opendal/services-s3"]
-services-minio = ["opendal/services-s3"]
-services-neon = ["opendal/services-s3"]
-services-oci = ["opendal/services-s3"]
-services-ovhcloud = ["opendal/services-s3"]
-services-qingstor = ["opendal/services-s3"]
-services-r2 = ["opendal/services-s3"]
-services-rustfs = ["opendal/services-s3"]
 services-s3 = ["opendal/services-s3"]
-services-scaleway = ["opendal/services-s3"]
-services-seaweedfs = ["opendal/services-s3"]
 services-sftp = ["opendal/services-sftp"]
-services-spaces = ["opendal/services-s3"]
-services-tigris = ["opendal/services-s3"]
-services-wasabi = ["opendal/services-s3"]
 
 [dependencies.opendal]
 default-features = false

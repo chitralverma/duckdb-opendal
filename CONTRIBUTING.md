@@ -271,8 +271,6 @@ see [issue #6](https://github.com/chitralverma/duckdb-opendal/issues/6)):
 
 1. **Cargo feature**: `services-<svc> = ["opendal/services-<svc>"]` in
    `opendal/Cargo.toml [features]`, and in `default` if it builds by default.
-   When OpenDAL serves the service through another service's feature, point
-   `services-<svc>` at that feature and add a row to `opendal/src/scheme.rs`.
    If Cargo cannot resolve the new crates against `opendal/Cargo.lock`, run
    `cargo update -p <crate>` for the crate that the error names. Apart from the
    new crates, the lock must change only the version of that crate.

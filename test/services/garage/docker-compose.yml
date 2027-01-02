@@ -1,4 +1,4 @@
-# Garage for the `garage://` test tier.
+# Garage for the garage test tier.
 
 services:
   garage:

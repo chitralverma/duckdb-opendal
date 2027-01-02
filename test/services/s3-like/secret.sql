@@ -1,6 +1,7 @@
 CREATE SECRET minio_common (
-    TYPE minio, SCOPE 'minio://warehouse',
+    TYPE s3, SCOPE 's3://warehouse',
     config MAP{
+        'provider': 'minio',
         'endpoint': '{OPENDAL_S3_LIKE_ENDPOINT}',
         'access_key_id': '{OPENDAL_S3_LIKE_ACCESS_KEY_ID}',
         'secret_access_key': '{OPENDAL_S3_LIKE_SECRET_ACCESS_KEY}'
@@ -9,8 +10,9 @@ CREATE SECRET minio_common (
 
 -- `test/sql/cache.test` reads `OPENDAL_CACHED_FILE` through this data cache.
 CREATE SECRET minio_cached (
-    TYPE minio, SCOPE '{OPENDAL_CACHED_FILE}',
+    TYPE s3, SCOPE '{OPENDAL_CACHED_FILE}',
     config MAP{
+        'provider': 'minio',
         'endpoint': '{OPENDAL_S3_LIKE_ENDPOINT}',
         'access_key_id': '{OPENDAL_S3_LIKE_ACCESS_KEY_ID}',
         'secret_access_key': '{OPENDAL_S3_LIKE_SECRET_ACCESS_KEY}'
@@ -20,8 +22,9 @@ CREATE SECRET minio_cached (
 
 -- `test/sql/list_versions.test` needs a bucket with versioning.
 CREATE SECRET minio_versioned (
-    TYPE minio, SCOPE '{OPENDAL_VERSIONED_BASE}',
+    TYPE s3, SCOPE '{OPENDAL_VERSIONED_BASE}',
     config MAP{
+        'provider': 'minio',
         'endpoint': '{OPENDAL_S3_LIKE_ENDPOINT}',
         'access_key_id': '{OPENDAL_S3_LIKE_ACCESS_KEY_ID}',
         'secret_access_key': '{OPENDAL_S3_LIKE_SECRET_ACCESS_KEY}'

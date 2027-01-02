@@ -803,16 +803,7 @@ fn rejects_zero_durations() {
     }
 }
 
-struct PendingStream;
-
-impl opendal::HttpBodyStream for PendingStream {
-    fn poll_next(
-        &mut self,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<opendal::Result<Buffer>>> {
-        std::task::Poll::Pending
-    }
-}
+use crate::tests::PendingStream;
 
 #[derive(Clone, Default)]
 struct StalledS3 {

@@ -1,4 +1,4 @@
-# SeaweedFS for the `seaweedfs://` test tier.
+# SeaweedFS for the seaweedfs test tier.
 
 x-seaweedfs-image: &seaweedfs-image
   docker.io/chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef

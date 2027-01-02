@@ -12,8 +12,7 @@ Queries themselves stay plain SQL.
 
 Create one secret per service and scope. `TYPE` is the URL scheme; `SCOPE` is a
 URL prefix (optional, but recommended — without it the secret matches every URL
-of that type). Put single quotes around a hyphenated scheme in `TYPE`, such as
-`TYPE 'ibm-cos'`.
+of that type).
 
 ```sql
 CREATE SECRET warehouse (
@@ -219,12 +218,11 @@ attempt](#timeout_config). An attempt that waits past its limit fails. A
 stat can wait behind large reads until all its attempts fail. To prevent this,
 raise `operation_timeout` or `concurrent_limit`.
 
-A file can have at most 10,000 parts on `s3`, `minio`, `r2` and `gcs`, and
-50,000 blocks on `azblob`. Each other
-[S3-compatible service](services/s3-like.md#s3-compatible-services) follows its
-provider's part limit. Without `write.chunk_size`, each part holds
-one DuckDB write of about 8 to 10 MB, so a file on `s3` can reach about 80 GiB.
-For a larger file, raise `write.chunk_size`, and raise
+A file can have at most 10,000 parts on `s3`, `r2`, `oci`, `supabase` and `gcs`,
+and 50,000 blocks on `azblob`. S3-compatible providers can impose their own part
+limits. Without `write.chunk_size`, each part holds one DuckDB write of about 8
+to 10 MB, so a file on `s3` can reach about 80 GiB. For a larger file, raise
+`write.chunk_size`, and raise
 [`io_timeout`](#timeout_config) so that each part still uploads in time.
 
 ### `retry_config`
@@ -276,9 +274,8 @@ retried. Any other copy is a write. A copy that runs on the server can be one
 call for the whole object. For a large
 copy, raise `io_timeout`, or set `chunk_size` in
 [`opendal_copy`](table-functions.md#opendal_copy). A `COPY` that replaces a
-file on `azblob` or any
-[S3-compatible service](services/s3-like.md#s3-compatible-services) except `r2`
-also makes such a copy, and it has no `chunk_size` option. See the
+file on `azblob`, `oci` or `supabase` also makes such a copy, and it has no
+`chunk_size` option. See the
 [differences from DuckDB](coexistence.md#differences-from-duckdbs-filesystems).
 
 `list_timeout` applies to every listing, such as `opendal_ls`, `glob()` and a

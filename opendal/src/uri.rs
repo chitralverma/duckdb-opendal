@@ -33,7 +33,8 @@ pub(crate) unsafe fn resolve(
         "url must use scheme://authority/path syntax".to_string(),
     ))?;
     let scheme = scheme.to_ascii_lowercase();
-    if !crate::scheme::is_supported(&scheme) {
+    opendal::init_default_registry();
+    if !opendal::OperatorRegistry::get().schemes().contains(&scheme) {
         return Err((
             OdErrorCode::Unsupported,
             format!("scheme '{scheme}' is not registered"),

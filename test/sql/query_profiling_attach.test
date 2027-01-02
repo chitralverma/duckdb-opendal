@@ -8,7 +8,7 @@ require json
 
 require-env OPENDAL_BASE
 
-require-env OPENDAL_SERVICE minio azblob
+require-env OPENDAL_SERVICE azblob
 
 # Fail on `HTTP` and `Unable to connect` errors. By default the runner skips them.
 set ignore_error_messages

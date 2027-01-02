@@ -1,6 +1,7 @@
 CREATE SECRET garage_common (
-    TYPE garage, SCOPE 'garage://warehouse',
+    TYPE s3, SCOPE 's3://warehouse',
     config MAP{
+        'provider': 'garage',
         'endpoint': '{OPENDAL_GARAGE_ENDPOINT}',
         'region': '{OPENDAL_GARAGE_REGION}',
         'access_key_id': '{OPENDAL_GARAGE_ACCESS_KEY_ID}',
@@ -10,8 +11,9 @@ CREATE SECRET garage_common (
 
 -- `test/sql/cache.test` reads `OPENDAL_CACHED_FILE` through this data cache.
 CREATE SECRET garage_cached (
-    TYPE garage, SCOPE '{OPENDAL_CACHED_FILE}',
+    TYPE s3, SCOPE '{OPENDAL_CACHED_FILE}',
     config MAP{
+        'provider': 'garage',
         'endpoint': '{OPENDAL_GARAGE_ENDPOINT}',
         'region': '{OPENDAL_GARAGE_REGION}',
         'access_key_id': '{OPENDAL_GARAGE_ACCESS_KEY_ID}',

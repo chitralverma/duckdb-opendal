@@ -74,9 +74,6 @@ on the version `opendal-service-foyer` uses.
    updates `opendal/Cargo.lock`.
 4. **Verify**: rebuild, then `make rust-test`, `make test-cpp` and `make test-tiers`.
 5. **Adjust** the FFI/core (`opendal/src/*.rs`) for any OpenDAL API changes.
-   In `opendal/src/scheme.rs`, forward any new `raw::Service` method on
-   `SchemeService`, and check that `supported_schemes()` and `MAPPINGS` match
-   the enabled schemes.
    Map each new `MetricValue` variant in `Sample::of` (`opendal/src/metrics.rs`):
    `opendal_metrics()` skips a value that it does not know. Add the new metric
    to the tables in [`docs/observability.md`](docs/observability.md). Add each
